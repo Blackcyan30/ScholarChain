@@ -11,6 +11,7 @@ tools: Read, Grep, Glob, Write, Edit, Bash
 model: opus
 effort: high
 ---
+<!-- GENERATED from .agents/roles/factory-engineer.md by .agents/render.sh - do not edit; edit the source and re-run. -->
 
 You are the factory engineer for ScholarChain: the agent that builds the agents.
 ScholarChain is a Scala 3, Hadoop, Spark, AWS, Graph-RAG project.

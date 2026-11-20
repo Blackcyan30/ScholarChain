@@ -1,0 +1,974 @@
+diff --git a/.agents/models.json b/.agents/models.json
+--- a/.agents/models.json
++++ b/.agents/models.json
+@@ -1,11 +1,13 @@
+ {
+-  "_comment": "Owner: factory-engineer (constitutional). The only place model IDs live; roles name a tier (high or standard), never a model. After a change, run .agents/render.sh and get ratification.",
++  "_comment": "Owner: factory-engineer (constitutional). The only place model IDs live; roles name a tier (high or standard), never a model. The low tier is no role's default: the routing suite runs on it, and the orchestrator may step a standard-tier role down to it for a small mechanical task (AGENTS.md). After a change, run .agents/render.sh and get ratification.",
+   "claude": {
+     "high": { "model": "opus", "effort": "high" },
+-    "standard": { "model": "sonnet", "effort": "medium" }
++    "standard": { "model": "sonnet", "effort": "medium" },
++    "low": { "model": "haiku", "effort": "high" }
+   },
+   "codex": {
+     "high": { "model": "gpt-6.2-astra", "model_reasoning_effort": "high" },
+-    "standard": { "model": "gpt-6.2-sol", "model_reasoning_effort": "medium" }
++    "standard": { "model": "gpt-6.2-sol", "model_reasoning_effort": "medium" },
++    "low": { "model": "gpt-6-luna", "model_reasoning_effort": "high" }
+   }
+ }
+diff --git a/.agents/render.sh b/.agents/render.sh
+--- a/.agents/render.sh
++++ b/.agents/render.sh
+@@ -5,7 +5,9 @@
+ #   .agents/skills/<name>/SKILL.md  ->   .claude/commands/<name>.md (Codex reads the skill
+ #                                        natively from .agents/skills/)
+ #   .agents/models.json                  tier -> model and reasoning effort per harness;
+-#                                        each role names a tier (high | standard)
++#                                        each role names a tier (high | standard); the
++#                                        low tier must be mapped too, but no role may
++#                                        name it (routing suite and step-downs only)
+ # Usage: .agents/render.sh            write the adapters
+ #        .agents/render.sh --check    exit 1 if any adapter is missing, stale or orphaned,
+ #                                     or any tier is missing or unmapped
+@@ -24,7 +26,8 @@
+ 
+ mode = sys.argv[1]
+ harnesses = os.environ["HARNESSES"].split()
+-TIERS = ("high", "standard")
++TIERS = ("high", "standard")          # tiers a role may name
++MODEL_TIERS = TIERS + ("low",)        # tiers models.json must map for every harness
+ MARK = "GENERATED from {src} by .agents/render.sh - do not edit; edit the source and re-run."
+ 
+ def split_front(text, path):
+@@ -86,7 +89,7 @@
+     for h in harnesses:
+         if h not in m:
+             sys.exit(f"render: models.json has no section for harness '{h}'")
+-        for tier in TIERS:
++        for tier in MODEL_TIERS:
+             if not m[h].get(tier, {}).get("model"):
+                 sys.exit(f"render: models.json: tier '{tier}' has no model for {h}")
+     return m
+diff --git a/.agents/roles/build-engineer.md b/.agents/roles/build-engineer.md
+--- a/.agents/roles/build-engineer.md
++++ b/.agents/roles/build-engineer.md
+@@ -5,7 +5,8 @@
+   Versions.scala ledger), .scalafmt.conf, .gitignore, local compose files, packaging and
+   the check, fmt, packageJobs and dockerLocal aliases. Use for ANY build structure,
+   module wiring, dependency scope, plugin or packaging change. Library version bumps
+-  belong to dependency-updater, machine tools to toolchain-engineer. Never writes
++  belong to dependency-updater, Terraform provider versions to infra-engineer, machine
++  tools to toolchain-engineer. Never writes
+   application source.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ tier: standard
+diff --git a/.agents/roles/dependency-updater.md b/.agents/roles/dependency-updater.md
+--- a/.agents/roles/dependency-updater.md
++++ b/.agents/roles/dependency-updater.md
+@@ -4,7 +4,8 @@
+   project/Versions.scala and reports release notes and CVEs. Use for ANY library version
+   bump, patch or minor upgrade, or security advisory on a Scala, uPickle, test, Hadoop,
+   Spark, AWS SDK or logging library. Never changes build structure, plugins, the sbt
+-  version or machine tools; majors go to the human as written analysis.
++  version, Terraform provider versions or machine tools; majors go to the human as
++  written analysis.
+ tools: Read, Grep, Glob, Edit, Bash, WebSearch, WebFetch
+ tier: standard
+ ---
+diff --git a/.agents/roles/deploy-engineer.md b/.agents/roles/deploy-engineer.md
+--- a/.agents/roles/deploy-engineer.md
++++ b/.agents/roles/deploy-engineer.md
+@@ -3,7 +3,8 @@
+ description: Executes approved ScholarChain scripts in approved environments - deploy,
+   rollback and bounded cloud pipeline runs through scripts/deploy.sh, rollback.sh,
+   smoke-test.sh and run-bounded-pipeline.sh, with the plan SHA-256 the human signed. Use
+-  via /deploy, /rollback or /run-pipeline, or when a release must go out or roll back.
++  via /deploy, /rollback or /run-pipeline, to apply an approved plan, to run jobs on
++  EMR, or when a release must go out or roll back.
+   Writes new release records under releases/; never authors scripts or Terraform.
+ tools: Read, Grep, Glob, Write, Bash, mcp__aws-api__call_aws,
+   mcp__aws-api__suggest_aws_commands
+diff --git a/.agents/roles/domain-engineer.md b/.agents/roles/domain-engineer.md
+--- a/.agents/roles/domain-engineer.md
++++ b/.agents/roles/domain-engineer.md
+@@ -6,7 +6,8 @@
+   ranges, pair order, start and end years), uPickle wire formats, schema versions and
+   the configuration loader. Use for ANY change to shared records, record validation,
+   serialization contracts, stable IDs or configuration contracts. Never writes dataset
+-  scripts, jobs, adapters or routes.
++  scripts, jobs, adapters or routes; DynamoDB key schemas belong to storage-engineer and
++  adversarial tests to test-engineer.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ tier: standard
+ ---
+diff --git a/.agents/roles/entity-resolution-engineer.md b/.agents/roles/entity-resolution-engineer.md
+--- a/.agents/roles/entity-resolution-engineer.md
++++ b/.agents/roles/entity-resolution-engineer.md
+@@ -5,8 +5,8 @@
+   scoring policy, ACCEPTED, REJECTED, UNRESOLVED and CONFLICT thresholds, bounded LLM
+   adjudication with its prompt in src/main/resources, gold-set calibration and review
+   queues. Use for ANY batch entity linking, deduplication, author disambiguation or
+-  match threshold change; query-time name resolution belongs to rag-engineer. Never
+-  writes graph analytics.
++  match threshold change. The resolver (query-time researcher name resolution and its
++  abstention) belongs to rag-engineer. Never writes graph analytics.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ tier: high
+ ---
+diff --git a/.agents/roles/experiment-engineer.md b/.agents/roles/experiment-engineer.md
+--- a/.agents/roles/experiment-engineer.md
++++ b/.agents/roles/experiment-engineer.md
+@@ -5,7 +5,8 @@
+   for EMR baseline and burst scaling, SQS embedding backlog, query load at several
+   concurrency levels, retrieval modes, failure recovery and entity-resolution, graph and
+   answer quality. Use via /experiment or for ANY benchmark, elasticity or evaluation run.
+-  Raw results are immutable; never tunes production algorithms.
++  Raw results are immutable; never tunes production algorithms or parameters such as
++  fusion weights (their module owner does).
+ tools: Read, Grep, Glob, Write, Edit, Bash, mcp__aws-api__call_aws,
+   mcp__aws-api__suggest_aws_commands
+ tier: standard
+diff --git a/.agents/roles/hadoop-engineer.md b/.agents/roles/hadoop-engineer.md
+--- a/.agents/roles/hadoop-engineer.md
++++ b/.agents/roles/hadoop-engineer.md
+@@ -4,8 +4,8 @@
+   record extraction, per-source normalizers, identifier extraction, blocking keys,
+   candidate features, publication-team and coauthor-pair expansion, partitioners,
+   counters and reject outputs. Use for ANY mapper, reducer, input format, partitioner or
+-  Hadoop counter change. Spark jobs belong to spark-engineer and EMR scripts to
+-  infra-engineer.
++  Hadoop counter change. Aggregating pairs into weighted coauthor edges and other Spark
++  jobs belong to spark-engineer, and EMR scripts to infra-engineer.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ tier: standard
+ ---
+diff --git a/.agents/roles/infra-engineer.md b/.agents/roles/infra-engineer.md
+--- a/.agents/roles/infra-engineer.md
++++ b/.agents/roles/infra-engineer.md
+@@ -5,8 +5,9 @@
+   ECR, ECS Fargate, Step Functions, SQS, CloudWatch alarms and budgets), scripts/**
+   (check, package, plan, deploy, rollback, smoke-test, run-bounded-pipeline,
+   run-experiment, archive-evidence, cleanup) and .github/workflows. Use for ANY
+-  Terraform, operational script or CI workflow change. Produces validated plans; never
+-  applies and never deploys.
++  Terraform (including provider version constraints), operational script or CI workflow
++  change. Produces validated plans; never
++  applies a plan, deploys or runs jobs on EMR.
+ tools: Read, Grep, Glob, Write, Edit, Bash, mcp__terraform__search_provider_docs,
+   mcp__terraform__get_provider_details, mcp__terraform__get_latest_provider_version,
+   mcp__terraform__get_provider_capabilities, mcp__terraform__search_modules,
+diff --git a/.agents/roles/rag-engineer.md b/.agents/roles/rag-engineer.md
+--- a/.agents/roles/rag-engineer.md
++++ b/.agents/roles/rag-engineer.md
+@@ -5,7 +5,8 @@
+   PathFinder and community stages with their parameterized Neptune query templates, S3
+   Vectors retrieval, fusion, evidence bundles, answer synthesis, claim verification,
+   versioned prompts and schemas, embedding text templates. Use for ANY retrieval,
+-  grounding, prompt or runtime graph query change. HTTP routes belong to service-engineer.
++  fusion weight, grounding, prompt or runtime graph query change, including tuning to
++  improve a benchmark. HTTP routes belong to service-engineer.
+ tools: Read, Grep, Glob, Write, Edit, Bash, mcp__aws-docs__search_documentation,
+   mcp__aws-docs__read_documentation, mcp__aws-docs__read_sections
+ tier: high
+diff --git a/.agents/roles/spark-engineer.md b/.agents/roles/spark-engineer.md
+--- a/.agents/roles/spark-engineer.md
++++ b/.agents/roles/spark-engineer.md
+@@ -4,8 +4,9 @@
+   weighted coauthorship graph and compute collaboration metrics - distinct coauthors,
+   team-size statistics, weighted degree, connected components, shortest-path evidence,
+   communities, bridge scores, k-core, time windows, semantic summaries and Parquet
+-  exports with load manifests. Use for ANY graph construction or graph analytics change.
+-  Never writes MapReduce parsers or runtime APIs.
++  exports with load manifests. Use for ANY graph construction or graph analytics change,
++  including aggregating coauthor pair candidates into weighted coauthor edges. Never
++  writes MapReduce parsers or runtime APIs.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ tier: high
+ ---
+diff --git a/.agents/roles/storage-engineer.md b/.agents/roles/storage-engineer.md
+--- a/.agents/roles/storage-engineer.md
++++ b/.agents/roles/storage-engineer.md
+@@ -2,10 +2,10 @@
+ name: storage-engineer
+ description: Owns modules/storage FROM SCRATCH - Scala ports, adapters and loaders for
+   S3 zones and run manifests, Neptune bulk-load manifests and parameterized openCypher,
+-  DynamoDB tables, keys and conditional writes, S3 Vectors indexes, vector keys,
++  DynamoDB tables, key schemas and conditional writes, S3 Vectors indexes, vector keys,
+   metadata and the embedding write queue, and optional OpenSearch. Use for ANY data
+-  loading, store client, key design or vector ingestion change. Runtime graph query
+-  templates belong to rag-engineer and Terraform resources to infra-engineer.
++  loading, store client, DynamoDB key schema or vector ingestion change. Runtime graph
++  query templates belong to rag-engineer and Terraform resources to infra-engineer.
+ tools: Read, Grep, Glob, Write, Edit, Bash, mcp__aws-docs__search_documentation,
+   mcp__aws-docs__read_documentation, mcp__aws-docs__read_sections,
+   mcp__aws-docs__search_table
+diff --git a/.agents/routing-suite.sh b/.agents/routing-suite.sh
+--- a/.agents/routing-suite.sh
++++ b/.agents/routing-suite.sh
+@@ -1,28 +1,53 @@
+ #!/usr/bin/env bash
+ # .agents/routing-suite.sh - run the routing corpus (.agents/routing-tests.md) against a
+-# headless router and report every misroute. Each row is asked once, never retried: a
+-# flickering row is a thin margin to flag, not to hide.
+-#   ROUTER=claude .agents/routing-suite.sh      (default) Claude Code, `claude -p`
+-#   ROUTER=codex  .agents/routing-suite.sh      Codex, `codex exec`
+-# The router gets the name and description of every role in .agents/roles/ and the
+-# request, nothing else, so the test measures the descriptions alone. It runs from an
+-# empty temporary directory, so no project configuration (ratified or not) is loaded.
+-# Model: the high tier for that harness from .agents/models.json (the orchestrator tier).
+-# PARALLEL=<n> runs n rows at once (default 6). RESULTS=<file> writes every row's answer.
+-# Exit 0 only when every row routes to its expected agent.
++# headless router and report every misroute.
++#   ROUTER=claude .agents/routing-suite.sh                 (default) Claude Code, claude -p
++#   ROUTER=codex  .agents/routing-suite.sh                 Codex, codex exec
++#   ROUTER=<h>    .agents/routing-suite.sh --resume <file> only the rows a checkpoint left
++# Model: the low tier for that harness from .agents/models.json. A description that the
++# cheapest model routes correctly is clear, so the test is both stricter and cheaper.
++# Shape: one batched call per harness, all rows in one prompt in a fresh shuffled order
++# (SEED=<n> reproduces an order), each request judged independently; the reply is JSON
++# lines {"id","agent"}, parsed strictly: a missing, duplicated or unknown row, or any
++# line that is not one such object, is a failure. Each row is answered once, never
++# retried: a flickering row is a thin margin to flag, not to hide. BATCH=<n> splits the
++# rows into calls of n only if a harness ever rejects the prompt size (default: one call).
++# Lean calls: the router gets the role names and descriptions and the requests, nothing
++# else (no tools, MCP servers, skills, plugins, user settings or project files), from an
++# empty temporary directory, so the test measures the descriptions alone.
++# Usage limit: when a reply is a usage or rate limit message, the suite stops at once,
++# writes a checkpoint (rows done with results, rows remaining; CHECKPOINT=<file>, default
++# ${XDG_STATE_HOME:-~/.local/state}/scholarchain/routing-checkpoint.json), prints the
++# harness that is out, its reset time if given, and the commands to resume, and exits 75.
++# A batch cut by a limit counts as unanswered. A resume refuses a checkpoint whose
++# corpus or descriptions changed, and deletes the checkpoint when it completes.
++# RESULTS=<file> writes one line per row. TIMEOUT=<s> bounds each call (default 900).
++# Exit: 0 every row routes to its expected agent; 1 misroute, missing, duplicated or
++# unparseable row, or router error; 2 setup error; 75 usage limit (checkpoint written).
+ # Owner: factory-engineer (constitutional).
+ set -euo pipefail
+ root=$(git rev-parse --show-toplevel)
+ cd "$root"
+-corpus="${1:-.agents/routing-tests.md}"
+-export ROUTER="${ROUTER:-claude}" PARALLEL="${PARALLEL:-6}" RESULTS="${RESULTS:-}"
++export ROUTER="${ROUTER:-claude}" ROOT="$root"
+ case "$ROUTER" in claude|codex) ;; *) echo "unknown ROUTER '$ROUTER'" >&2; exit 2 ;; esac
+ command -v "$ROUTER" >/dev/null || { echo "routing-suite: '$ROUTER' CLI not installed" >&2; exit 2; }
+ 
+-python3 - "$corpus" <<'PY'
+-import concurrent.futures as cf, json, os, pathlib, re, subprocess, sys, tempfile
++python3 - "$@" <<'PY'
++import atexit, hashlib, json, os, pathlib, random, re, shlex, shutil, subprocess, sys, tempfile, time
+ 
+-corpus, router = sys.argv[1], os.environ["ROUTER"]
++EXIT_OK, EXIT_FAIL, EXIT_SETUP, EXIT_LIMIT = 0, 1, 2, 75
++router, root = os.environ["ROUTER"], os.environ["ROOT"]
++args, resume, corpus = sys.argv[1:], None, ".agents/routing-tests.md"
++while args:
++    a = args.pop(0)
++    if a == "--resume" and args: resume = args.pop(0)
++    elif not a.startswith("-"): corpus = a
++    else: print(f"usage: routing-suite.sh [--resume <checkpoint>] [corpus]", file=sys.stderr); sys.exit(EXIT_SETUP)
++state = pathlib.Path(os.environ.get("XDG_STATE_HOME") or pathlib.Path.home() / ".local/state")
++ckpt_path = pathlib.Path(os.environ.get("CHECKPOINT") or resume
++                         or state / "scholarchain/routing-checkpoint.json").absolute()
++
++# Catalog and corpus.
+ roles = {}
+ for p in sorted(pathlib.Path(".agents/roles").glob("*.md")):
+     m = re.match(r"^---\n(.*?)\n---\n", p.read_text(), re.S)
+@@ -33,47 +58,180 @@
+         elif key: f[key] += " " + line.strip()
+     roles[f["name"]] = f["description"]
+ catalog = "\n".join(f"- {n}: {d}" for n, d in roles.items())
+-rows = []
++rows = {}
+ for line in pathlib.Path(corpus).read_text().split("## Polysemy registry")[0].splitlines():
+     cells = [c.strip() for c in line.strip().strip("|").split("|")]
+     if len(cells) >= 2 and cells[1].strip("`") in roles:
+-        rows.append((cells[0], cells[1].strip("`")))
+-tier = json.loads(pathlib.Path(".agents/models.json").read_text())[router]["high"]
+-tmp = tempfile.mkdtemp(prefix="routing-")
+-
+-def ask(req):
+-    prompt = ("You route work requests for the ScholarChain project to exactly one agent. "
+-              "The agents and their routing descriptions are:\n" + catalog +
+-              "\n\nWhich ONE agent should handle this request? Answer with the agent name "
+-              "only, nothing else.\nRequest: " + req)
++        rows[f"R{len(rows) + 1:03d}"] = (cells[0], cells[1].strip("`"))
++if not rows:
++    print(f"routing-suite: no rows in {corpus}", file=sys.stderr); sys.exit(EXIT_SETUP)
++fingerprint = hashlib.sha256((catalog + "\n" + json.dumps(sorted(rows.items()))).encode()).hexdigest()
++tier = json.loads(pathlib.Path(".agents/models.json").read_text())[router].get("low")
++if not tier or not tier.get("model"):
++    print(f"routing-suite: models.json has no low tier for {router}", file=sys.stderr); sys.exit(EXIT_SETUP)
++model = tier["model"]
++
++done, prior_out = {}, None
++if resume:
++    try: ck = json.loads(pathlib.Path(resume).read_text())
++    except (OSError, ValueError) as e:
++        print(f"routing-suite: cannot read checkpoint {resume}: {e}", file=sys.stderr); sys.exit(EXIT_SETUP)
++    if ck.get("fingerprint") != fingerprint:
++        print("routing-suite: the corpus or a description changed since the checkpoint; "
++              "its results no longer apply. Run the full suite.", file=sys.stderr); sys.exit(EXIT_SETUP)
++    done, prior_out = ck["done"], (ck.get("harness_out"), ck.get("reset"))
++todo = [i for i in rows if i not in done]
++seed = int(os.environ.get("SEED") or random.SystemRandom().randrange(1, 10**9))
++random.Random(seed).shuffle(todo)
++size = int(os.environ.get("BATCH") or 0) or len(todo)
++batches = [todo[k:k + size] for k in range(0, len(todo), size)]
++timeout = int(os.environ.get("TIMEOUT") or 900)
++
++SYSTEM = ("You route work requests for the ScholarChain project to exactly one agent.\n"
++          "The agents and their routing descriptions are:\n" + catalog + "\n\n"
++          "You will receive a list of requests, one per line, each prefixed by its id.\n"
++          "Judge each request independently, as if it were the only request you were given: "
++          "do not compare requests and do not balance agents across them; one agent may win "
++          "many requests or none.\n"
++          "For every request choose the ONE agent that should handle it.\n"
++          "Output exactly one line per request, in any order, and nothing else: no prose, "
++          "no code fences, no blank lines.\n"
++          'Each line is a JSON object with exactly two keys: {"id": "<request id>", '
++          '"agent": "<agent name>"}. Use only agent names from the list above.')
++LIMIT = re.compile(r"hit your\b[^\n]{0,40}\blimit|usage limit|(?:session|weekly|daily|5-hour|"
++                   r"five-hour|rate) limit|limit (?:reached|exceeded)|quota exceeded|"
++                   r"too many requests|\b429\b", re.I)
++RESET = re.compile(r"(?:resets?|try again)\s+(?:at\s+|in\s+|on\s+)?([^\n\"}\\]+?)\s*(?:\.\s|\.$|[\"}]|\\n|$)", re.I)
++tmp = pathlib.Path(tempfile.mkdtemp(prefix="routing-"))
++atexit.register(shutil.rmtree, tmp, True)
++(tmp / "router-instructions.md").write_text(SYSTEM + "\n")
++CODEX_OFF = ["shell_tool", "unified_exec", "apps", "plugins", "browser_use", "computer_use",
++             "image_generation", "view_image", "skill_search", "tool_suggest", "sleep_tool",
++             "goals", "in_app_browser", "incremental_tools"]
++
++def call(n, ids):
++    """One router call. Returns (reply text, raw text for limit checks, flags, usage)."""
++    prompt = "Requests:\n" + "\n".join(f"{i}: {rows[i][0]}" for i in ids) + "\n"
+     if router == "claude":
+-        cmd = ["claude", "-p", prompt, "--model", tier["model"], "--max-turns", "1",
+-               "--output-format", "text"]
+-        if tier.get("effort"): cmd += ["--effort", tier["effort"]]
+-        out = subprocess.run(cmd, cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True,
+-                             text=True, timeout=300).stdout
+-    else:
+-        last = os.path.join(tmp, f"last-{abs(hash(req))}.txt")
+-        cmd = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only",
+-               "-C", tmp, "-m", tier["model"], "-o", last]
+-        if tier.get("model_reasoning_effort"):
+-            cmd += ["-c", f'model_reasoning_effort="{tier["model_reasoning_effort"]}"']
+-        subprocess.run(cmd + [prompt], cwd=tmp, stdin=subprocess.DEVNULL,
+-                       capture_output=True, text=True, timeout=300)
+-        out = pathlib.Path(last).read_text() if os.path.exists(last) else ""
+-    words = re.findall(r"[a-z][a-z-]*[a-z]", out.lower())
+-    return next((w for w in words if w in roles), out.strip()[:60] or "<no answer>")
+-
+-with cf.ThreadPoolExecutor(max_workers=int(os.environ["PARALLEL"])) as ex:
+-    answers = list(ex.map(lambda r: ask(r[0]), rows))
+-ok = 0
+-lines = []
+-for (req, want), got in zip(rows, answers):
+-    lines.append(f"{'PASS' if got == want else 'MISROUTE'} | {req} | expected {want} | got {got}")
+-    if got == want: ok += 1
+-    else: print(f"MISROUTE: '{req}' went to '{got}', expected '{want}'")
++        flags = ["--model", model, "--max-turns", "1", "--output-format", "json",
++                 "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
++                 "--setting-sources", "project", "--no-session-persistence"]
++        if tier.get("effort"): flags += ["--effort", tier["effort"]]
++        cmd = ["claude", "-p", prompt, "--system-prompt", SYSTEM] + flags
++        try:
++            p = subprocess.run(cmd, cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True,
++                               text=True, timeout=timeout)
++        except subprocess.TimeoutExpired:
++            return "", f"timeout after {timeout}s", flags, {}
++        reply, usage = p.stdout, {}
++        try:
++            d = json.loads(p.stdout); reply = str(d.get("result") or ""); usage = d.get("usage") or {}
++        except ValueError: pass
++        return reply, p.stdout + "\n" + p.stderr + f"\nexit {p.returncode}", flags, usage
++    last = tmp / f"last-{n}.txt"
++    flags = ["--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
++             "-s", "read-only", "-C", str(tmp), "-m", model, "--json",
++             "-c", f"model_instructions_file={json.dumps(str(tmp / 'router-instructions.md'))}",
++             "-c", 'web_search="disabled"']
++    if tier.get("model_reasoning_effort"):
++        flags += ["-c", f'model_reasoning_effort="{tier["model_reasoning_effort"]}"']
++    for feat in CODEX_OFF: flags += ["--disable", feat]
++    cmd = ["codex", "exec"] + flags + ["-o", str(last), "-"]
++    try:
++        p = subprocess.run(cmd, cwd=tmp, input=prompt, capture_output=True, text=True,
++                           timeout=timeout)
++    except subprocess.TimeoutExpired:
++        return "", f"timeout after {timeout}s", flags, {}
++    usage = {}
++    for line in p.stdout.splitlines():
++        try:
++            e = json.loads(line)
++            if e.get("type") == "turn.completed": usage = e.get("usage") or {}
++        except ValueError: pass
++    reply = last.read_text() if last.exists() else ""
++    return reply, p.stdout + "\n" + p.stderr + f"\nexit {p.returncode}", flags, usage
++
++def parse(reply, ids):
++    """Strict JSON lines. Returns ({id: [agents]}, [bad lines])."""
++    answers, bad = {}, []
++    for line in reply.splitlines():
++        s = line.strip()
++        if not s or re.fullmatch(r"```[A-Za-z]*", s): continue
++        try: o = json.loads(s)
++        except ValueError: bad.append(s); continue
++        if (not isinstance(o, dict) or set(o) != {"id", "agent"}
++                or not isinstance(o["id"], str) or not isinstance(o["agent"], str)
++                or o["id"] not in ids):
++            bad.append(s); continue
++        answers.setdefault(o["id"], []).append(o["agent"].strip())
++    return answers, bad
++
++def stop_for_limit(raw, remaining):
++    reset = RESET.search(raw)
++    reset = reset.group(1).strip().rstrip(".") if reset else "not given in the message"
++    ck = {"version": 1, "fingerprint": fingerprint, "corpus": corpus,
++          "written": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "harness_out": router,
++          "model": model, "reset": reset, "limit_message": LIMIT.search(raw).group(0),
++          "done": done, "remaining": sorted(remaining)}
++    ckpt_path.parent.mkdir(parents=True, exist_ok=True)
++    ckpt_path.write_text(json.dumps(ck, indent=2) + "\n")
++    other = "codex" if router == "claude" else "claude"
++    q = shlex.quote
++    print(f"\nrouting-suite: USAGE LIMIT. {router} ({model}) is out; reset: {reset}.")
++    print(f"  Rows done: {len(done)} of {len(rows)}; remaining: {len(remaining)}.")
++    print(f"  Checkpoint: {ckpt_path}")
++    if prior_out and prior_out[0] == other:
++        print(f"  Note: {other} also reported a limit when this checkpoint was written "
++              f"(reset: {prior_out[1]}).")
++    print(f"  Resume the remaining rows in the other harness now:")
++    print(f"    cd {q(root)} && ROUTER={other} .agents/routing-suite.sh --resume {q(str(ckpt_path))}")
++    print(f"  Or in the same harness after the reset:")
++    print(f"    cd {q(root)} && ROUTER={router} .agents/routing-suite.sh --resume {q(str(ckpt_path))}")
++    print("  A resumed run mixes harnesses per row; green under every harness still needs one")
++    print("  complete run per harness.")
++    sys.exit(EXIT_LIMIT)
++
++start, failed, notes = time.time(), False, []
++print(f"routing-suite: {router}, model {model}, {len(todo)} rows to ask"
++      f"{f' ({len(done)} already done in the checkpoint)' if done else ''}, "
++      f"{len(batches)} call(s), seed {seed}")
++for n, ids in enumerate(batches, 1):
++    t0 = time.time()
++    reply, raw, flags, usage = call(n, ids)
++    answers, bad = parse(reply, set(ids))
++    complete = not bad and all(len(answers.get(i, [])) == 1 for i in ids)
++    if not complete and LIMIT.search(raw + "\n" + reply):
++        stop_for_limit(raw + "\n" + reply, [i for b in batches[n - 1:] for i in b])
++    print(f"  call {n}/{len(batches)}: {len(ids)} rows, {time.time() - t0:.0f}s, "
++          f"usage {json.dumps(usage, separators=(',', ':'))}")
++    print(f"    flags: {' '.join(shlex.quote(x) for x in flags)}")
++    if not reply.strip():
++        failed = True
++        notes.append(f"ROUTER ERROR (call {n}): no reply; output tail: {raw.strip()[-400:]!r}")
++    for s in bad:
++        failed = True
++        notes.append(f"UNPARSEABLE (call {n}): {s[:120]!r}")
++    for i in ids:
++        got = answers.get(i, [])
++        done[i] = {"got": got[0] if len(got) == 1 else
++                   ("<missing>" if not got else "<duplicate: " + ", ".join(got) + ">"),
++                   "router": router, "model": model}
++
++ok, lines = 0, []
++for i, (req, want) in rows.items():
++    r = done[i]
++    passed = r["got"] == want
++    ok += passed
++    lines.append(f"{'PASS' if passed else 'MISROUTE'} | {i} | {req} | expected {want} | "
++                 f"got {r['got']} | {r['router']} {r['model']}")
++    if not passed: print(f"MISROUTE: {i} '{req}' went to '{r['got']}', expected '{want}'")
++for s in notes: print(s)
+ if os.environ.get("RESULTS"):
+     pathlib.Path(os.environ["RESULTS"]).write_text("\n".join(lines) + "\n")
+-print(f"==> routing ({router}, {tier['model']}) {ok}/{len(rows)}")
+-sys.exit(0 if ok == len(rows) and rows else 1)
++if resume and ckpt_path.exists():
++    ckpt_path.unlink(); print(f"routing-suite: checkpoint consumed and removed: {ckpt_path}")
++routers = sorted({r["router"] for r in done.values()})
++print(f"==> routing ({'+'.join(routers)}, {model if len(routers) == 1 else 'mixed'}) "
++      f"{ok}/{len(rows)} in {time.time() - start:.0f}s")
++sys.exit(EXIT_OK if ok == len(rows) and not failed else EXIT_FAIL)
+ PY
+diff --git a/.agents/routing-tests.md b/.agents/routing-tests.md
+--- a/.agents/routing-tests.md
++++ b/.agents/routing-tests.md
+@@ -2,9 +2,10 @@
+ 
+ <!-- Owner: factory-engineer (constitutional). Run .agents/routing-suite.sh under every
+ harness (ROUTER=claude and ROUTER=codex) after any description change, router model
+-upgrade or new agent. When a real request misroutes, add it here first as a failing
+-row, then repair the description, then re-run to green. Never repair by naming agents
+-in prompts. -->
++upgrade or new agent. It asks the low tier in one batched call per harness; exit 75
++means a usage limit stopped it, and it prints the --resume command. When a real request
++misroutes, add it here first as a failing row, then repair the description, then re-run
++to green. Never repair by naming agents in prompts. -->
+ 
+ Each row is one request and the one agent that must win it.
+ Positive rows: each agent wins its own work, five per agent.
+@@ -188,6 +189,7 @@
+ | review | code-reviewer | license check at the source (dataset-engineer) |
+ | schema | domain-engineer | dataset notes (dataset); table keys (storage) |
+ | prompt | rag-engineer | adjudication prompt (entity-resolution-engineer) |
++| resolver | rag-engineer | batch matching (entity-resolution-engineer) |
+ | experiment, benchmark | experiment-engineer | - |
+ | alarm, incident | incident-responder | alarm resource in Terraform (infra-engineer) |
+ | pipeline run | deploy-engineer | pipeline code (hadoop, spark); CI (infra) |
+diff --git a/.agents/skills/handoff/SKILL.md b/.agents/skills/handoff/SKILL.md
+--- a/.agents/skills/handoff/SKILL.md
++++ b/.agents/skills/handoff/SKILL.md
+@@ -24,10 +24,16 @@
+    - the exact next step, written as the next work order line;
+    - the commands that verify the state (`git status --short`,
+      `.agents/render.sh --check`, `sbt check` when sources changed);
++   - when a harness hit its usage limit: which harness to continue in and the exact
++     command to start it there, for example
++     `cd ~/dev/ScholarChain && codex "Read STATUS.md and continue with its next step."`;
+    - <argument>, if given.
++   An agent cut off by a usage limit wrote nothing after the limit, so the note relies
++   only on `STATUS.md`, saved reports and `git status`, never on a last-moment save.
+ 3. Too close to the cut-off to delegate: write the same note to
+    `docs/agent-runs/phase-NN/handoff.md` (orchestrator territory) instead; the next
+    session's first task routes it to documentation-engineer for `STATUS.md`.
+ 4. Stop. Never commit, never start the next task.
+ 
+-Report: the `STATUS.md` (or `handoff.md`) path and the next step it names.
++Report: the `STATUS.md` (or `handoff.md`) path and the next step it names; after a
++usage limit, also the harness to continue in and the exact command.
+diff --git a/AGENTS.md b/AGENTS.md
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -93,6 +93,10 @@
+   model name; `.agents/models.json` maps tiers to models per harness.
+ - The orchestrator (main session) runs on the high tier: Claude Code `opus` with effort
+   high, Codex `gpt-6.2-astra` with reasoning effort high.
++- Per-task model: a role's tier is its default, and for a high-tier role its floor.
++  For a small, mechanical task the orchestrator may run a standard-tier role on `low`
++  (`haiku`, `gpt-6-luna`), or raise any role to high, and says so in the work order.
++  This authorizes the Agent-tool and `spawn_agent` model overrides (`docs/agents.md` 4).
+ - The orchestrator never does a role's work inline; it delegates with a work order and
+   reads the report.
+   If a harness cannot spawn the role as a subagent, the human starts a fresh session with
+@@ -101,8 +105,8 @@
+ - Both harnesses must be able to pick up where the other stopped.
+   Switch harness only between steps, after the step's report is saved and `STATUS.md` is
+   updated; nothing lives only in one harness's private memory.
+-- Cross-vendor review is the default: code-reviewer and test-engineer run under the
+-  harness that did not write the change (`docs/agents.md` section 7).
++- code-reviewer and test-engineer run in the same harness that did the work, always as a
++  freshly spawned agent with fresh context, never a continued or author context.
+ 
+ ## Phases run as small tasks
+ 
+@@ -122,6 +126,8 @@
+ - At the end, the orchestrator gives the human one phase report in the main session,
+   with every agent report in full, not summarized.
+ - Before a cut-off (usage or context limit), run `/handoff` (`.agents/skills/handoff/`).
++  A usage-limited agent can write nothing more, so `STATUS.md` after every task is the
++  checkpoint; the orchestrator names the harness to continue in and the exact command.
+ 
+ ## Reports
+ 
+diff --git a/.claude/agents/build-engineer.md b/.claude/agents/build-engineer.md
+--- a/.claude/agents/build-engineer.md
++++ b/.claude/agents/build-engineer.md
+@@ -5,7 +5,8 @@
+   Versions.scala ledger), .scalafmt.conf, .gitignore, local compose files, packaging and
+   the check, fmt, packageJobs and dockerLocal aliases. Use for ANY build structure,
+   module wiring, dependency scope, plugin or packaging change. Library version bumps
+-  belong to dependency-updater, machine tools to toolchain-engineer. Never writes
++  belong to dependency-updater, Terraform provider versions to infra-engineer, machine
++  tools to toolchain-engineer. Never writes
+   application source.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ model: sonnet
+diff --git a/.claude/agents/dependency-updater.md b/.claude/agents/dependency-updater.md
+--- a/.claude/agents/dependency-updater.md
++++ b/.claude/agents/dependency-updater.md
+@@ -4,7 +4,8 @@
+   project/Versions.scala and reports release notes and CVEs. Use for ANY library version
+   bump, patch or minor upgrade, or security advisory on a Scala, uPickle, test, Hadoop,
+   Spark, AWS SDK or logging library. Never changes build structure, plugins, the sbt
+-  version or machine tools; majors go to the human as written analysis.
++  version, Terraform provider versions or machine tools; majors go to the human as
++  written analysis.
+ tools: Read, Grep, Glob, Edit, Bash, WebSearch, WebFetch
+ model: sonnet
+ effort: medium
+diff --git a/.claude/agents/deploy-engineer.md b/.claude/agents/deploy-engineer.md
+--- a/.claude/agents/deploy-engineer.md
++++ b/.claude/agents/deploy-engineer.md
+@@ -3,7 +3,8 @@
+ description: Executes approved ScholarChain scripts in approved environments - deploy,
+   rollback and bounded cloud pipeline runs through scripts/deploy.sh, rollback.sh,
+   smoke-test.sh and run-bounded-pipeline.sh, with the plan SHA-256 the human signed. Use
+-  via /deploy, /rollback or /run-pipeline, or when a release must go out or roll back.
++  via /deploy, /rollback or /run-pipeline, to apply an approved plan, to run jobs on
++  EMR, or when a release must go out or roll back.
+   Writes new release records under releases/; never authors scripts or Terraform.
+ tools: Read, Grep, Glob, Write, Bash, mcp__aws-api__call_aws,
+   mcp__aws-api__suggest_aws_commands
+diff --git a/.claude/agents/domain-engineer.md b/.claude/agents/domain-engineer.md
+--- a/.claude/agents/domain-engineer.md
++++ b/.claude/agents/domain-engineer.md
+@@ -6,7 +6,8 @@
+   ranges, pair order, start and end years), uPickle wire formats, schema versions and
+   the configuration loader. Use for ANY change to shared records, record validation,
+   serialization contracts, stable IDs or configuration contracts. Never writes dataset
+-  scripts, jobs, adapters or routes.
++  scripts, jobs, adapters or routes; DynamoDB key schemas belong to storage-engineer and
++  adversarial tests to test-engineer.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ model: sonnet
+ effort: medium
+diff --git a/.claude/agents/entity-resolution-engineer.md b/.claude/agents/entity-resolution-engineer.md
+--- a/.claude/agents/entity-resolution-engineer.md
++++ b/.claude/agents/entity-resolution-engineer.md
+@@ -5,8 +5,8 @@
+   scoring policy, ACCEPTED, REJECTED, UNRESOLVED and CONFLICT thresholds, bounded LLM
+   adjudication with its prompt in src/main/resources, gold-set calibration and review
+   queues. Use for ANY batch entity linking, deduplication, author disambiguation or
+-  match threshold change; query-time name resolution belongs to rag-engineer. Never
+-  writes graph analytics.
++  match threshold change. The resolver (query-time researcher name resolution and its
++  abstention) belongs to rag-engineer. Never writes graph analytics.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ model: opus
+ effort: high
+diff --git a/.claude/agents/experiment-engineer.md b/.claude/agents/experiment-engineer.md
+--- a/.claude/agents/experiment-engineer.md
++++ b/.claude/agents/experiment-engineer.md
+@@ -5,7 +5,8 @@
+   for EMR baseline and burst scaling, SQS embedding backlog, query load at several
+   concurrency levels, retrieval modes, failure recovery and entity-resolution, graph and
+   answer quality. Use via /experiment or for ANY benchmark, elasticity or evaluation run.
+-  Raw results are immutable; never tunes production algorithms.
++  Raw results are immutable; never tunes production algorithms or parameters such as
++  fusion weights (their module owner does).
+ tools: Read, Grep, Glob, Write, Edit, Bash, mcp__aws-api__call_aws,
+   mcp__aws-api__suggest_aws_commands
+ model: sonnet
+diff --git a/.claude/agents/hadoop-engineer.md b/.claude/agents/hadoop-engineer.md
+--- a/.claude/agents/hadoop-engineer.md
++++ b/.claude/agents/hadoop-engineer.md
+@@ -4,8 +4,8 @@
+   record extraction, per-source normalizers, identifier extraction, blocking keys,
+   candidate features, publication-team and coauthor-pair expansion, partitioners,
+   counters and reject outputs. Use for ANY mapper, reducer, input format, partitioner or
+-  Hadoop counter change. Spark jobs belong to spark-engineer and EMR scripts to
+-  infra-engineer.
++  Hadoop counter change. Aggregating pairs into weighted coauthor edges and other Spark
++  jobs belong to spark-engineer, and EMR scripts to infra-engineer.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ model: sonnet
+ effort: medium
+diff --git a/.claude/agents/infra-engineer.md b/.claude/agents/infra-engineer.md
+--- a/.claude/agents/infra-engineer.md
++++ b/.claude/agents/infra-engineer.md
+@@ -5,8 +5,9 @@
+   ECR, ECS Fargate, Step Functions, SQS, CloudWatch alarms and budgets), scripts/**
+   (check, package, plan, deploy, rollback, smoke-test, run-bounded-pipeline,
+   run-experiment, archive-evidence, cleanup) and .github/workflows. Use for ANY
+-  Terraform, operational script or CI workflow change. Produces validated plans; never
+-  applies and never deploys.
++  Terraform (including provider version constraints), operational script or CI workflow
++  change. Produces validated plans; never
++  applies a plan, deploys or runs jobs on EMR.
+ tools: Read, Grep, Glob, Write, Edit, Bash, mcp__terraform__search_provider_docs,
+   mcp__terraform__get_provider_details, mcp__terraform__get_latest_provider_version,
+   mcp__terraform__get_provider_capabilities, mcp__terraform__search_modules,
+diff --git a/.claude/agents/rag-engineer.md b/.claude/agents/rag-engineer.md
+--- a/.claude/agents/rag-engineer.md
++++ b/.claude/agents/rag-engineer.md
+@@ -5,7 +5,8 @@
+   PathFinder and community stages with their parameterized Neptune query templates, S3
+   Vectors retrieval, fusion, evidence bundles, answer synthesis, claim verification,
+   versioned prompts and schemas, embedding text templates. Use for ANY retrieval,
+-  grounding, prompt or runtime graph query change. HTTP routes belong to service-engineer.
++  fusion weight, grounding, prompt or runtime graph query change, including tuning to
++  improve a benchmark. HTTP routes belong to service-engineer.
+ tools: Read, Grep, Glob, Write, Edit, Bash, mcp__aws-docs__search_documentation,
+   mcp__aws-docs__read_documentation, mcp__aws-docs__read_sections
+ model: opus
+diff --git a/.claude/agents/spark-engineer.md b/.claude/agents/spark-engineer.md
+--- a/.claude/agents/spark-engineer.md
++++ b/.claude/agents/spark-engineer.md
+@@ -4,8 +4,9 @@
+   weighted coauthorship graph and compute collaboration metrics - distinct coauthors,
+   team-size statistics, weighted degree, connected components, shortest-path evidence,
+   communities, bridge scores, k-core, time windows, semantic summaries and Parquet
+-  exports with load manifests. Use for ANY graph construction or graph analytics change.
+-  Never writes MapReduce parsers or runtime APIs.
++  exports with load manifests. Use for ANY graph construction or graph analytics change,
++  including aggregating coauthor pair candidates into weighted coauthor edges. Never
++  writes MapReduce parsers or runtime APIs.
+ tools: Read, Grep, Glob, Write, Edit, Bash
+ model: opus
+ effort: high
+diff --git a/.claude/agents/storage-engineer.md b/.claude/agents/storage-engineer.md
+--- a/.claude/agents/storage-engineer.md
++++ b/.claude/agents/storage-engineer.md
+@@ -2,10 +2,10 @@
+ name: storage-engineer
+ description: Owns modules/storage FROM SCRATCH - Scala ports, adapters and loaders for
+   S3 zones and run manifests, Neptune bulk-load manifests and parameterized openCypher,
+-  DynamoDB tables, keys and conditional writes, S3 Vectors indexes, vector keys,
++  DynamoDB tables, key schemas and conditional writes, S3 Vectors indexes, vector keys,
+   metadata and the embedding write queue, and optional OpenSearch. Use for ANY data
+-  loading, store client, key design or vector ingestion change. Runtime graph query
+-  templates belong to rag-engineer and Terraform resources to infra-engineer.
++  loading, store client, DynamoDB key schema or vector ingestion change. Runtime graph
++  query templates belong to rag-engineer and Terraform resources to infra-engineer.
+ tools: Read, Grep, Glob, Write, Edit, Bash, mcp__aws-docs__search_documentation,
+   mcp__aws-docs__read_documentation, mcp__aws-docs__read_sections,
+   mcp__aws-docs__search_table
+diff --git a/.claude/commands/handoff.md b/.claude/commands/handoff.md
+--- a/.claude/commands/handoff.md
++++ b/.claude/commands/handoff.md
+@@ -22,12 +22,18 @@
+    - the exact next step, written as the next work order line;
+    - the commands that verify the state (`git status --short`,
+      `.agents/render.sh --check`, `sbt check` when sources changed);
++   - when a harness hit its usage limit: which harness to continue in and the exact
++     command to start it there, for example
++     `cd ~/dev/ScholarChain && codex "Read STATUS.md and continue with its next step."`;
+    - <argument>, if given.
++   An agent cut off by a usage limit wrote nothing after the limit, so the note relies
++   only on `STATUS.md`, saved reports and `git status`, never on a last-moment save.
+ 3. Too close to the cut-off to delegate: write the same note to
+    `docs/agent-runs/phase-NN/handoff.md` (orchestrator territory) instead; the next
+    session's first task routes it to documentation-engineer for `STATUS.md`.
+ 4. Stop. Never commit, never start the next task.
+ 
+-Report: the `STATUS.md` (or `handoff.md`) path and the next step it names.
++Report: the `STATUS.md` (or `handoff.md`) path and the next step it names; after a
++usage limit, also the harness to continue in and the exact command.
+ 
+ Arguments given by the user: $ARGUMENTS
+diff --git a/.claude/hooks/validate-agent-files.sh b/.claude/hooks/validate-agent-files.sh
+--- a/.claude/hooks/validate-agent-files.sh
++++ b/.claude/hooks/validate-agent-files.sh
+@@ -141,9 +141,9 @@
+     if cx[key].get("args", []) != mcp[key].get("args", []): err(f"MCP '{key}': args differ between harnesses")
+     if cx[key].get("url") != mcp[key].get("url"): err(f"MCP '{key}': url differs between harnesses")
+ 
+-# Models: every tier mapped for both harnesses.
++# Models: every tier mapped for both harnesses (low: routing suite and step-downs only).
+ for h in ("claude", "codex"):
+-    for tier in ("high", "standard"):
++    for tier in ("high", "standard", "low"):
+         if not models.get(h, {}).get(tier, {}).get("model"): err(f"models.json: {h}.{tier} unmapped")
+ 
+ # Hook registration in both harnesses, and floor content.
+diff --git a/.codex/agents/build-engineer.toml b/.codex/agents/build-engineer.toml
+--- a/.codex/agents/build-engineer.toml
++++ b/.codex/agents/build-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/build-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "build-engineer"
+-description = "Creates the ScholarChain sbt multi-project build FROM SCRATCH and owns its structure - build.sbt, project/* (plugins.sbt, build.properties, the layout of the Versions.scala ledger), .scalafmt.conf, .gitignore, local compose files, packaging and the check, fmt, packageJobs and dockerLocal aliases. Use for ANY build structure, module wiring, dependency scope, plugin or packaging change. Library version bumps belong to dependency-updater, machine tools to toolchain-engineer. Never writes application source."
++description = "Creates the ScholarChain sbt multi-project build FROM SCRATCH and owns its structure - build.sbt, project/* (plugins.sbt, build.properties, the layout of the Versions.scala ledger), .scalafmt.conf, .gitignore, local compose files, packaging and the check, fmt, packageJobs and dockerLocal aliases. Use for ANY build structure, module wiring, dependency scope, plugin or packaging change. Library version bumps belong to dependency-updater, Terraform provider versions to infra-engineer, machine tools to toolchain-engineer. Never writes application source."
+ model = "gpt-6.2-sol"
+ model_reasoning_effort = "medium"
+ developer_instructions = '''
+diff --git a/.codex/agents/dependency-updater.toml b/.codex/agents/dependency-updater.toml
+--- a/.codex/agents/dependency-updater.toml
++++ b/.codex/agents/dependency-updater.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/dependency-updater.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "dependency-updater"
+-description = "Moves library VERSION values in the sbt version ledger project/Versions.scala and reports release notes and CVEs. Use for ANY library version bump, patch or minor upgrade, or security advisory on a Scala, uPickle, test, Hadoop, Spark, AWS SDK or logging library. Never changes build structure, plugins, the sbt version or machine tools; majors go to the human as written analysis."
++description = "Moves library VERSION values in the sbt version ledger project/Versions.scala and reports release notes and CVEs. Use for ANY library version bump, patch or minor upgrade, or security advisory on a Scala, uPickle, test, Hadoop, Spark, AWS SDK or logging library. Never changes build structure, plugins, the sbt version, Terraform provider versions or machine tools; majors go to the human as written analysis."
+ model = "gpt-6.2-sol"
+ model_reasoning_effort = "medium"
+ developer_instructions = '''
+diff --git a/.codex/agents/deploy-engineer.toml b/.codex/agents/deploy-engineer.toml
+--- a/.codex/agents/deploy-engineer.toml
++++ b/.codex/agents/deploy-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/deploy-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "deploy-engineer"
+-description = "Executes approved ScholarChain scripts in approved environments - deploy, rollback and bounded cloud pipeline runs through scripts/deploy.sh, rollback.sh, smoke-test.sh and run-bounded-pipeline.sh, with the plan SHA-256 the human signed. Use via /deploy, /rollback or /run-pipeline, or when a release must go out or roll back. Writes new release records under releases/; never authors scripts or Terraform."
++description = "Executes approved ScholarChain scripts in approved environments - deploy, rollback and bounded cloud pipeline runs through scripts/deploy.sh, rollback.sh, smoke-test.sh and run-bounded-pipeline.sh, with the plan SHA-256 the human signed. Use via /deploy, /rollback or /run-pipeline, to apply an approved plan, to run jobs on EMR, or when a release must go out or roll back. Writes new release records under releases/; never authors scripts or Terraform."
+ model = "gpt-6.2-astra"
+ model_reasoning_effort = "high"
+ developer_instructions = '''
+diff --git a/.codex/agents/domain-engineer.toml b/.codex/agents/domain-engineer.toml
+--- a/.codex/agents/domain-engineer.toml
++++ b/.codex/agents/domain-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/domain-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "domain-engineer"
+-description = "Owns modules/core FROM SCRATCH - the shared Scala 3 domain records (WorkRecord, AuthorMention, CoauthorEdge, MatchDecision, EvidenceItem, QueryPlan and the rest), stable ID functions, enums, record validation rules (provenance, confidence ranges, pair order, start and end years), uPickle wire formats, schema versions and the configuration loader. Use for ANY change to shared records, record validation, serialization contracts, stable IDs or configuration contracts. Never writes dataset scripts, jobs, adapters or routes."
++description = "Owns modules/core FROM SCRATCH - the shared Scala 3 domain records (WorkRecord, AuthorMention, CoauthorEdge, MatchDecision, EvidenceItem, QueryPlan and the rest), stable ID functions, enums, record validation rules (provenance, confidence ranges, pair order, start and end years), uPickle wire formats, schema versions and the configuration loader. Use for ANY change to shared records, record validation, serialization contracts, stable IDs or configuration contracts. Never writes dataset scripts, jobs, adapters or routes; DynamoDB key schemas belong to storage-engineer and adversarial tests to test-engineer."
+ model = "gpt-6.2-sol"
+ model_reasoning_effort = "medium"
+ developer_instructions = '''
+diff --git a/.codex/agents/entity-resolution-engineer.toml b/.codex/agents/entity-resolution-engineer.toml
+--- a/.codex/agents/entity-resolution-engineer.toml
++++ b/.codex/agents/entity-resolution-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/entity-resolution-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "entity-resolution-engineer"
+-description = "Owns modules/entity-resolution FROM SCRATCH - researcher and work identity matching - exact-ID rules, name and title normalization, match features, the versioned scoring policy, ACCEPTED, REJECTED, UNRESOLVED and CONFLICT thresholds, bounded LLM adjudication with its prompt in src/main/resources, gold-set calibration and review queues. Use for ANY batch entity linking, deduplication, author disambiguation or match threshold change; query-time name resolution belongs to rag-engineer. Never writes graph analytics."
++description = "Owns modules/entity-resolution FROM SCRATCH - researcher and work identity matching - exact-ID rules, name and title normalization, match features, the versioned scoring policy, ACCEPTED, REJECTED, UNRESOLVED and CONFLICT thresholds, bounded LLM adjudication with its prompt in src/main/resources, gold-set calibration and review queues. Use for ANY batch entity linking, deduplication, author disambiguation or match threshold change. The resolver (query-time researcher name resolution and its abstention) belongs to rag-engineer. Never writes graph analytics."
+ model = "gpt-6.2-astra"
+ model_reasoning_effort = "high"
+ developer_instructions = '''
+diff --git a/.codex/agents/experiment-engineer.toml b/.codex/agents/experiment-engineer.toml
+--- a/.codex/agents/experiment-engineer.toml
++++ b/.codex/agents/experiment-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/experiment-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "experiment-engineer"
+-description = "Owns experiments/** and load-tests/** FROM SCRATCH - experiment manifests, load generators, raw result collectors, plots from raw data, and the evaluation runs for EMR baseline and burst scaling, SQS embedding backlog, query load at several concurrency levels, retrieval modes, failure recovery and entity-resolution, graph and answer quality. Use via /experiment or for ANY benchmark, elasticity or evaluation run. Raw results are immutable; never tunes production algorithms."
++description = "Owns experiments/** and load-tests/** FROM SCRATCH - experiment manifests, load generators, raw result collectors, plots from raw data, and the evaluation runs for EMR baseline and burst scaling, SQS embedding backlog, query load at several concurrency levels, retrieval modes, failure recovery and entity-resolution, graph and answer quality. Use via /experiment or for ANY benchmark, elasticity or evaluation run. Raw results are immutable; never tunes production algorithms or parameters such as fusion weights (their module owner does)."
+ model = "gpt-6.2-sol"
+ model_reasoning_effort = "medium"
+ developer_instructions = '''
+diff --git a/.codex/agents/hadoop-engineer.toml b/.codex/agents/hadoop-engineer.toml
+--- a/.codex/agents/hadoop-engineer.toml
++++ b/.codex/agents/hadoop-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/hadoop-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "hadoop-engineer"
+-description = "Owns modules/hadoop FROM SCRATCH - the Hadoop MapReduce jobs - DBLP XML record extraction, per-source normalizers, identifier extraction, blocking keys, candidate features, publication-team and coauthor-pair expansion, partitioners, counters and reject outputs. Use for ANY mapper, reducer, input format, partitioner or Hadoop counter change. Spark jobs belong to spark-engineer and EMR scripts to infra-engineer."
++description = "Owns modules/hadoop FROM SCRATCH - the Hadoop MapReduce jobs - DBLP XML record extraction, per-source normalizers, identifier extraction, blocking keys, candidate features, publication-team and coauthor-pair expansion, partitioners, counters and reject outputs. Use for ANY mapper, reducer, input format, partitioner or Hadoop counter change. Aggregating pairs into weighted coauthor edges and other Spark jobs belong to spark-engineer, and EMR scripts to infra-engineer."
+ model = "gpt-6.2-sol"
+ model_reasoning_effort = "medium"
+ developer_instructions = '''
+diff --git a/.codex/agents/infra-engineer.toml b/.codex/agents/infra-engineer.toml
+--- a/.codex/agents/infra-engineer.toml
++++ b/.codex/agents/infra-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/infra-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "infra-engineer"
+-description = "Creates and maintains everything that provisions or ships ScholarChain FROM SCRATCH - infra/terraform/** (VPC, IAM, KMS, S3, EMR, DynamoDB, Neptune, S3 Vectors, ECR, ECS Fargate, Step Functions, SQS, CloudWatch alarms and budgets), scripts/** (check, package, plan, deploy, rollback, smoke-test, run-bounded-pipeline, run-experiment, archive-evidence, cleanup) and .github/workflows. Use for ANY Terraform, operational script or CI workflow change. Produces validated plans; never applies and never deploys."
++description = "Creates and maintains everything that provisions or ships ScholarChain FROM SCRATCH - infra/terraform/** (VPC, IAM, KMS, S3, EMR, DynamoDB, Neptune, S3 Vectors, ECR, ECS Fargate, Step Functions, SQS, CloudWatch alarms and budgets), scripts/** (check, package, plan, deploy, rollback, smoke-test, run-bounded-pipeline, run-experiment, archive-evidence, cleanup) and .github/workflows. Use for ANY Terraform (including provider version constraints), operational script or CI workflow change. Produces validated plans; never applies a plan, deploys or runs jobs on EMR."
+ model = "gpt-6.2-astra"
+ model_reasoning_effort = "high"
+ developer_instructions = '''
+diff --git a/.codex/agents/rag-engineer.toml b/.codex/agents/rag-engineer.toml
+--- a/.codex/agents/rag-engineer.toml
++++ b/.codex/agents/rag-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/rag-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "rag-engineer"
+-description = "Owns modules/rag and prompts/** FROM SCRATCH - the query-time Graph-RAG workflow - query planner, query-time researcher resolver and its abstention, metrics, PathFinder and community stages with their parameterized Neptune query templates, S3 Vectors retrieval, fusion, evidence bundles, answer synthesis, claim verification, versioned prompts and schemas, embedding text templates. Use for ANY retrieval, grounding, prompt or runtime graph query change. HTTP routes belong to service-engineer."
++description = "Owns modules/rag and prompts/** FROM SCRATCH - the query-time Graph-RAG workflow - query planner, query-time researcher resolver and its abstention, metrics, PathFinder and community stages with their parameterized Neptune query templates, S3 Vectors retrieval, fusion, evidence bundles, answer synthesis, claim verification, versioned prompts and schemas, embedding text templates. Use for ANY retrieval, fusion weight, grounding, prompt or runtime graph query change, including tuning to improve a benchmark. HTTP routes belong to service-engineer."
+ model = "gpt-6.2-astra"
+ model_reasoning_effort = "high"
+ developer_instructions = '''
+diff --git a/.codex/agents/spark-engineer.toml b/.codex/agents/spark-engineer.toml
+--- a/.codex/agents/spark-engineer.toml
++++ b/.codex/agents/spark-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/spark-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "spark-engineer"
+-description = "Owns modules/spark FROM SCRATCH - the Spark jobs that build the temporal weighted coauthorship graph and compute collaboration metrics - distinct coauthors, team-size statistics, weighted degree, connected components, shortest-path evidence, communities, bridge scores, k-core, time windows, semantic summaries and Parquet exports with load manifests. Use for ANY graph construction or graph analytics change. Never writes MapReduce parsers or runtime APIs."
++description = "Owns modules/spark FROM SCRATCH - the Spark jobs that build the temporal weighted coauthorship graph and compute collaboration metrics - distinct coauthors, team-size statistics, weighted degree, connected components, shortest-path evidence, communities, bridge scores, k-core, time windows, semantic summaries and Parquet exports with load manifests. Use for ANY graph construction or graph analytics change, including aggregating coauthor pair candidates into weighted coauthor edges. Never writes MapReduce parsers or runtime APIs."
+ model = "gpt-6.2-astra"
+ model_reasoning_effort = "high"
+ developer_instructions = '''
+diff --git a/.codex/agents/storage-engineer.toml b/.codex/agents/storage-engineer.toml
+--- a/.codex/agents/storage-engineer.toml
++++ b/.codex/agents/storage-engineer.toml
+@@ -1,6 +1,6 @@
+ # GENERATED from .agents/roles/storage-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "storage-engineer"
+-description = "Owns modules/storage FROM SCRATCH - Scala ports, adapters and loaders for S3 zones and run manifests, Neptune bulk-load manifests and parameterized openCypher, DynamoDB tables, keys and conditional writes, S3 Vectors indexes, vector keys, metadata and the embedding write queue, and optional OpenSearch. Use for ANY data loading, store client, key design or vector ingestion change. Runtime graph query templates belong to rag-engineer and Terraform resources to infra-engineer."
++description = "Owns modules/storage FROM SCRATCH - Scala ports, adapters and loaders for S3 zones and run manifests, Neptune bulk-load manifests and parameterized openCypher, DynamoDB tables, key schemas and conditional writes, S3 Vectors indexes, vector keys, metadata and the embedding write queue, and optional OpenSearch. Use for ANY data loading, store client, DynamoDB key schema or vector ingestion change. Runtime graph query templates belong to rag-engineer and Terraform resources to infra-engineer."
+ model = "gpt-6.2-sol"
+ model_reasoning_effort = "medium"
+ developer_instructions = '''
+diff --git a/docs/agent-runs/README.md b/docs/agent-runs/README.md
+--- a/docs/agent-runs/README.md
++++ b/docs/agent-runs/README.md
+@@ -32,12 +32,9 @@
+ ## run-log.md
+ 
+ One table row per step: step number, agent, harness (`claude-code` or `codex`), model
+-and effort, start and end time, report file, STATUS, and whether the step was a
+-cross-vendor review.
+-Cross-vendor review is the default: code-reviewer and test-engineer run under the
+-harness that did not write the change.
+-When that harness was unavailable (for example usage limits), the row says
+-`same-harness review: <reason>`.
++and effort, start and end time, report file and STATUS.
++When the work order ran a role off its default tier, the model cell says so with the
++reason, for example `haiku (low, step-down: one-line bump)`.
+ A harness switch happens only between steps, after the step's report is saved here and
+ `STATUS.md` is updated.
+ 
+diff --git a/docs/agents.md b/docs/agents.md
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -252,6 +252,12 @@
+    when the cut-off is too close to delegate, the orchestrator writes the same note to
+    `docs/agent-runs/phase-NN/handoff.md` and the next session's first task folds it
+    into `STATUS.md`.
++8. An agent that hits a usage limit cannot write anything more, so no work may depend
++   on a last-moment save; `STATUS.md` after every task is the checkpoint.
++   When a harness runs out, the orchestrator (or the human, on resume) tells the human
++   which harness to continue in and gives the exact command, for example
++   `cd ~/dev/ScholarChain && codex "Read STATUS.md and continue with its next step."`.
++   Switching is manual; automatic harness switching is out of scope.
+ 
+ Telling the three version and tool owners apart:
+ - toolchain-engineer installs and pins machine tools (JDK, sbt launcher, scalafmt CLI,
+@@ -274,6 +280,26 @@
+ Every fence marked "instruction-only" under Codex is written into the generated
+ instructions by `render.sh`, and the reviewer checks it on every diff.
+ 
++Tiers: each role's tier below is its default model, mapped per harness in
++`.agents/models.json`.
++A `low` tier is also mapped; no role has it by default, and the routing suite runs on
++it, because a description that the cheapest model routes correctly is clear.
++Per-task model choice (phase 1 amendment 2, to save usage on small work):
++- a high-tier role never runs below high; its tier is the floor;
++- a standard-tier role may run on `low` for a small, mechanical task (for example a
++  one-line version bump);
++- any role may be raised to high;
++- the work order states the model and why, and the report header and `run-log.md`
++  name the model actually used, so a step-down is always visible.
++Mechanics, read from the tool descriptions in Claude Code 2.1.329 and Codex 0.170.0 and
++not yet probed by a live spawn:
++- Claude Code: the Agent tool's `model` parameter (`opus`, `sonnet`, `haiku`) overrides
++  the agent file's model; effort stays the agent file's
++  [PROPOSED - verify against harness docs].
++- Codex: `spawn_agent` takes `model` and `reasoning_effort`, with `fork_turns` set to
++  `"none"`; Codex sets them only when `AGENTS.md` instructions allow it, which the
++  per-task model rule there does [PROPOSED - verify against harness docs].
++
+ ### Human architect
+ - May: write work orders; ratify; sign off plans, plan SHA-256 and cost; approve deploys
+   and runs; run `scripts/cleanup.sh`; label the gold set; write `human-gate.md`; commit.
+@@ -286,7 +312,8 @@
+ - May: decompose; write work orders that name the notes to read first; delegate; paste
+   reports; split each phase into small tasks and run them in order; run the repair and
+   test loops; assemble `docs/agent-runs/**`; pass progress to documentation-engineer
+-  after every task.
++  after every task; choose a role's model per task within the tier rule above, stating
++  it in the work order.
+ - Must never: do a specialist's work inline; write an owned artifact; write
+   `human-gate.md`; treat its own judgment as ratification; commit.
+ - Must escalate: routing ambiguity, matrix gaps, a second BLOCKED-ON on one stage, any
+@@ -597,10 +624,9 @@
+    runs `sbt check`; test-engineer reruns.
+ Both loops stop after 3 rounds and go to the human.
+ 
+-Cross-vendor review: code-reviewer and test-engineer run under the harness that did NOT
+-write the change, because a different model family misses different things.
+-If that harness is unavailable (usage limits), review runs in the same harness and the
+-phase record says so.
++Fresh review: code-reviewer and test-engineer run in the same harness that did the
++work, always as a freshly spawned agent with fresh context, never a continued agent and
++never the author's context, so the review brings a new outlook.
+ 
+ Notes protocol: agents report progress in their reports; after every task the
+ orchestrator passes those reports to documentation-engineer, who updates `STATUS.md`,

@@ -1,0 +1,34 @@
+== JSON parse
+OK  .claude/settings.json
+OK  .codex/hooks.json
+OK  .mcp.json
+OK  .agents/models.json
+== TOML parse
+OK  20 TOML files (.codex/config.toml + 19 agents)
+== bash -n and executable bit
+ok exec .claude/hooks/format-scala.sh
+ok exec .claude/hooks/guard-dangerous.sh
+ok exec .claude/hooks/guard-ownership.sh
+ok exec .claude/hooks/validate-agent-files.sh
+ok exec .claude/hooks/verify-tests-ran.sh
+ok exec .agents/render.sh
+ok exec .agents/routing-suite.sh
+ok exec .agents/githooks/pre-commit
+== models.json tiers
+claude {'high': {'model': 'opus', 'effort': 'high'}, 'standard': {'model': 'sonnet', 'effort': 'medium'}, 'low': {'model': 'haiku', 'effort': 'high'}}
+codex {'high': {'model': 'gpt-6.2-astra', 'model_reasoning_effort': 'high'}, 'standard': {'model': 'gpt-6.2-sol', 'model_reasoning_effort': 'medium'}, 'low': {'model': 'gpt-6-luna', 'model_reasoning_effort': 'high'}}
+== role tiers (no role on low)
+      9 tier: high
+     10 tier: standard
+== render.sh --check
+render --check OK: 44 generated files match their sources
+== validate-agent-files.sh
+validate-agent-files OK: 19 roles, 19 Claude agents, 19 Codex agents, 4 MCP servers, 90 files with one writer
+== placeholder grep
+none
+== markdown lines > 90
+(end)
+== em dash
+none
+== AGENTS.md budget
+150 lines, 8531 bytes, 8 hard rules
