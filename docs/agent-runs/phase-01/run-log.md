@@ -12,6 +12,9 @@
 |8|code-reviewer|codex|astra high|17:53|17:54|`review-03-report.md`|REQUEST_CHANGES|
 |9|factory-engineer|codex|astra high|17:56|18:00|`repair-03.md`|complete|
 |10|code-reviewer|codex|astra high|18:00|18:01|`review-04-report.md`|APPROVE|
+|11|orchestrator|codex|astra high|uncaptured|18:31|[probes][p]|recorded|
+
+[p]: codex-post-ratification-probes.md
 
 Notes:
 - Step 1 was cut off by Claude usage limits twice (06:24 and 13:55 CST) and resumed
