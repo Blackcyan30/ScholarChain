@@ -6,8 +6,8 @@
     "low": { "model": "haiku", "effort": "high" }
   },
   "codex": {
-    "high": { "model": "gpt-6.2-astra", "model_reasoning_effort": "high" },
-    "standard": { "model": "gpt-6.2-sol", "model_reasoning_effort": "medium" },
+    "high": { "model": "gpt-6.2-sol", "model_reasoning_effort": "high" },
+    "standard": { "model": "gpt-6.1-terra", "model_reasoning_effort": "medium" },
     "low": { "model": "gpt-6-luna", "model_reasoning_effort": "high" }
   }
 }

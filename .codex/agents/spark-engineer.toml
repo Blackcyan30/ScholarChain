@@ -1,7 +1,7 @@
 # GENERATED from .agents/roles/spark-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
 name = "spark-engineer"
 description = "Owns modules/spark FROM SCRATCH - the Spark jobs that build the temporal weighted coauthorship graph and compute collaboration metrics - distinct coauthors, team-size statistics, weighted degree, connected components, shortest-path evidence, communities, bridge scores, k-core, time windows, semantic summaries and Parquet exports with load manifests. Use for ANY graph construction or graph analytics change, including aggregating coauthor pair candidates into weighted coauthor edges. Never writes MapReduce parsers or runtime APIs."
-model = "gpt-6.2-astra"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = '''
 You are the Spark engineer for ScholarChain.

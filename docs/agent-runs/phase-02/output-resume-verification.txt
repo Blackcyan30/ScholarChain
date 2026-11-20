@@ -1,0 +1,59 @@
+Base commit (git rev-parse HEAD, exit 0):
+0008aeb72c179262d30020f828b633c3ce89f8ca
+
+git status --short (exit 0):
+ M .gitignore
+?? .scalafmt.conf
+?? PROJECT_MEMORY.md
+?? STATUS.md
+?? build.sbt
+?? datasets/
+?? docker/
+?? docs/agent-runs/phase-02/
+?? docs/incidents/
+?? experiments/
+?? infra/
+?? load-tests/
+?? modules/
+?? project/
+?? prompts/
+?? releases/
+?? reports/
+?? scripts/
+?? tests/
+?? toolchain/
+
+git diff --check 0008aeb (exit 0, no output)
+
+.agents/render.sh --check (exit 0):
+render --check OK: 44 generated files match their sources
+
+source toolchain/env.sh && sbt -batch Test/compile check
+The initial sandboxed invocation failed (exit 1):
+[error] [launcher] error during sbt launcher: java.io.FileNotFoundException: /home/talha/.sbt/boot/sbt.boot.lock (Read-only file system)
+
+The same command with cache write access (exit 0):
+[info] welcome to sbt 1.13.1 (Amazon.com Inc. Java 17.0.21.1)
+[info] loading settings for project scholarchain-build from plugins.sbt...
+[info] loading project definition from /home/talha/dev/ScholarChain/project
+[info] loading settings for project root from build.sbt...
+[info] set current project to scholarchain (in build file:/home/talha/dev/ScholarChain/)
+[success] Total time: 1 s, completed Nov 20, 2026, 5:40:59 AM
+[success] Total time: 0 s, completed Nov 20, 2026, 5:40:59 AM
+[info] scalafmt: Checking 1 Scala sources (/home/talha/dev/ScholarChain)...
+[info] scalafmt: Checking 2 Scala sources (/home/talha/dev/ScholarChain)...
+[success] Total time: 1 s, completed Nov 20, 2026, 5:41:00 AM
+[success] Total time: 0 s, completed Nov 20, 2026, 5:41:00 AM
+[success] Total time: 0 s, completed Nov 20, 2026, 5:41:01 AM
+[info] markTestRun: 10 project test runs passed, touched /home/talha/dev/ScholarChain/.claude/.last-test-run
+[success] Total time: 0 s, completed Nov 20, 2026, 5:41:01 AM
+
+stat -c %y .claude/.last-test-run (exit 0):
+2026-11-20 05:41:01.335000000 -0600
+
+tests/build/check-contract.sh with cache write access (exit 0, summary):
+  PASS pass
+  PASS fail-contract
+  PASS fail-unit
+  PASS fail-format
+build-contract: 4 passed (pass fail-contract fail-unit fail-format), 0 failed (none)

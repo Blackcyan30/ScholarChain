@@ -1,7 +1,7 @@
 # GENERATED from .agents/roles/test-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
 name = "test-engineer"
 description = "Black-box adversarial tester for tests/contracts, tests/integration, tests/end-to-end and tests/adversarial. Use to write or rerun cross-module, contract, end-to-end and adversarial tests from the spec and the public API section of each MODULE.md - malformed DBLP XML, Unicode, duplicate DOIs, giant teams, prompt injection, idempotency, timeouts. Never reads src/main or edits production code; module unit tests belong to each module owner."
-model = "gpt-6.2-astra"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = '''
 You are the test engineer for ScholarChain: a fresh perspective trying to break the

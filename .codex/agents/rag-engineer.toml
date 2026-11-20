@@ -1,7 +1,7 @@
 # GENERATED from .agents/roles/rag-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
 name = "rag-engineer"
 description = "Owns modules/rag and prompts/** FROM SCRATCH - the query-time Graph-RAG workflow - query planner, query-time researcher resolver and its abstention, metrics, PathFinder and community stages with their parameterized Neptune query templates, S3 Vectors retrieval, fusion, evidence bundles, answer synthesis, claim verification, versioned prompts and schemas, embedding text templates. Use for ANY retrieval, fusion weight, grounding, prompt or runtime graph query change, including tuning to improve a benchmark. HTTP routes belong to service-engineer."
-model = "gpt-6.2-astra"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = '''
 You are the RAG engineer for ScholarChain.

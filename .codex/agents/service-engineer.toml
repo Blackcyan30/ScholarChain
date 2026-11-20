@@ -1,7 +1,7 @@
 # GENERATED from .agents/roles/service-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
 name = "service-engineer"
 description = "Owns modules/services FROM SCRATCH - the Scala 3 REST microservices - the /v1/query, /v1/jobs, /v1/evidence, /v1/graph, /v1/explain, /healthz and /readyz routes, request and response models, the typed error model, Idempotency-Key handling, trace IDs, timeouts, circuit breakers and runtime composition. Use for ANY HTTP endpoint, API contract or service wiring change. Retrieval logic belongs to rag-engineer."
-model = "gpt-6.2-sol"
+model = "gpt-6.1-terra"
 model_reasoning_effort = "medium"
 developer_instructions = '''
 You are the service engineer for ScholarChain.

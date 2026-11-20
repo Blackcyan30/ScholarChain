@@ -1,0 +1,143 @@
+# ScholarChain project memory
+
+The plan and the decisions so far, for both harnesses.
+`STATUS.md` holds where work stopped; this file holds why things are the way they are.
+Every statement links to the evidence that backs it.
+
+## Plan
+
+- ScholarChain is a Scala 3, Hadoop, Spark, AWS, Graph-RAG project (`AGENTS.md`).
+- Hadoop MapReduce and Spark on EMR process DBLP plus open scholarly datasets.
+- Neptune holds the coauthorship graph, DynamoDB holds state, S3 Vectors holds semantic
+  context.
+- Runtime agents answer collaboration questions with evidence-backed claims.
+- The specification is `docs/spec/assignment.md` (human-owned).
+- Budget: $25 for the whole course, a hard cap; region `us-east-2`.
+- Work runs in phases, each split into small tasks with one owner (`AGENTS.md`).
+
+## Phase record
+
+| Phase | State | Evidence |
+|---|---|---|
+| 01 agent factory | done, ratified and committed | `docs/agent-runs/phase-01/` |
+| 02 build | technical disposition complete; human gate pending | See below |
+
+Round 3 returned REQUEST_CHANGES with two major and three minor findings.
+Round 2 finding 1 is partially closed, and findings 2 and 3 are closed.
+[Round 3 report](docs/agent-runs/phase-02/review-03-report.md) and
+[Phase 02 report](docs/agent-runs/phase-02/phase-report.md).
+The human accepted findings 1 and 3 as-is and approved the model amendment for
+finding 2 in chat.
+Findings 4 and 5 were repaired and approved in scoped reviews.
+Normal sbt verification exited 0 at 11:41:23 CST with Java 17, sbt 1.13.1,
+Scala 3.3.9 and 10 project test runs.
+The standalone regression and all four build-contract scenarios passed earlier.
+Phase 02 closure awaits the human gate record and commit.
+Scoped review evidence is recorded in [repair 03](docs/agent-runs/phase-02/repair-03.md).
+
+## Decisions, phase 1 (factory)
+
+- One role file per agent in `.agents/roles/`, rendered for Claude Code and Codex by
+  `.agents/render.sh`.
+- One writer per artifact class, machine-read from the territory block in
+  `docs/agents.md`.
+- The human ratifies and commits; no agent commits.
+- Evidence: `docs/agent-runs/phase-01/`.
+
+## Decisions, phase 2 (build)
+
+Each decision names its evidence.
+
+- Language and JVM:
+  - Scala 3.3.9, the LTS line, because the LTS keeps the Scala 2.13 library ABI that
+    Spark's `CrossVersion.for3Use2_13` artifacts need (`project/Versions.scala`).
+  - Amazon Corretto 17 on the machine, and `Versions.jvmRelease = "17"`: scalac
+    `-release 17` and javac `--release 17`.
+  - The build fails at load on a JDK below 17 or one without `lib/ct.sym`, so run
+    `source toolchain/env.sh` before sbt (review finding 2, `repair-01.md`).
+- Build tool: sbt 1.13.1 (`project/build.properties`), the newest 1.x; sbt 2.x was not
+  chosen because the plugin set is proven on 1.x (`toolchain/LEDGER.md`).
+- Libraries, all in the one ledger `project/Versions.scala`:
+  - uPickle 4.4.3 is the only JSON library.
+  - MUnit 1.3.6 is the only test framework.
+  - Hadoop 3.4.1 (`hadoop-client-api`) and Spark 3.5.9 are `Provided`, supplied by EMR.
+  - slf4j-api 2.0.20 everywhere; logback 1.5.38 in `Runtime` scope in `services` only,
+    because only the service image owns a long-lived JVM and its logging.
+  - Plugins: sbt-scalafmt 2.6.2 and sbt-assembly 2.5.0; `project/plugins.sbt` reads
+    them from the ledger as text.
+- Compiler: `-deprecation -feature -unchecked -Werror` for every project.
+- `check` alias (`build.sbt`):
+  `scalafmtCheckAll; scalafmtSbtCheck; compile; Test/compile; markTestRun`.
+  Tests run once, inside `markTestRun`, which touches `.claude/.last-test-run` only
+  after every project's tests pass (review finding 3).
+- Test layout:
+  - Module unit tests live in `tests/module-unit/<module-folder>/`, never `src/test`.
+  - `tests/contracts` and `tests/adversarial` are separate sbt projects
+    (`contractTests`, `adversarialTests`) and both run in `check`.
+  - In every test root the folder is the source root and `<folder>/resources` is the
+    resource root; files under `resources/` and `target/` are never compiled
+    (review finding 1).
+  - `tests/integration` and `tests/end-to-end` are not sbt projects and stay out of
+    `check`; they need live AWS or a running stack and run from `scripts/`.
+  - `tests/build/check-contract.sh` tests the build's own contract; it is standalone
+    because it runs sbt recursively (`test-report.md`).
+- Packaging: `packageJobs` builds the hadoop, entityResolution and sparkAnalytics jars
+  in `target/jobs/`; `services/assembly` writes `target/services/`.
+  Provided Hadoop and Spark stay out of the jars; the merge fallback is the plugin
+  default, not `MergeStrategy.first` (review finding 5).
+- Image: `dockerLocal` builds `docker/services/Dockerfile` (Corretto 17 al2023-headless
+  pinned by digest, non-root UID 10001, `MaxRAMPercentage=75`, read-only jar).
+  No compose file yet.
+- Environment input surface, copied from the `build.sbt` header (lines 3-14):
+  - The build definition itself reads no environment variable.
+  - The tool layer reads JAVA_HOME and PATH (via `toolchain/env.sh`, which honours
+    SCHOLARCHAIN_TOOLS for the tool directory).
+  - The sbt launcher reads SBT_OPTS, JAVA_OPTS, JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS,
+    _JAVA_OPTIONS and SBT_NATIVE_CLIENT; a reproducible build needs them unset.
+  - `dockerLocal` only: the docker CLI reads its DOCKER_* variables (DOCKER_HOST,
+    DOCKER_CONTEXT, DOCKER_DEFAULT_PLATFORM and the rest).
+  - Evidence: `review-02-report.md` finding 1 and `repair-02.md`.
+  - Round 3 found that `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS` also affect the launcher.
+    [Round 3 report](docs/agent-runs/phase-02/review-03-report.md)
+- Machine tools are pinned in `toolchain/` and nowhere else (`toolchain/LEDGER.md`).
+  Terraform CLI is deferred to phase 12 and is not installed.
+- Routing decision: the ratified ownership map beats the work order, so empty roots were
+  created by each owner, not by build-engineer (`run-log.md`, notes).
+
+## Open decisions
+
+- Scala 2.12 vs 2.13 Spark runtime, before phase 6 cloud runs: EMR 7.x Spark 3.5 runs on
+  Scala 2.12, Scala 3 needs the 2.13 library.
+  Unresolved, and cannot be proven locally (`step-08-spark-engineer-report.md`).
+- Whether `tests/build/check-contract.sh` becomes an alias or CI step.
+- Acceptance of the environment input surface above.
+- Docker is not installed, so `dockerLocal` and the image are unverified.
+
+## Human direction for future model use
+
+The prepared amendment assigns GPT-6.2 Sol to the high tier and orchestrator,
+GPT-6.1 Terra to standard, and GPT-6 Luna to low.
+The corresponding Claude models remain Opus, Sonnet and Haiku.
+The existing tier reasoning efforts remain unchanged.
+The human declined a separate model prohibition.
+Independent review approved the amendment with no findings.
+The human approved the amendment in chat; commit and harness restarts remain pending.
+[Independent review](docs/agent-runs/phase-02/sol-policy-review-report.md)
+[Factory work order](docs/agent-runs/phase-02/sol-policy-work-order.md)
+[Prepared tier ledger](.agents/models.json)
+[Constitutional change procedure](docs/agents.md#6-escalation-policy-stated-once-here)
+
+## Known limits of the evidence
+
+- No test case exists yet in any test root, so `sbt check` reports 0 test cases.
+- `--release 17` enforcement on a newer JDK was only partly proven (`repair-01.md`).
+- The docker build success path has never run.
+
+## Where evidence lives
+
+- Phase records: `docs/agent-runs/phase-NN/` (human-owned): run log, one report per
+  step, `review-report.md`, `repair-01.md`, `test-report.md`, `review-02-report.md`
+  and `repair-02.md`.
+- Tool pins: `toolchain/LEDGER.md`; library pins: `project/Versions.scala`.
+- Resume point: `STATUS.md`.
+- Module notes: `modules/<module>/MODULE.md`.

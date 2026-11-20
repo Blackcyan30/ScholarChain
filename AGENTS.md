@@ -92,7 +92,7 @@ The build is an sbt multi-project build; uPickle is the only JSON library.
 - Roles live once in `.agents/roles/<name>.md` with a `tier` (high or standard), never a
   model name; `.agents/models.json` maps tiers to models per harness.
 - The orchestrator (main session) runs on the high tier: Claude Code `opus` with effort
-  high, Codex `gpt-6.2-astra` with reasoning effort high.
+  high, Codex `gpt-6.2-sol` with reasoning effort high.
 - Per-task model: a role's tier is its default, and for a high-tier role its floor.
   For a small, mechanical task the orchestrator may run a standard-tier role on `low`
   (`haiku`, `gpt-6-luna`), or raise any role to high, and says so in the work order.

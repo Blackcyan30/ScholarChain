@@ -2,7 +2,7 @@
 .env
 .env.*
 !.env.example
-secrets/
+/secrets/
 *.pem
 *.key
 *.p12
@@ -24,6 +24,11 @@ project/project/
 .bloop/
 .metals/
 metals.sbt
+
+# Local Spark and Hive state created by test runs
+spark-warehouse/
+metastore_db/
+derby.log
 
 # Test marker touched only by `sbt check` (docs/agents.md section 1)
 .claude/.last-test-run
