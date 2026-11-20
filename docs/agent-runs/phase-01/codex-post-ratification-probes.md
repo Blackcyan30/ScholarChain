@@ -121,10 +121,10 @@ Terraform MCP Server 1.4.1, and AWS CLI 2.34.0 under `~/.local/bin`.
 Talha created the fine-grained GitHub token.
 The direct GitHub repository API check returned `Bad credentials (HTTP 401)`.
 The authenticated GitHub check was pending at that point.
-Live AWS profile verification remains pending.
+Live AWS profile verification was also pending at that point.
 Talha completed AWS project sign-in from the headless server.
 The local profile list now contains `scholarchain-project`.
-The dedicated `scholarchain-readonly` profile is still absent.
+The dedicated `scholarchain-readonly` profile was still absent at that point.
 
 ### P9 GitHub check passed
 
@@ -143,6 +143,30 @@ Codex discovered the GitHub MCP read tool and used it to read
 `Blackcyan30/ScholarChain/README.md` successfully.
 The retry preserved the GitHub API and Claude Code results from the first run.
 The probe output and saved results contained no token values.
+
+### P9 AWS read-only profile verified
+
+The first AWS CLI identity check failed with `NoRegion` in the credential process.
+The `scholarchain-project` login profile had no saved region, and the destination
+profile had a malformed role ARN.
+Setting the source profile region to `us-east-2` and correcting the destination ARN
+resolved both local configuration problems.
+The AWS CLI identity check returned the `ScholarChainMcpReadOnly` assumed role in the
+expected account.
+The first Codex AWS MCP request failed in the credential subprocess because
+`Namespace` had no `cli_binary_format` attribute.
+The pinned MCP server's installed Python SDK and CRT successfully used the browser
+login as a direct source profile in a temporary configuration.
+The saved `scholarchain-readonly` profile now uses `scholarchain-project` directly.
+The standalone CLI verified the expected assumed role again after that change.
+The Codex AWS API MCP server then ran STS through its configured default profile
+and returned the expected read-only role in the expected account.
+Claude Code connected to the configured AWS API MCP endpoint.
+During the Claude preflight, `claude mcp get` also reported `aws-docs` and `terraform`
+as connected.
+Taken together with the earlier GitHub check, all four project servers have a
+Claude Code connection result.
+Tool inventory and the remaining Claude Code probes still need their own evidence.
 
 ## P10 - Routing passed in one run
 
