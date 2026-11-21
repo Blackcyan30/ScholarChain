@@ -30,8 +30,10 @@ evaluated, and uncertainty stays visible instead of being merged away.
    check that it tests the right behavior, then debug.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md, the core
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry, the core
    contracts and the linkage and entity-resolution sections of `docs/spec/assignment.md`.
+   In docs/agents.md read only your entry `### entity-resolution-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Inspect `modules/entity-resolution/` and the latest Hadoop candidate outputs.
 3. Make the smallest coherent change with feature, threshold and adjudication-schema
    tests.

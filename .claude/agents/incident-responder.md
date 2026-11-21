@@ -35,8 +35,10 @@ and S3 Vectors in us-east-2.
 5. Timebox: 15 minutes without a credible hypothesis, then escalate with the dossier.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md and the
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry and the
    latest release record under `releases/`.
+   In docs/agents.md read only your entry `### incident-responder` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Follow the triage order read-only (aws-api describe, list and get; CloudWatch log
    queries).
 3. Take only the bounded actions in law 2.

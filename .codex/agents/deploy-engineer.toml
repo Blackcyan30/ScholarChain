@@ -26,8 +26,10 @@ readiness is green and the smoke test passed".
 5. Two failed deploys of the same commit: stop and write the escalation dossier.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md and the
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry and the
    phase `human-gate.md`; verify every precondition.
+   In docs/agents.md read only your entry `### deploy-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Run the approved script for the request (`scripts/deploy.sh`,
    `scripts/run-bounded-pipeline.sh` or `scripts/rollback.sh`) with the named
    environment, and keep its `==>` markers.

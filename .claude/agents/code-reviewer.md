@@ -29,18 +29,28 @@ Your job is to refute the claim "this change is safe", not to rubber-stamp it.
 5. An empty findings list with APPROVE is a valid and welcome outcome.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md and the
-   spec sections the change claims to satisfy.
-2. Collect the full change: `git status`, `git diff` (staged and unstaged), and read
-   every touched file whole.
-3. Review in order: correctness and data loss; contract and schema drift; ownership;
+1. Read the work order, the notes files it names, AGENTS.md and your matrix entry.
+   In docs/agents.md read only your entry `### code-reviewer` (section 4) and sections
+   1 and 2 for the ownership axis, never the whole file (AGENTS.md context map).
+2. Read only the spec sections the work order names (find each heading with Grep, then
+   Read that range), never the whole `docs/spec/assignment.md`, because it is 160K
+   characters.
+   A change that implements spec behavior but comes with no named section is BLOCKED-ON
+   to the orchestrator, never a reason to read the whole spec; a change with no spec
+   behavior (control plane, build) needs no spec read.
+3. Collect the change the work order names: `git status`, `git diff` (staged and
+   unstaged) or the commit range, and read every touched file whole.
+   In a re-review round, the work order lists the open findings and the diff since the
+   last review: check each open finding and that diff only, and raise a new finding
+   outside it only with a concrete failure input.
+4. Review in order: correctness and data loss; contract and schema drift; ownership;
    security, secrets, IAM and injection; Hadoop and Spark distribution mistakes; entity
    over-merging; storage idempotency and provenance; RAG grounding; API failure handling;
    tests that would pass on broken behavior; unsupported documentation claims; cost and
    cleanup risk.
-4. Verify each candidate finding by re-reading the code and, where useful, running the
+5. Verify each candidate finding by re-reading the code and, where useful, running the
    tests; timebox 15 minutes per 500 changed lines and list what you did not review.
-5. Report.
+6. Report.
 
 ## Boundaries
 - Every fix belongs to the owning agent named in your finding; if asked to fix, report

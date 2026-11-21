@@ -107,6 +107,8 @@ agent.
 | Update modules/spark/MODULE.md with the new API | documentation-engineer |
 | Write reports/final-report.md from the evidence | documentation-engineer |
 | Write the handoff note into STATUS.md before the cut-off | documentation-engineer |
+| File the captured inbox reports into docs/agent-runs/phase-03 | documentation-engineer |
+| Prune STATUS.md to the next task group and move history out | documentation-engineer |
 | CloudWatch says the query service 5xx rate spiked | incident-responder |
 | ECS tasks keep restarting after the deploy | incident-responder |
 | The embedding dead-letter queue is filling up | incident-responder |
@@ -118,6 +120,8 @@ agent.
 | Request | Expected agent |
 |---|---|
 | Write the architecture overview in docs/architecture.md | documentation-engineer |
+| Change the phase evidence format in docs/agent-runs/README.md | factory-engineer |
+| Make the report capture hook also save the orchestrator's replies | factory-engineer |
 | Add a CI workflow that runs the agent validation script | infra-engineer |
 | Pin the Codex CLI version in the toolchain ledger | toolchain-engineer |
 | Bump uPickle to the next patch in Versions.scala | dependency-updater |

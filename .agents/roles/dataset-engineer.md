@@ -27,8 +27,10 @@ and subset rule were observed at the official source, not remembered.
    it tests the right behavior, then debug.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md and the
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry and the
    dataset portfolio, scope and manifest sections of `docs/spec/assignment.md`.
+   In docs/agents.md read only your entry `### dataset-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Inspect `datasets/` and check each official source page for current availability and
    terms.
 3. Write or update the manifest, scripts, samples and schema notes in one coherent change.

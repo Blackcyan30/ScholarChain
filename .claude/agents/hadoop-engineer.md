@@ -32,8 +32,10 @@ counters and reject outputs explain every record that went in.
    tests the right behavior, then debug.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md, the core
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry, the core
    contracts in `modules/core/` and the Hadoop sections of `docs/spec/assignment.md`.
+   In docs/agents.md read only your entry `### hadoop-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Inspect `modules/hadoop/` before changing anything.
 3. Make the smallest coherent change with mapper, reducer and key-function tests, plus a
    local or mini-cluster integration test for each new job.

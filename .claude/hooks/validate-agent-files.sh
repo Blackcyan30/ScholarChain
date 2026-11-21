@@ -148,7 +148,7 @@ for h in ("claude", "codex"):
 
 # Hook registration in both harnesses, and floor content.
 hooks = ["guard-dangerous.sh", "guard-ownership.sh", "format-scala.sh", "verify-tests-ran.sh",
-         "validate-agent-files.sh"]
+         "validate-agent-files.sh", "capture-report.sh"]
 def cmds(h): return " ".join(x.get("command", "") for ev in h.get("hooks", {}).values()
                              for grp in ev for x in grp.get("hooks", []))
 for name, reg in (("claude", settings), ("codex", chooks)):
@@ -228,12 +228,24 @@ for mod in ("core", "hadoop", "entity-resolution", "spark", "storage", "rag", "s
     samples += [f"modules/{mod}/src/main/scala/X.scala", f"modules/{mod}/MODULE.md",
                 f"tests/module-unit/{mod}/XSuite.scala"]
 samples.append("modules/entity-resolution/src/main/resources/adjudication-v1.md")
+# The phase record split (docs/agents.md section 1, list E): each path, its one writer.
+expect = {"docs/agent-runs/README.md": "factory-engineer",
+          "docs/agent-runs/phase-01/human-gate.md": "human",
+          "docs/agent-runs/phase-01/prompt.md": "orchestrator",
+          "docs/agent-runs/phase-01/handoff.md": "orchestrator",
+          "docs/agent-runs/phase-01/step-01-build-engineer-report.md": "documentation-engineer",
+          "docs/agent-runs/phase-01/run-log.md": "documentation-engineer",
+          "docs/agent-runs/inbox/20261120T000000Z-build-engineer-a1.md":
+              "documentation-engineer"}
+samples += list(expect)
 for rel in sorted(set(files) | set(samples)):
     w = writers(rel)
     if len(w) != 1: err(f"one-writer check: {rel} has writers {sorted(w) or 'none'}")
+for rel, owner in expect.items():
+    if writers(rel) != {owner}: err(f"owner check: {rel} must be written by {owner} only")
 
 # No unresolved template placeholders in control files (list A and its generated
-# adapters; never docs/agent-runs/phase-*, which is human evidence quoted verbatim).
+# adapters; never docs/agent-runs/phase-*, which is evidence quoted verbatim).
 ctl = [p for p in ["AGENTS.md", "CLAUDE.md", "docs/agents.md", ".mcp.json",
                    "docs/agent-runs/README.md"] if P(p).exists()]
 for base in (".agents", ".claude", ".codex"):

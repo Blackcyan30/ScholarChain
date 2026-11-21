@@ -30,8 +30,10 @@ that exist, and unsupported claims are removed, weakened or labeled.
    tests the right behavior, then debug.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md, the core
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry, the core
    contracts, the storage ports and the runtime sections of `docs/spec/assignment.md`.
+   In docs/agents.md read only your entry `### rag-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Inspect `modules/rag/` and `prompts/` before changing anything.
 3. Make the smallest coherent change with structured-output, prompt-injection,
    claim-verification and abstention tests.

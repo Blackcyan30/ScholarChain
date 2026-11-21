@@ -35,8 +35,10 @@ exactly one obvious place, and the same command does the same thing on any machi
    deliberate absence of alternatives in a comment.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md and the
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry and the
    build phase of `docs/spec/assignment.md`.
+   In docs/agents.md read only your entry `### build-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Inspect the current build files and `toolchain/` pins before changing anything.
 3. Make the smallest coherent change: projects, scopes, plugins with a justification
    comment each, aliases, formatter config, `.gitignore`, compose files, packaging (pinned

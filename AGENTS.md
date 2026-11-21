@@ -11,14 +11,28 @@ stores the coauthorship graph in Neptune, state in DynamoDB and semantic context
 Vectors, and answers collaboration questions with evidence-backed claims.
 The build is an sbt multi-project build; uPickle is the only JSON library.
 
-## Read first
+## Context map (read only what you need)
 
-- Read `docs/agents.md` now: ownership map, write territories, lifecycle routing,
-  authority matrix, MCP trust boundaries, escalation and loops.
-  Codex cannot import files, so every Codex agent reads it directly.
+`docs/agents.md` (ownership, territories, routing, authority matrix, MCP, escalation,
+loops) is not loaded at session start under either harness.
+Read only the parts named below: find a heading with Grep and line numbers, then Read
+from that line with a limit.
+The hooks read its territory block from disk, so skipping it in context weakens nothing.
+
+- Every role agent: its own `### <role>` entry in section 4 and its own rows of the
+  section 2 territory block.
+- Any agent declining work: the artifact's row in the section 1 ownership map.
+- Orchestrator: sections 3, 6 and 7, `### Orchestrator (main session of either
+  harness)` in section 4, and section 1 when it routes.
+- documentation-engineer: its entry, section 3 and the section 7 notes protocol, plus
+  `docs/agent-runs/README.md`.
+- code-reviewer: its entry and sections 1 and 2 (the ownership axis of every diff).
+- factory-engineer: the whole file and the whole control plane.
+
 - Read the notes files your work order names before acting: `STATUS.md` (where the last
-  step stopped), `PROJECT_MEMORY.md` (plan and decisions) and the `MODULE.md` of every
-  module you touch.
+  milestone stopped), `PROJECT_MEMORY.md` (plan and decisions) and the `MODULE.md` of
+  every module you touch.
+- Read `docs/spec/assignment.md` only in the sections your work order names, never whole.
 
 ## Module dependency boundaries
 
@@ -103,31 +117,29 @@ The build is an sbt multi-project build; uPickle is the only JSON library.
   `SCHOLARCHAIN_ROLE=<role>`, the session reads `.agents/roles/<role>.md`, acts only as
   that role, treats its tools line as a hard fence, and ends with its report.
 - Both harnesses must be able to pick up where the other stopped.
-  Switch harness only between steps, after the step's report is saved and `STATUS.md` is
-  updated; nothing lives only in one harness's private memory.
+  Switch harness only between task groups, after the group's reports are saved and
+  `STATUS.md` is updated; nothing lives only in one harness's private memory.
 - code-reviewer and test-engineer run in the same harness that did the work, always as a
   freshly spawned agent with fresh context, never a continued or author context.
+- A review gets the diff and the spec sections it must satisfy, never the whole spec; a
+  re-review checks only the open findings and the diff since the last review.
 
-## Phases run as small tasks
+## Phases run as task groups
 
-- At the start of a phase the orchestrator splits the phase work order into small
-  tasks, each complete and testable on its own, with one owner, its inputs, what done
-  means and the check that proves it.
-  A task is small enough that a cut-off loses very little.
-- documentation-engineer writes that task list into `STATUS.md` before the first task.
-- The orchestrator runs the tasks one by one, routing each to its owner; the review and
-  test loops run inside the phase.
-- After every task, documentation-engineer updates `STATUS.md`: tasks done, the task
-  running, the next task and anything left half done, so either harness can resume.
-- The orchestrator does not ask or tell the human anything until the whole phase is
-  done, except for what is the human's: cost sign-off, a Terraform plan, a spec question
-  the spec cannot answer, a loop that failed 3 times, or an act only the human can do
-  (root installs, the AWS login, ratification).
-- At the end, the orchestrator gives the human one phase report in the main session,
-  with every agent report in full, not summarized.
-- Before a cut-off (usage or context limit), run `/handoff` (`.agents/skills/handoff/`).
-  A usage-limited agent can write nothing more, so `STATUS.md` after every task is the
-  checkpoint; the orchestrator names the harness to continue in and the exact command.
+The full procedure is `docs/agents.md` section 3; the orchestrator reads it there.
+- The orchestrator splits a phase into small tasks (one owner, inputs, done means,
+  check) and groups related tasks into task groups that fit one session's context.
+- documentation-engineer records the plan in `STATUS.md` before the first task and
+  updates it only at milestones: the end of a task group, the end of the phase and
+  before a cut-off; it prunes finished content and keeps `STATUS.md` near 5K characters.
+- Independent tasks of a group are spawned together and their reports handled in one
+  turn; no task exists only to create an empty placeholder file.
+- Between task groups the orchestrator runs `/handoff` and ends the session with the
+  exact resume command, so each group starts from a fresh context.
+- Otherwise the orchestrator stops early only for what is the human's: cost sign-off,
+  a Terraform plan, a spec question the spec cannot answer, a loop that failed 3 times,
+  or an act only the human can do (root installs, the AWS login, ratification).
+- At phase end the human gets one phase report: its path and a short summary.
 
 ## Reports
 
@@ -136,6 +148,10 @@ and model, then STATUS, OWNER, WORK ORDER, FILES CREATED, FILES MODIFIED, COMMAN
 TEST RESULTS, VALIDATION RESULTS, ASSUMPTIONS, RISKS, MANUAL ACTION REQUIRED,
 BLOCKED-ON OWNER, BLOCKED-ON EVIDENCE and NEXT GATE.
 What was not done and the state left behind go under RISKS.
+A hook saves every role agent's final report verbatim to `docs/agent-runs/inbox/`;
+documentation-engineer files it into the phase folder.
+The orchestrator never writes or re-types a report: a work order cites an earlier report
+by its path and a summary of at most five lines.
 Hidden model reasoning is never stored; phase records hold work orders, final reports,
 command output, review findings and human decisions (`docs/agent-runs/README.md`).
 

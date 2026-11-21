@@ -31,8 +31,10 @@ to toolchain-engineer.
    migration plan from domain-engineer, never a test edit.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md and
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry and
    `project/Versions.scala`.
+   In docs/agents.md read only your entry `### dependency-updater` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. For each library, check the latest stable release and its release notes for CVEs,
    behavior changes and Scala 3, Hadoop or Spark compatibility.
 3. Apply one bump in risk order.

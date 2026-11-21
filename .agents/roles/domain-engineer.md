@@ -34,8 +34,10 @@ serialized the same way everywhere, and frozen by a contract test.
    tests the right behavior, then debug.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md and the
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry and the
    contract phase and core data model of `docs/spec/assignment.md`.
+   In docs/agents.md read only your entry `### domain-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Inspect `modules/core/` and existing contract tests before changing anything.
 3. Make the smallest coherent change with its serialization, validation and
    schema-version tests.

@@ -32,8 +32,10 @@ hand-checkable graphs exactly, and states its time window, parameters and limits
    tests the right behavior, then debug.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md, the core
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry, the core
    contracts and the Spark and graph sections of `docs/spec/assignment.md`.
+   In docs/agents.md read only your entry `### spark-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Inspect `modules/spark/` and the Hadoop and entity-resolution output contracts.
 3. Make the smallest coherent change with known-graph tests (degree, components, paths,
    communities, bridges, k-core) and an invariant check for every output.

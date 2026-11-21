@@ -36,8 +36,10 @@ bodies, log redaction and configuration omissions.
    retry until green.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md, the spec
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry, the spec
    sections for the behavior and the API sections of the affected `MODULE.md` files.
+   In docs/agents.md read only your entry `### test-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Write tests per mission category against the public contracts.
 3. Run `sbt check`, then the specific suites; at most 3 attempts on an infrastructure
    failure, never on a test failure.

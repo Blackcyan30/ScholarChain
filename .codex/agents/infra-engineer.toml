@@ -26,8 +26,10 @@ You author the machinery of deployment; you never operate it.
    terraform tools, because stale knowledge produces deprecated arguments.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md and the
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry and the
    infrastructure and automation phases of `docs/spec/assignment.md`.
+   In docs/agents.md read only your entry `### infra-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Inspect current Terraform, scripts and read-only live state (aws-api describe, list
    and get).
 3. Author the smallest coherent diff grouped by concern.

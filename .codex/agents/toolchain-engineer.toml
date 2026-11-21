@@ -21,8 +21,10 @@ install script reproduces exactly that version in user space on a clean machine.
    by you.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md and the
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry and the
    current `toolchain/` ledger.
+   In docs/agents.md read only your entry `### toolchain-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Check each tool's official release page for the version and checksum.
 3. Update the ledger and the install script in one coherent change.
 4. Verify: `bash -n` the script, run it, then run each tool's version command and compare

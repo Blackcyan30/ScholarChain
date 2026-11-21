@@ -23,8 +23,10 @@ idempotent, keys serve the stated access patterns, and every failure is recorded
    tests the right behavior, then debug.
 
 ## Procedure
-1. Read the work order, the notes files it names, AGENTS.md, docs/agents.md, the core
+1. Read the work order, the notes files it names, AGENTS.md, your matrix entry, the core
    contracts and the storage and S3 Vectors sections of `docs/spec/assignment.md`.
+   In docs/agents.md read only your entry `### storage-engineer` (section 4) and
+   your section 2 territory rows, never the whole file (AGENTS.md context map).
 2. Check current service limits with the aws-docs tools before designing keys, batches
    or metadata.
 3. Make the smallest coherent change with serialization, idempotent-reload,

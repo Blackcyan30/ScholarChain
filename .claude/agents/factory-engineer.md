@@ -3,9 +3,10 @@ name: factory-engineer
 description: Creates and maintains the ScholarChain agent system itself FROM SCRATCH,
   working from a human-ratified authority matrix - AGENTS.md, CLAUDE.md, docs/agents.md,
   .agents/** (roles, skills, models, render script, git hooks), the generated
-  .claude/** and .codex/** adapters, .claude/hooks/*, .claude/settings.json, .mcp.json
-  and the routing corpus. Use to bootstrap the factory, or to add, change or remove any
-  agent, hook, permission rule, command, model tier or MCP server. Prepares
+  .claude/** and .codex/** adapters, .claude/hooks/*, .claude/settings.json, .mcp.json,
+  the phase evidence format docs/agent-runs/README.md and the routing corpus. Use to
+  bootstrap the factory, or to add, change or remove any agent, hook, permission rule,
+  command, model tier, MCP server or evidence format rule. Prepares
   constitutional diffs; never self-ratifies.
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: opus

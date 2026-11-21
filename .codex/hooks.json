@@ -33,7 +33,8 @@
     "SubagentStop": [
       {
         "hooks": [
-          { "type": "command", "command": "sh -c 'exec \"$(git rev-parse --show-toplevel)/.claude/hooks/verify-tests-ran.sh\"'", "timeout": 30 }
+          { "type": "command", "command": "sh -c 'exec \"$(git rev-parse --show-toplevel)/.claude/hooks/verify-tests-ran.sh\"'", "timeout": 30 },
+          { "type": "command", "command": "sh -c 'exec \"$(git rev-parse --show-toplevel)/.claude/hooks/capture-report.sh\"'", "timeout": 30 }
         ]
       }
     ]
