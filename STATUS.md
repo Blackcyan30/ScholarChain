@@ -81,10 +81,11 @@
     The [phase report](docs/agent-runs/phase-04/phase-report.md) records remaining parks.
     The full Phase 4 gate remains incomplete.
 - Phase 5:
-  - 5A next: P05-T1 spark-engineer, Spark and Scala analysis, alongside merged
-    P05-T2+T3 entity-resolution-engineer, exact rules, features and scoring.
-  - 5B: P05-T4 and P05-T5 entity-resolution-engineer, adjudication, batch outputs
-    and evaluation harness.
+  - 5A supported scope is done: P05-T1 `e3b8cbd`, P05-T2+T3 `ac0c387`.
+    See the [run log](docs/agent-runs/phase-05/run-log.md) and parks below.
+    Spark's analysis is a recommendation pending runtime proof.
+  - 5B next: merged P05-T4+T5 entity-resolution-engineer, adjudication, batch
+    outputs and evaluation harness.
   - 5C: P05-T6 test-engineer, black-box tests; P05-T7 code-reviewer, review, gate.
 - Carried items it owns:
   - Nine dataset questions stay unresolved in the manifest.
@@ -116,9 +117,31 @@
 - Pair-candidate v3 with team size: `2a7e626`.
 - P04-T11 Test-only Hadoop client API and runtime dependencies in `build.sbt`:
   `698f85a`; [build report](docs/agent-runs/phase-04/20261122T133007Z-build-engineer-P04-T11.md).
+- P05-T2+T3 uses the tracked core `ExactIdentifierKey` v1.
+  Untracked `ExactIndexEntry` and `ExactLinkEvidence` are outside its supported scope.
 
 ### Parked
 
+- P05-B1, domain-engineer: J04's `SubjectIndexEntry` and `ExactPairConflict`
+  envelopes are Hadoop-local and lack a shared core contract.
+  Direct batch consumption and conflict-only pair enumeration are set aside.
+  Typed shared work keys and policy evidence remain supported.
+  Unpark with a reviewed shared contract or bounded complete shared assertions and
+  candidate selection, as described in the
+  [API report](docs/agent-runs/phase-05/20261122T143241Z-entity-resolution-engineer-P05-T2+T3-api.md).
+- P05-B2, factory-engineer: an optional Spark review diagnostic was denied.
+  The diagnostic is set aside with no retry or workaround.
+  Unpark through an authorized factory review of the guard.
+  Verbatim denial:
+  ```text
+  Blocked by guard-ownership hook: this command cannot be checked (a command word from a variable or substitution, a shell alias, xargs or unparsable quoting); run the plain command in your own worktree (AGENTS.md, hard rule 8 and Two-track mode; docs/agents.md section 4, two-track amendment). A denied action is a stop (AGENTS.md, Hard rules): report BLOCKED-ON with this message verbatim and stop; never reach the same result through another tool (a shell redirect, tee, cp, mv, a script or another agent).
+  ```
+- P05-B3, entity-resolution-engineer: the probabilistic researcher false merge
+  recurred in [review 02](docs/agent-runs/phase-05/review-02-report.md).
+  Feature-only researcher acceptance and adjudication are set aside; scores and exact
+  identity paths remain supported, per the
+  [isolation report](docs/agent-runs/phase-05/20261122T144620Z-entity-resolution-engineer-P05-T2+T3.md).
+  Unpark after validated same-publication binding and a fresh review.
 - P04-B1, factory-engineer: the optional read-only active Git hook-path diagnostic
   was denied; normal checks and commits are not set aside.
   Unpark if needed by human inspection or ratification of a read-only guard distinction.
