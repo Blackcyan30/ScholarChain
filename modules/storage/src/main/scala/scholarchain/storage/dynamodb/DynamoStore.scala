@@ -55,7 +55,10 @@ final case class EmbeddingAttempt(
     attempt: Int,
     status: String,
     failure: Option[String],
-    sourcePointers: Vector[String]
+    sourcePointers: Vector[String],
+    portAttempts: Int = 0,
+    storedVectorKey: String = "",
+    selectors: Map[String, String] = Map.empty
 ) derives ReadWriter
 
 /** Optimistic, strongly consistent record access. The caller provides validated payloads. */
@@ -128,6 +131,18 @@ final class DynamoStore(port: DynamoPort):
       "model required"
     )
     require(Set("SUCCEEDED", "FAILED", "UNKNOWN").contains(entry.status), "invalid status")
+    require(entry.portAttempts >= 0, "invalid vector port attempt count")
+    require(
+      entry.storedVectorKey != null && ExportHashFields.valid(entry.storedVectorKey),
+      "invalid stored vector key"
+    )
+    require(
+      entry.selectors != null && entry.selectors.forall((key, value) =>
+        key != null && key.nonEmpty && value != null && value.nonEmpty &&
+          ExportHashFields.valid(key) && ExportHashFields.valid(value)
+      ),
+      "invalid selectors"
+    )
     require(
       entry.failure != null && entry.failure.forall(s => s != null && s.trim.nonEmpty),
       "invalid failure"
