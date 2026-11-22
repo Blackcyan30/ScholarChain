@@ -101,7 +101,7 @@ object DblpExtractJob:
       val job = Job.getInstance(conf, s"$JobName $runId")
       job.setJarByClass(classOf[DblpExtractMapper])
       job.setInputFormatClass(classOf[DblpXmlInputFormat])
-      FileInputFormat.addInputPath(job, spec.input)
+      FileInputFormat.setInputPaths(job, spec.input)
       spec.maxSplitBytes.foreach(FileInputFormat.setMaxInputSplitSize(job, _))
       job.setMapperClass(classOf[DblpExtractMapper])
       job.setMapOutputKeyClass(classOf[Text])

@@ -125,7 +125,7 @@ object LinkJobSupport:
       val job = Job.getInstance(conf, s"$name $runId")
       job.setJarByClass(mapper)
       job.setInputFormatClass(classOf[TextInputFormat])
-      FileInputFormat.addInputPath(job, spec.input)
+      FileInputFormat.setInputPaths(job, spec.input)
       job.setMapperClass(mapper)
       reducer match
         case Some(cls) =>

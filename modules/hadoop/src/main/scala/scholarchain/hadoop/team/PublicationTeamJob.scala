@@ -78,7 +78,7 @@ object PublicationTeamJob:
       val job = Job.getInstance(conf, s"$JobName $runId")
       job.setJarByClass(classOf[TeamMapper])
       job.setInputFormatClass(classOf[TextInputFormat])
-      FileInputFormat.addInputPath(job, spec.input)
+      FileInputFormat.setInputPaths(job, spec.input)
       job.setMapperClass(classOf[TeamMapper])
       job.setMapOutputKeyClass(classOf[Text])
       job.setMapOutputValueClass(classOf[Text])

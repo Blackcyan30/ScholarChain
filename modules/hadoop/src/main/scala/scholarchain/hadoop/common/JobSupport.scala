@@ -26,16 +26,27 @@ object JobSupport:
     conf.setBoolean("mapreduce.output.fileoutputformat.compress", true)
     conf.set("mapreduce.output.fileoutputformat.compress.codec", GzipCodec)
 
-  /** Idempotent output rule: a job directory is complete when it holds both `_SUCCESS` and the run
-    * manifest. Returns false (skip the job) for a complete directory; otherwise removes any partial
-    * directory left by an earlier attempt and returns true (run the job). The path holds the run ID
-    * and snapshot, so a rerun with the same inputs lands in the same place.
+  /** Idempotent output rule: a job directory is complete with `_SUCCESS`, counters and a validated
+    * manifest bound to its job and run path. Returns false for a complete directory; otherwise
+    * removes any partial directory left by an earlier attempt and returns true (run the job). The
+    * path holds the run ID and snapshot, so a rerun with the same inputs lands in the same place.
     */
   def prepareOutput(fs: FileSystem, dir: Path): Boolean =
-    val complete = fs.exists(new Path(dir, SuccessFile)) && fs.exists(new Path(dir, ManifestFile))
+    val manifestPath = new Path(dir, ManifestFile)
+    val complete = fs.exists(new Path(dir, SuccessFile)) && fs.exists(manifestPath) &&
+      fs.exists(new Path(dir, CountersFile)) && {
+        val in = fs.open(manifestPath)
+        val content = try new String(in.readAllBytes(), StandardCharsets.UTF_8)
+        finally in.close()
+        Wire.readValidated[RunManifest](content).exists { m =>
+          dir.getName == m.jobName && dir.getParent.getName ==
+            "run_id=" + m.runId.stripPrefix("run:")
+        }
+      }
     if complete then false
     else
-      if fs.exists(dir) then fs.delete(dir, true)
+      if fs.exists(dir) && !fs.delete(dir, true) then
+        throw new IllegalStateException(s"could not remove partial job directory: $dir")
       true
 
   def writeText(fs: FileSystem, path: Path, text: String): Unit =
@@ -49,7 +60,11 @@ object JobSupport:
         throw new IllegalStateException(
           "run manifest is invalid: " + errs.map(_.render).mkString("; ")
         )
-      case Right(m) => writeText(fs, new Path(dir, ManifestFile), Wire.write(m) + "\n")
+      case Right(m) =>
+        val pending = new Path(dir, ManifestFile + ".pending")
+        writeText(fs, pending, Wire.write(m) + "\n")
+        if !fs.rename(pending, new Path(dir, ManifestFile)) then
+          throw new IllegalStateException("could not publish run manifest")
 
   def writeCounters(fs: FileSystem, dir: Path, counters: Counters): Unit =
     val obj = ujson.Obj()

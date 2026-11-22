@@ -1,6 +1,6 @@
 package scholarchain.hadoop.team
 
-import scholarchain.core.ids.StableIds
+import scholarchain.core.ids.{Normalization, StableIds}
 import scholarchain.core.model.{
   AuthorMention,
   AuthorshipRecord,
@@ -25,16 +25,15 @@ import scholarchain.hadoop.common.RunContext
   * provisional ID.
   *
   * Repeated author on one paper: mentions of one work with the same ORCID, the same DBLP person key
-  * or, without either, the same normalized name collapse to the first mention (the lowest
-  * position). Every mention keeps its AuthorshipRecord, all pointing at the collapsed researcher,
-  * so the team has distinct researcher IDs (the core validator demands it) and J08 can never
-  * produce a self-pair.
+  * or, without either, the same normalized raw name collapse to the first mention. Every mention
+  * keeps its AuthorshipRecord, all pointing at the collapsed researcher, so the team has distinct
+  * researcher IDs (the core validator demands it) and J08 can never produce a self-pair.
   *
   * Team fields `mentionIds` and `positions` are parallel to `researcherIds` and name each
   * researcher's first mention (positions strictly ascending); provenance holds the work ID.
   */
 object TeamBuilder:
-  val PolicyVersion = "publication-team-v1"
+  val PolicyVersion = "publication-team-v2"
 
   /** Match confidence of an ORCID or DBLP person key anchor. */
   val AnchoredConfidence = 1.0
@@ -67,7 +66,7 @@ object TeamBuilder:
             for
               anchor <- err(StableIds.Anchor.mention(m.mentionId))
               id <- err(StableIds.scholarChainResearcherId(anchor))
-            yield Resolved("name:" + m.normalizedName, id, ProvisionalConfidence)
+            yield Resolved("name:" + Normalization.name(m.rawName), id, ProvisionalConfidence)
 
   /** Left carries the reason the work cannot be built (an invalid identifier). A work without
     * authors yields no team (a team needs at least one researcher) and no authorship.

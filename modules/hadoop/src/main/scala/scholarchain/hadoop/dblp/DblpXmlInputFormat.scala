@@ -7,15 +7,50 @@ import org.apache.hadoop.io.{LongWritable, Text}
 import org.apache.hadoop.io.compress.CompressionCodecFactory
 import org.apache.hadoop.mapreduce.{InputSplit, JobContext, RecordReader, TaskAttemptContext}
 import org.apache.hadoop.mapreduce.lib.input.{FileInputFormat, FileSplit}
+import org.apache.hadoop.mapreduce.task.TaskAttemptContextImpl
+import org.apache.hadoop.mapreduce.TaskAttemptID
+import scala.jdk.CollectionConverters.*
 
-/** Input format for the DBLP XML file. Splits are plain byte ranges; the record reader synchronizes
-  * on complete top-level records, so no record is ever split across mappers.
+/** Input format for DBLP XML. A sequential scan aligns splits at complete record starts before
+  * mappers read their byte ranges. The scan stores only split metadata and a bounded record buffer.
   *
   * Key: byte offset of the record's `<`. Value: the record's bytes, from `<name` to the closing `>`
   * of `</name>` (raw, not decoded). Rules in [[DblpXmlRecordReader]]. A compressed input file is
   * rejected: it cannot be split, and the DBLP release must be decompressed first.
   */
 final class DblpXmlInputFormat extends FileInputFormat[LongWritable, Text]:
+
+  override def getSplits(context: JobContext): java.util.List[InputSplit] =
+    val conf = context.getConfiguration
+    val raw = super.getSplits(context).asScala.map(_.asInstanceOf[FileSplit]).toVector
+    val result = new java.util.ArrayList[InputSplit]()
+    raw.groupBy(_.getPath).toVector.sortBy(_._1.toString).foreach { (path, ranges) =>
+      require(
+        new CompressionCodecFactory(conf).getCodec(path) == null,
+        s"compressed DBLP input is not supported: $path"
+      )
+      val length = path.getFileSystem(conf).getFileStatus(path).getLen
+      val boundaries = ranges.map(_.getStart).filter(_ > 0).sorted.iterator.buffered
+      val reader = new DblpXmlRecordReader
+      reader.initialize(
+        new FileSplit(path, 0L, length, Array.empty[String]),
+        new TaskAttemptContextImpl(conf, new TaskAttemptID())
+      )
+      var previous = 0L
+      try
+        while reader.nextKeyValue() do
+          val offset = reader.getCurrentKey.get
+          if boundaries.hasNext && offset >= boundaries.head then
+            while boundaries.hasNext && boundaries.head <= offset do boundaries.next()
+            if offset > previous then
+              result.add(new FileSplit(path, previous, offset - previous, Array.empty[String]))
+              previous = offset
+      finally reader.close()
+      if length > previous then
+        result.add(new FileSplit(path, previous, length - previous, Array.empty[String]))
+    }
+    conf.setBoolean(DblpXmlInputFormat.AlignedSplitsKey, true)
+    result
 
   override def isSplitable(context: JobContext, file: Path): Boolean =
     new CompressionCodecFactory(context.getConfiguration).getCodec(file) == null
@@ -43,31 +78,14 @@ object DblpXmlInputFormat:
   val MaxRecordBytesKey = "scholarchain.dblp.max.record.bytes"
   val DefaultMaxRecordBytes: Int = 16 * 1024 * 1024
   val RootElement = "dblp"
+  private[dblp] val AlignedSplitsKey = "scholarchain.dblp.aligned.splits"
 
-/** Reads the top-level records whose opening `<` lies in `[start, end)` of the split; the last such
-  * record is read to its end even beyond `end`. A record belongs to exactly one split, the one
-  * containing its first byte, so the union over all splits is each record once, whatever the split
-  * size.
-  *
-  * Synchronization:
-  *   - a split starting at byte 0 starts "between records" and accepts any top-level element except
-  *     the root `<dblp>`, skipping the XML declaration, DOCTYPE, comments and processing
-  *     instructions;
-  *   - a split starting later is mid-record by assumption and scans forward to the first `<` that
-  *     opens one of the configured record elements; the record straddling `start` belongs to the
-  *     previous split. After its first record it works "between records" as above, so an element
-  *     name outside the configured set there is still handed to the mapper (and rejected as an
-  *     unsupported type, never lost).
+/** Reads records beginning in `[start, end)`. Production splits are aligned by the input format;
+  * XML declarations, comments and processing instructions cannot create false boundaries.
   *
   * Malformed input never swallows later records: a record start inside a record (an unclosed
-  * record), a record longer than `maxRecordBytes`, or end of file yields the bytes read so far
-  * without a closing tag (the mapper rejects it as malformed) and reading resumes at the next
-  * record start.
-  *
-  * Known limitation: at a split start the configured set decides what a record start is, so a
-  * top-level element with an unconfigured name whose first byte lies after `start` and before the
-  * split's first configured record is skipped silently. The default set equals the DTD's `dblp`
-  * content model and a test pins that.
+  * record) or end of file yields a malformed record. Oversized records are scanned to their end
+  * with bounded memory and are deliberately handed to the mapper as malformed for rejection.
   *
   * Byte oriented: `<` and `>` are single bytes in ASCII, ISO-8859-1 and UTF-8; UTF-16 is not
   * supported.
@@ -99,10 +117,18 @@ final class DblpXmlRecordReader extends RecordReader[LongWritable, Text]:
       else configured.map(_.trim).filter(_.nonEmpty).toSet
     maxBytes =
       conf.getInt(DblpXmlInputFormat.MaxRecordBytesKey, DblpXmlInputFormat.DefaultMaxRecordBytes)
+    require(
+      maxBytes > 0 && maxBytes < Int.MaxValue,
+      "max record bytes must be positive and bounded"
+    )
     val path = split.getPath
+    require(
+      new CompressionCodecFactory(conf).getCodec(path) == null,
+      s"compressed DBLP input is not supported: $path"
+    )
     in = path.getFileSystem(conf).open(path)
     seekTo(start)
-    gapMode = start == 0L
+    gapMode = start == 0L || conf.getBoolean(DblpXmlInputFormat.AlignedSplitsKey, false)
 
   override def nextKeyValue(): Boolean =
     if finished then false
@@ -179,7 +205,7 @@ final class DblpXmlRecordReader extends RecordReader[LongWritable, Text]:
             nameBuf.append(c.toChar)
             var d = read()
             while isNameByte(d) do
-              nameBuf.append(d.toChar)
+              if nameBuf.length <= maxBytes then nameBuf.append(d.toChar)
               d = read()
             if d != -1 then bufPos -= 1 // unread the delimiter (always within the current buffer)
             val name = nameBuf.toString
@@ -236,7 +262,9 @@ final class DblpXmlRecordReader extends RecordReader[LongWritable, Text]:
   // Record body ---------------------------------------------------------------------------------
 
   private def readRecord(pos: Long, name: String): Unit =
-    val out = new ByteArrayOutputStream(1024)
+    val out = new ByteArrayOutputStream(math.min(1024, maxBytes + 1)):
+      override def write(b: Int): Unit =
+        if size() <= maxBytes then super.write(b)
     out.write('<')
     name.foreach(ch => out.write(ch.toInt))
     var closed = false
@@ -263,48 +291,49 @@ final class DblpXmlRecordReader extends RecordReader[LongWritable, Text]:
 
     val closeName = name.getBytes("US-ASCII")
     while !closed && !eof && resumeAt < 0 do
-      if out.size() > maxBytes then resumeAt = pos + 1
+      b = read()
+      if b == -1 then eof = true
       else
-        b = read()
-        if b == -1 then eof = true
-        else
-          put(b)
-          if b == '<' then
-            val c = read()
-            if c == -1 then eof = true
-            else if c == '/' then
+        put(b)
+        if b == '<' then
+          val c = read()
+          if c == -1 then eof = true
+          else if c == '/' then
+            put(c)
+            val matches = readClosingName(out, closeName)
+            if matches then closed = true
+          else if c == '!' || c == '?' then
+            put(c)
+            copySpecial(out, c)
+          else if isNameByte(c) then
+            val nameStart = position - 1
+            val sb = new StringBuilder
+            sb.append(c.toChar)
+            var d = read()
+            while isNameByte(d) do
+              if sb.length <= maxBytes then sb.append(d.toChar)
+              d = read()
+            if d != -1 then bufPos -= 1
+            if names.contains(sb.toString) && isDelimiter(d) then
+              resumeAt = nameStart - 1 // the '<' just before the name
+              dropLast = true
+            else
               put(c)
-              val matches = readClosingName(out, closeName)
-              if matches then closed = true
-            else if c == '!' || c == '?' then
-              put(c)
-              copySpecial(out, c)
-            else if isNameByte(c) then
-              val nameStart = position - 1
-              val sb = new StringBuilder
-              sb.append(c.toChar)
-              var d = read()
-              while isNameByte(d) do
-                sb.append(d.toChar)
-                d = read()
-              if d != -1 then bufPos -= 1
-              if names.contains(sb.toString) && isDelimiter(d) then
-                resumeAt = nameStart - 1 // the '<' just before the name
-                dropLast = true
-              else
-                put(c)
-                sb.toString.drop(1).foreach(ch => put(ch.toInt))
-            else put(c)
+              sb.toString.drop(1).foreach(ch => put(ch.toInt))
+          else put(c)
 
     key.set(pos)
+    val oversized = out.size() > maxBytes
     if closed then
       gapMode = true
-      value.set(out.toByteArray)
+      value.set(if oversized then out.toByteArray ++ Array('<'.toByte) else out.toByteArray)
     else
       // Unterminated record: hand the bytes read so far to the mapper (which rejects it), then
       // resynchronize on the next record start.
       val bytes = out.toByteArray
-      value.set(if dropLast then bytes.take(bytes.length - 1) else bytes)
+      value.set(if oversized then bytes ++ Array('<'.toByte)
+      else if dropLast then bytes.take(bytes.length - 1)
+      else bytes)
       if resumeAt >= 0 then
         seekTo(resumeAt)
         gapMode = false

@@ -6,7 +6,7 @@ import scholarchain.core.ids.{IdHash, StableIds}
 import scholarchain.core.model.*
 import scholarchain.core.validation.Validation
 import scholarchain.core.wire.Wire
-import scholarchain.hadoop.common.{JobCounter, RunContext}
+import scholarchain.hadoop.common.{JobCounter, JobSupport, OutputLayout, RunContext}
 import scholarchain.hadoop.dblp.DblpExtractJob
 import scholarchain.hadoop.team.{
   CoauthorPairExpansionJob as J08,
@@ -93,6 +93,110 @@ ${article("P6", 2021, Seq("F1 Ff", "G2 Gg", "H3 Hh", "I4 Ii", "J5 Jj", "K6 Kk"))
     )
 
   private lazy val small = chain(Some(xml), max = 5)
+
+  test("J07 collapses canonically equivalent names and preserves suffix distinctions") {
+    val names =
+      Seq("Jos&#233; Garc&#237;a", "Jose&#769; Garci&#769;a", "Bing Li 0001", "Bing Li 0002")
+    val result = chain(Some("<dblp>" + article("Unicode", 2022, names) + "</dblp>"), 5)
+    val team = read[PublicationTeam](result.j7.jobDir, "teams").head
+    assertEquals(team.teamSize, 3)
+    assertEquals(read[CoauthorPairCandidateV3](result.j8.jobDir, "pairs").size, 3)
+  }
+
+  test("J07 policy revision changes the previous run identity") {
+    val root = tempDir("prior-team-policy")
+    val extracted = j01(
+      Some("<dblp>" + article("Policy", 2022, Seq("Bing Li 0001", "Bing Li 0002")) + "</dblp>"),
+      root
+    )
+    val spec = J07.Spec(
+      new Path(extracted.jobDir, "works"),
+      p(root),
+      "dblp",
+      "sample",
+      "0.1.0-SNAPSHOT",
+      1,
+      digest
+    )
+    val previous = StableIds.runId(
+      J07.JobName,
+      spec.codeVersion,
+      spec.configVersion,
+      spec.configDigest,
+      spec.attempt,
+      Seq(spec.snapshotId),
+      spec.inputRunIds,
+      Map("policyVersion" -> "publication-team-v1")
+    )
+    assertNotEquals(spec.runId, previous)
+    val conf = localConf(tempDir("prior-team-job"))
+    val oldDir = OutputLayout(spec.outputBase, spec.snapshotId, previous).jobDir(J07.JobName)
+    val fs = oldDir.getFileSystem(conf)
+    fs.mkdirs(oldDir)
+    JobSupport.writeText(fs, new Path(oldDir, JobSupport.SuccessFile), "")
+    JobSupport.writeText(fs, new Path(oldDir, JobSupport.CountersFile), "{}")
+    JobSupport.writeManifest(
+      fs,
+      oldDir,
+      RunManifest(
+        previous,
+        J07.JobName,
+        spec.codeVersion,
+        spec.configVersion,
+        spec.configDigest,
+        spec.attempt,
+        Vector(spec.snapshotId),
+        spec.inputRunIds,
+        Map("policyVersion" -> "publication-team-v1")
+      )
+    )
+    val current = J07.run(spec, conf)
+    assert(!current.skipped)
+    assertEquals(read[PublicationTeam](current.jobDir, "teams").head.teamSize, 2)
+    assert(fs.exists(new Path(oldDir, JobSupport.ManifestFile)))
+  }
+
+  test("J08 membership validation has a new run identity") {
+    val spec = J08.Spec(
+      new Path("/input"),
+      new Path("/output"),
+      "dblp",
+      "sample",
+      "0.1.0-SNAPSHOT",
+      1,
+      digest
+    )
+    val previous = StableIds.runId(
+      J08.JobName,
+      spec.codeVersion,
+      spec.configVersion,
+      spec.configDigest,
+      spec.attempt,
+      Seq(spec.snapshotId),
+      spec.inputRunIds,
+      spec.parameters.updated("policyVersion", "coauthor-pair-expansion-v2")
+    )
+    assertNotEquals(spec.runId, previous)
+  }
+
+  test("J07 preserves distinct DBLP disambiguation suffixes and J08 rejects swapped mentions") {
+    val result = chain(
+      Some("<dblp>" + article("P9", 2022, Seq("Bing Li 0001", "Bing Li 0002")) + "</dblp>"),
+      max = 5
+    )
+    val team = read[PublicationTeam](result.j7.jobDir, "teams").head
+    assertEquals(team.teamSize, 2)
+    assertEquals(read[CoauthorPairCandidateV3](result.j8.jobDir, "pairs").size, 1)
+    val dir = tempDir("swapped-members")
+    val input = dir.resolve("team.jsonl")
+    Files.writeString(input, Wire.write(team.copy(mentionIds = team.mentionIds.reverse)) + "\n")
+    val rejected = J08.run(
+      J08.Spec(p(input), p(dir.resolve("out")), "dblp", "sample", "test", 1, digest),
+      localConf(tempDir("swap-job"))
+    )
+    assertEquals(sortedPartLines(jp(rejected.jobDir).resolve("pairs")).size, 0)
+    assertEquals(sortedPartLines(jp(rejected.jobDir).resolve("rejects")).size, 1)
+  }
 
   test("J07 teams: 1, 2, 3, 5 authors, repeated author, orcid author, no authors") {
     val teams = read[PublicationTeam](small.j7.jobDir, "teams").map(t => t.workId -> t).toMap

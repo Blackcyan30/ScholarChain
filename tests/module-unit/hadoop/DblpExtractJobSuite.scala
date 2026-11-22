@@ -42,6 +42,51 @@ class DblpExtractJobSuite extends munit.FunSuite:
     val r = run(spec(input(), out), work)
     (r, r.counters.toMap)
 
+  test("J01 split comments and oversize closing tags are accounted for") {
+    val comment = "<!--<article key=\"a/b/fake\"><title>Fake</title></article>-->"
+    val oversized = "<article key=\"a/b/large\"><title>Big</title></article" +
+      (" " * 8192) + ">"
+    val valid = "<article key=\"a/b/real\"><title>Real</title></article>"
+    val xml = "<dblp>" + comment + oversized + valid + "</dblp>"
+    val s = spec(input(Some(xml)), tempDir("j01-comment-out"), split = Some(10))
+      .copy(maxRecordBytes = 64)
+    val result = run(s, tempDir("j01-comment-work"))
+    val c = result.counters.toMap
+    assertEquals(c("INPUT_RECORDS"), 2L)
+    assertEquals(c("ACCEPTED_RECORDS"), 1L)
+    assertEquals(c("REJECTED_RECORDS"), 1L)
+    val works = sortedPartLines(dir(result, "works"))
+    assertEquals(works.size, 1)
+    assert(works.head.contains("a/b/real"))
+    assertEquals(sortedPartLines(dir(result, "rejects")).size, 1)
+  }
+
+  test("J01 refuses compressed input before running a job") {
+    val in = tempDir("j01-gzip")
+    val stream =
+      new java.util.zip.GZIPOutputStream(Files.newOutputStream(in.resolve("dblp.xml.gz")))
+    try stream.write("<dblp/>".getBytes("UTF-8"))
+    finally stream.close()
+    val error = intercept[IllegalArgumentException] {
+      run(spec(in, tempDir("j01-gzip-out")), tempDir("j01-gzip-work"))
+    }
+    assert(error.getMessage.contains("compressed DBLP input is not supported"))
+  }
+
+  test("P04-B12 rejects gzip bytes under an XML filename".ignore) {
+    val in = tempDir("j01-aliased-gzip")
+    val stream = new java.util.zip.GZIPOutputStream(Files.newOutputStream(in.resolve("dblp.xml")))
+    try
+      stream.write(
+        "<dblp><article key=\"a/b/1\"><title>T</title></article></dblp>"
+          .getBytes("UTF-8")
+      )
+    finally stream.close()
+    intercept[IllegalArgumentException] {
+      run(spec(in, tempDir("alias-out")), tempDir("alias-work"))
+    }
+  }
+
   test("J01 on the sample: counters explain all 25 input records") {
     val (r, c) = base
     assert(!r.skipped)
@@ -134,6 +179,19 @@ class DblpExtractJobSuite extends munit.FunSuite:
     val redo = run(s, work)
     assert(!redo.skipped)
     assertEquals(redo.counters.toMap, first.counters.toMap)
+    Files.writeString(Paths_(redo.jobDir).resolve("_run-manifest.json"), "")
+    val interrupted = run(s, work)
+    assert(!interrupted.skipped)
+    assertEquals(interrupted.counters.toMap, first.counters.toMap)
+  }
+
+  test("J01 ignores inherited input paths") {
+    val selected = input(Some("<dblp><article key=\"a/b/1\"><title>One</title></article></dblp>"))
+    val extra = input(Some("<dblp><article key=\"a/b/2\"><title>Two</title></article></dblp>"))
+    val conf = localConf(tempDir("isolated-input"))
+    conf.set("mapreduce.input.fileinputformat.inputdir", new Path(extra.toUri).toString)
+    val result = DblpExtractJob.run(spec(selected, tempDir("isolated-output")), conf)
+    assertEquals(result.counters.toMap.apply("INPUT_RECORDS"), 1L)
   }
 
   test("J01 rejects malformed, duplicate and unsupported records into the reject output") {

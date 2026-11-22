@@ -159,6 +159,23 @@ class DblpXmlRecordReaderSuite extends munit.FunSuite:
     assert(recs(1)._2.endsWith("<title>U</title></article>"))
   }
 
+  test("oversize tag and comment bytes remain bounded and the next record survives") {
+    val conf = new Configuration(false)
+    conf.setInt(DblpXmlInputFormat.MaxRecordBytesKey, 64)
+    val huge = "x" * 8192
+    val records = Seq(
+      "<article key=\"a/b/1\" note=\"" + huge + "\"></article>",
+      "<article key=\"a/b/2\"><!--" + huge + "--></article>",
+      "<article key=\"a/b/3\"></article" + (" " * 8192) + ">"
+    )
+    val file = write(Wrap(records.mkString + "<article key=\"a/b/4\"/>"))
+    val read = readSplit(file, 0, Files.size(file), conf)
+    assertEquals(read.size, 4)
+    assert(read.take(3).forall(_._2.length <= 66))
+    assert(read.take(3).forall(_._2.endsWith("<")))
+    assertEquals(read.last._2, "<article key=\"a/b/4\"/>")
+  }
+
   test("a truncated last record is handed over and reading stops at end of file") {
     val f = write(
       "<dblp><article key=\"a/b/1\"><title>T</title></article><article key=\"a/b/2\"><title>U"

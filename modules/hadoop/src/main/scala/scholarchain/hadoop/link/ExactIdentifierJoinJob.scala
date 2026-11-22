@@ -29,7 +29,7 @@ object ExactPairConflict:
 object ExactIdentifierJoinJob:
   val JobName = "J04-exact-identifier-join"
   val SubjectStage = "J04-subject-conflicts"
-  val Policy = "exact-join-v2"
+  val Policy = "exact-join-v3"
 
   def classify(
       entries: Vector[ExactIdentifierKey]
@@ -184,7 +184,7 @@ object ExactIdentifierJoinJob:
     def oversizeOutput = "conflicts"
     def process(lines: Vector[String], ctx: Ctx): Unit =
       val entries = lines.map(s => Wire.read[ExactIdentifierKey](s).toOption.get)
-      def safe(e: ExactIdentifierKey): Boolean =
+      def bound(e: ExactIdentifierKey): Boolean =
         val p = e.provenance
         p.sourceRecordIds match
           case Vector(native) =>
@@ -193,15 +193,31 @@ object ExactIdentifierJoinJob:
               .workId(p.sourceType, native)
               .contains(e.subjectId))
           case _ => false
-      if !entries.forall(safe) then
+      def nativeConsistent(e: ExactIdentifierKey): Boolean =
+        val p = e.provenance
+        p.sourceRecordIds match
+          case Vector(native) =>
+            (!(Set(
+              (SourceType.Crossref, ExactIdType.Doi),
+              (SourceType.Arxiv, ExactIdType.Arxiv),
+              (SourceType.OpenAlex, ExactIdType.OpenAlexWork),
+              (SourceType.SemanticScholar, ExactIdType.S2Paper)
+            ).contains((p.sourceType, e.idType))) || e.idValue == native)
+          case _ => false
+      if !entries.forall(bound) then
         entries.foreach(e => write("unresolved", Wire.write(e)))
         ctx.getCounter("ScholarChain", "UNRESOLVED_ASSERTIONS").increment(entries.size)
       else
         val (clean, conflicts, duplicates) = classify(entries)
         JobCounter.DuplicateRecords.inc(ctx, duplicates.toLong)
         if conflicts.nonEmpty then JobCounter.ConflictRecords.inc(ctx, conflicts.size.toLong)
-        clean.foreach(e => write("clean", Wire.write(SubjectIndexEntry(e, clean))))
         conflicts.foreach(e => write("conflicts", Wire.write(e)))
+        if conflicts.isEmpty then
+          if clean.forall(nativeConsistent) then
+            clean.foreach(e => write("clean", Wire.write(SubjectIndexEntry(e, clean))))
+          else
+            clean.foreach(e => write("unresolved", Wire.write(e)))
+            ctx.getCounter("ScholarChain", "UNRESOLVED_ASSERTIONS").increment(clean.size)
 
   final class IdentifierReducer extends BoundedReducer:
     def oversizeOutput = "oversize"

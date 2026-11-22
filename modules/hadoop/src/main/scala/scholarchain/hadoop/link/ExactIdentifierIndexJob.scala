@@ -105,7 +105,7 @@ object ExactIdentifierIndexJob:
       val job = Job.getInstance(conf, s"$JobName ${spec.runId}")
       job.setJarByClass(classOf[IndexMapper])
       job.setInputFormatClass(classOf[TextInputFormat])
-      FileInputFormat.addInputPath(job, spec.input)
+      FileInputFormat.setInputPaths(job, spec.input)
       job.setMapperClass(classOf[IndexMapper])
       job.setNumReduceTasks(0)
       job.setOutputKeyClass(classOf[NullWritable])

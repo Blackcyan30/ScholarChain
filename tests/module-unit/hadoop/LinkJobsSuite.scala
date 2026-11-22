@@ -9,8 +9,115 @@ import scholarchain.hadoop.dblp.DblpExtractJob
 import scholarchain.hadoop.link.LinkJobSupport
 import org.apache.hadoop.fs.Path
 import java.nio.file.{Files, Paths}
+import scala.jdk.CollectionConverters.*
 
 class LinkJobsSuite extends FunSuite:
+  test("local exact join retains conflicting Crossref native assertions") {
+    import HadoopTestSupport.*
+    val dir = tempDir("crossref-conflict")
+    val prov = Provenance(
+      SourceType.Crossref,
+      Vector("10.1234/native"),
+      Some("snapshot:crossref:sample"),
+      "run:0123456789abcdef0123456789abcdef",
+      Some("test-v1"),
+      None
+    )
+    val native =
+      ExactIdentifierKey(ExactIdType.Doi, "10.1234/native", "work:doi:10.1234/native", prov)
+    val data = Vector(native, native.copy(idValue = "10.1234/other"))
+      .map(Wire.write(_))
+      .mkString("\n") + "\n"
+    val input = dir.resolve("keys.jsonl")
+    Files.writeString(input, data)
+    val spec = LinkJobSupport.Spec(
+      new Path(input.toUri),
+      new Path(dir.resolve("out").toUri),
+      "crossref",
+      "sample",
+      "test",
+      1,
+      IdHash.textHash("cfg"),
+      inputFingerprint = IdHash.textHash(data)
+    )
+    val result = ExactIdentifierJoinJob.run(spec, localConf(tempDir("conflict-job")))
+    val paths = Files.walk(dir.resolve("out"))
+    val conflicts = try
+      paths
+        .iterator()
+        .asScala
+        .toVector
+        .filter(_.getFileName.toString == "conflicts")
+        .flatMap(sortedPartLines)
+    finally paths.close()
+    assertEquals(conflicts.size, 2)
+    assertEquals(
+      conflicts
+        .map(x => Wire.readValidated[ExactIdentifierKey](x).toOption.get)
+        .map(_.idValue)
+        .toSet,
+      Set("10.1234/native", "10.1234/other")
+    )
+    val subject = Files.walk(dir.resolve("out"))
+    val counterFiles = try
+      subject
+        .iterator()
+        .asScala
+        .toVector
+        .filter(_.getFileName.toString == "J04-subject-conflicts")
+    finally subject.close()
+    assertEquals(counterFiles.size, 1)
+    val counters = ujson.read(Files.readString(counterFiles.head.resolve("_counters.json")))
+    assertEquals(counters("CONFLICT_RECORDS").num, 2.0)
+    val manifest = ujson.read(Files.readString(counterFiles.head.resolve("_run-manifest.json")))
+    assertEquals(manifest("parameters")("policyVersion").str, "exact-join-v3")
+    assertEquals(sortedPartLines(Paths.get(result.jobDir.toUri).resolve("matches")).size, 0)
+  }
+  test("local exact join does not match a false Crossref native DOI") {
+    import HadoopTestSupport.*
+    val dir = tempDir("crossref-native")
+    val prov = Provenance(
+      SourceType.Crossref,
+      Vector("10.1234/native"),
+      Some("snapshot:crossref:sample"),
+      "run:0123456789abcdef0123456789abcdef",
+      Some("test-v1"),
+      None
+    )
+    val falseKey =
+      ExactIdentifierKey(ExactIdType.Doi, "10.1234/other", "work:doi:10.1234/native", prov)
+    val other = falseKey.copy(
+      subjectId = "work:doi:10.1234/other",
+      provenance = prov.copy(sourceRecordIds = Vector("10.1234/other"))
+    )
+    val data = Vector(falseKey, other).map(Wire.write(_)).mkString("\n") + "\n"
+    val input = dir.resolve("keys.jsonl")
+    Files.writeString(input, data)
+    val spec = LinkJobSupport.Spec(
+      new Path(input.toUri),
+      new Path(dir.resolve("out").toUri),
+      "crossref",
+      "sample",
+      "test",
+      1,
+      IdHash.textHash("cfg"),
+      inputFingerprint = IdHash.textHash(data)
+    )
+    val result = ExactIdentifierJoinJob.run(spec, localConf(tempDir("crossref-job")))
+    assertEquals(sortedPartLines(Paths.get(result.jobDir.toUri).resolve("matches")).size, 0)
+    val paths = Files.walk(dir.resolve("out"))
+    val unresolved = try
+      paths
+        .iterator()
+        .asScala
+        .toVector
+        .filter(_.getFileName.toString == "unresolved")
+        .flatMap(sortedPartLines)
+    finally paths.close()
+    assertEquals(unresolved.size, 1)
+    assertEquals(Wire.readValidated[ExactIdentifierKey](unresolved.head).toOption.get, falseKey)
+  }
+
   test("exact subject conflicts retain both distinct asserted values") {
     val p = Provenance(
       SourceType.Dblp,

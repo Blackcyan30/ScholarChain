@@ -53,8 +53,8 @@ class CommonJobPlumbingSuite extends munit.FunSuite:
     fs.mkdirs(job)
     JobSupport.writeText(fs, new Path(job, "_SUCCESS"), "")
     JobSupport.writeText(fs, new Path(job, JobSupport.ManifestFile), "{}")
-    assert(!JobSupport.prepareOutput(fs, job))
-    assert(fs.exists(new Path(job, JobSupport.ManifestFile)))
+    JobSupport.writeText(fs, new Path(job, JobSupport.CountersFile), "{}")
+    assert(JobSupport.prepareOutput(fs, job), "invalid manifest must not cause a skip")
   }
 
   test("reject excerpts never cut a surrogate pair") {

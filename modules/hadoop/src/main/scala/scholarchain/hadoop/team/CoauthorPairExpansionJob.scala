@@ -28,8 +28,16 @@ import scholarchain.hadoop.common.*
   * and no memory grows with a team. The contract is `modules/hadoop/JOBS.md`.
   */
 object CoauthorPairExpansionJob:
+  private def validMembership(team: PublicationTeam): Boolean =
+    val prefix = "work:dblp:"
+    team.workId.startsWith(prefix) && team.provenance.sourceType == SourceType.Dblp &&
+    team.provenance.sourceRecordIds == Vector(team.workId) &&
+    team.mentionIds.zip(team.positions).forall { (id, position) =>
+      id == StableIds.mentionId(SourceType.Dblp, team.workId.stripPrefix(prefix), position)
+    }
+
   val JobName = "J08-coauthor-pair-expansion"
-  val PolicyVersion = "coauthor-pair-expansion-v2"
+  val PolicyVersion = "coauthor-pair-expansion-v3"
   val PairOutput = "pairs"
 
   /** Named output (Hadoop forbids `-` in the name); its files sit under `oversize-teams/`. */
@@ -92,7 +100,7 @@ object CoauthorPairExpansionJob:
       val job = Job.getInstance(conf, s"$JobName $runId")
       job.setJarByClass(classOf[PairMapper])
       job.setInputFormatClass(classOf[TextInputFormat])
-      FileInputFormat.addInputPath(job, spec.input)
+      FileInputFormat.setInputPaths(job, spec.input)
       job.setMapperClass(classOf[PairMapper])
       job.setNumReduceTasks(0)
       job.setOutputKeyClass(classOf[NullWritable])
@@ -244,6 +252,16 @@ object CoauthorPairExpansionJob:
               (RejectReason.MalformedRecord, JobCounter.MalformedRecords)
             case _ => (RejectReason.ContractViolation, JobCounter.SchemaFailureRecords)
           reject(ctx, reason, counter, err.message, loc, None, text)
+        case Right(team) if !validMembership(team) =>
+          reject(
+            ctx,
+            RejectReason.ContractViolation,
+            JobCounter.SchemaFailureRecords,
+            "mention IDs do not match work and positions",
+            loc,
+            Some(team.workId),
+            text
+          )
         case Right(team) =>
           JobCounter.AcceptedRecords.inc(ctx)
           JobCounter.incTeamSize(ctx, team.teamSize)
