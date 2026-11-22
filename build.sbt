@@ -204,6 +204,13 @@ lazy val sparkAnalytics = module("sparkAnalytics", "spark")
 
 lazy val storage = module("storage", "storage")
   .dependsOn(core)
+  .settings(
+    // Storage owns the AWS adapters. The SDK's shaded JSON codec is internal to the SDK;
+    // application JSON continues to use uPickle.
+    libraryDependencies ++= Seq("s3", "neptunedata", "dynamodb", "s3vectors").map { service =>
+      "software.amazon.awssdk" % service % V.awsSdk
+    }
+  )
 
 lazy val rag = module("rag", "rag")
   .dependsOn(core, storage)

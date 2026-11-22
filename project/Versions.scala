@@ -37,6 +37,9 @@ object Versions {
   // Typesafe Config (HOCON), plain Java artifact, core only.
   val typesafeConfig = "1.4.10"
 
+  // AWS SDK Java v2 clients for the storage adapters.
+  val awsSdk = "2.59.7"
+
   // Logging: API on the compile classpath, one implementation in Runtime scope.
   val slf4j = "2.0.20"
   val logback = "1.5.38"
