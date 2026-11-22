@@ -35,6 +35,13 @@ enum JobCounter(val label: String):
   case WorksWithoutAuthors extends JobCounter("WORKS_WITHOUT_AUTHORS")
   case RepeatedAuthors extends JobCounter("REPEATED_AUTHORS")
   case EditorsSkipped extends JobCounter("EDITORS_SKIPPED")
+  // J07 and J08 specific.
+  case AuthorshipWritten extends JobCounter("AUTHORSHIP_WRITTEN")
+  case TeamsWritten extends JobCounter("TEAMS_WRITTEN")
+  case CollapsedAuthors extends JobCounter("COLLAPSED_AUTHORS")
+  case TeamsWithoutPairs extends JobCounter("TEAMS_WITHOUT_PAIRS")
+  case PairsSkippedOversize extends JobCounter("PAIRS_SKIPPED_OVERSIZE")
+  case OversizeTeamsWritten extends JobCounter("OVERSIZE_TEAMS_WRITTEN")
 
   def inc(ctx: TaskAttemptContext, n: Long = 1L): Unit =
     ctx.getCounter(JobCounter.Group, label).increment(n)
@@ -49,12 +56,25 @@ object JobCounter:
     */
   val TypeGroup = "ScholarChain.RecordTypes"
 
+  /** Team size histogram (group `ScholarChain.TeamSizes`): one counter per power-of-two bucket. */
+  val TeamSizeGroup = "ScholarChain.TeamSizes"
+
+  /** Bucket label of a team size: `le_0001`, `le_0002`, `le_0004` ... `le_1024`, then `gt_1024`. */
+  def teamSizeBucket(n: Int): String =
+    if n > 1024 then "gt_1024"
+    else
+      val cap = Iterator.iterate(1)(_ * 2).dropWhile(_ < n).next()
+      f"le_$cap%04d"
+
+  def incTeamSize(ctx: TaskAttemptContext, n: Int): Unit =
+    ctx.getCounter(TeamSizeGroup, teamSizeBucket(n)).increment(1L)
+
   def incType(ctx: TaskAttemptContext, element: String): Unit =
     ctx.getCounter(TypeGroup, element).increment(1L)
 
   /** All ScholarChain counters of a finished job as label to value, sorted by label. */
   def snapshot(counters: Counters): Vector[(String, Long)] =
-    val groups = Vector(Group, TypeGroup)
+    val groups = Vector(Group, TypeGroup, TeamSizeGroup)
     groups
       .flatMap { g =>
         val it = counters.getGroup(g).iterator()

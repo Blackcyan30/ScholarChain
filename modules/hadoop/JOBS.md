@@ -68,3 +68,74 @@ Job name `J01-dblp-extract`, policy version `dblp-extract-v1`.
 | Fixture | `datasets/samples/dblp/dblp-sample.xml`: 25 records, 24 works, 1 `data` reject, 59 mentions, largest team 8, 9 works without authors, 3 editors. |
 | Arguments | `--input --output-base --snapshot-label --code-version --config-version --config-digest` required; `--dataset-id --attempt --reducers --charset --max-record-bytes --max-split-bytes` optional. |
 | Tests | `tests/module-unit/hadoop/`: `DblpXmlRecordReaderSuite`, `DblpXmlParserSuite`, `DblpExtractorSuite`, `CommonJobPlumbingSuite`, `DblpExtractJobSuite`. |
+
+## Provisional researcher key (J07 and J08)
+
+Before entity resolution there is no canonical researcher.
+J07 keys each author mention with core `StableIds` only:
+
+1. validated ORCID: `researcher:orcid:<ORCID>` (final), confidence 1.0;
+2. else DBLP person key: `scholarChainResearcherId(Anchor.dblpPerson(key))`, confidence 1.0;
+3. else the mention is the anchor: `scholarChainResearcherId(Anchor.mention(mentionId))`,
+   confidence 0.0 (no match evidence yet).
+   DBLP records carry no person key in J01, so this is the usual case: one researcher per
+   mention.
+
+Phase 5 and 6 replace the mention-anchored IDs by the canonical ones through the mention ID
+that every AuthorshipRecord keeps (core's anchor rule keeps the provisional ID for a singleton
+cluster).
+The pair records J08 emits hold provisional IDs: Spark re-keys pairs by joining
+`provenance.sourceRecordIds[1..2]` (mention IDs) to the resolved authorship and then re-applies
+`canonicalPair` (the order can change) and drops self-pairs.
+Repeated author on one paper: mentions of one work with the same ORCID, DBLP person key or,
+without either, the same normalized name collapse to the first mention (lowest position).
+All mentions keep an AuthorshipRecord pointing at the collapsed researcher; the team has
+distinct researchers, so a self-pair cannot appear.
+Core gap (for domain-engineer, optional): `CoauthorPairCandidate` has no author position field,
+so positions travel in provenance (below).
+
+## J07 PublicationTeamJob (`scholarchain.hadoop.team.PublicationTeamJob`)
+
+Job name `J07-publication-team`, policy version `publication-team-v1`.
+Pure logic: `TeamBuilder`.
+
+| Item | Contract |
+|---|---|
+| Input | J01 `works/` directory (gzip JSON lines of `WorkRecord`), `TextInputFormat`; one run per snapshot. |
+| Mapper output | key `W<US>work:dblp:<key>` value `<file>@<offset><US>WorkRecord JSON`; key `R<US>reject:<hex>` value `RejectRecord` JSON for a line that is not a valid `WorkRecord` (MALFORMED_RECORD for bad JSON, CONTRACT_VIOLATION for a wrong or invalid record). |
+| Combiner | none. |
+| Partitioner | `HashKeyPartitioner` on the whole key. |
+| Reducer input | all values of one shuffle key; a `W` key several times means a duplicate work: the smallest JSON text wins, each other is a DUPLICATE_RECORDS reject (CONTRACT_VIOLATION). |
+| Reducer output | MultipleOutputs, gzip JSON lines: `authorship/` `AuthorshipRecord` (one per mention: researcherId, workId, mentionId, position, year, matchConfidence, provenance `[workId, mentionId]`); `teams/` `PublicationTeam` (researchers in first-mention order, distinct, teamSize; none for a work without authors); `rejects/`. |
+| Team provenance | `sourceRecordIds = [workId, "<position>:<mentionId>", ...]`, one entry per `researcherIds` element in the same order, naming that researcher's first mention. sourceType DBLP, policy `publication-team-v1`. |
+| Reject conditions | not a valid WorkRecord, malformed JSON, duplicate work, a mention that cannot be keyed (INVALID_IDENTIFIER). |
+| Counters | INPUT_RECORDS, ACCEPTED_RECORDS, REJECTED_RECORDS, DUPLICATE_RECORDS, MALFORMED_RECORDS, SCHEMA_FAILURE_RECORDS, INVALID_IDENTIFIER_RECORDS, AUTHORSHIP_WRITTEN, TEAMS_WRITTEN, COLLAPSED_AUTHORS, WORKS_WITHOUT_AUTHORS, REJECTS_WRITTEN; histogram group `ScholarChain.TeamSizes` (`le_0001`, `le_0002`, `le_0004` ... `le_1024`, `gt_1024`). A work without authors is accepted (no team). |
+| Reducers | `--reducers`, default 4; sample 1 to 2. |
+| Paths | in: the J01 `works/` path; out `<output-base>/snapshot=dblp.<label>/run_id=<hex>/J07-publication-team/`. |
+| Codec | gzip for map output and outputs. |
+| Idempotency | run ID from job, code and config version, digest, attempt, snapshot, input run IDs (`--input-run-id`, comma separated) and the policy version; a complete directory is skipped, a partial one deleted and rerun; logical output is equal for any reducer count (tested). |
+| Fixtures | tests build 8 DBLP papers (1, 2, 3, 5 authors, a repeated author, 6 authors, an ORCID author, none) and the 25 record sample. |
+| Arguments | `--input --output-base --snapshot-label --code-version --config-version --config-digest` required; `--dataset-id --attempt --reducers --input-run-id` optional. |
+
+## J08 CoauthorPairExpansionJob (`scholarchain.hadoop.team.CoauthorPairExpansionJob`)
+
+Job name `J08-coauthor-pair-expansion`, policy version `coauthor-pair-expansion-v1`.
+A map-only job (0 reducers): a team expands inside one map call as a stream, so no reducer
+group or memory grows with a team and the quadratic cost is only output volume.
+
+| Item | Contract |
+|---|---|
+| Input | J07 `teams/` directory, `TextInputFormat`; the gzip part files of J07 are the splits. |
+| Mapper input, output | key byte offset, value one `PublicationTeam` JSON line; named outputs below, no shuffle. |
+| Combiner, partitioner, reducer | none (map-only). |
+| Expansion | team of n researchers gives n * (n - 1) / 2 pairs, i < j in team order; endpoints through core `canonicalPair` (researcherA < researcherB); `workId`, `year` from the team; provenance sourceType DBLP, this run, snapshot, policy; `sourceRecordIds = [workId, "<position>:<mentionId>" of researcherA, same of researcherB]`. |
+| Outputs (gzip JSON lines) | `pairs/` `CoauthorPairCandidate`; `oversize-teams/` the `PublicationTeam` of an oversize team (named output `oversize`, Hadoop forbids `-` in names); `rejects/` `RejectRecord`. |
+| Oversize policy | `--max-team-size` (`scholarchain.pairs.max.team.size`), default 500 (124,750 pairs). A team above it is counted (OVERSIZE_AUTHOR_TEAMS), routed whole to `oversize-teams/` and NOT expanded (PAIRS_SKIPPED_OVERSIZE holds the n * (n - 1) / 2 skipped); it is accepted, not rejected, and its team stays in J07 `teams/` so maximum team size metrics are unaffected. A consortium paper's pairs are weak collaboration evidence and would dominate edge counts. Raising the threshold changes the run ID. |
+| Reject conditions | malformed JSON, invalid `PublicationTeam`, team provenance that breaks the J07 convention (CONTRACT_VIOLATION). |
+| Counters | INPUT_RECORDS, ACCEPTED_RECORDS, REJECTED_RECORDS, MALFORMED_RECORDS, SCHEMA_FAILURE_RECORDS, EMITTED_PAIRS, TEAMS_WITHOUT_PAIRS (size 1), OVERSIZE_AUTHOR_TEAMS, OVERSIZE_TEAMS_WRITTEN, PAIRS_SKIPPED_OVERSIZE, REJECTS_WRITTEN, histogram `ScholarChain.TeamSizes`. Maximum team size is not a counter (counters sum): read it from J07 `teams/` or the histogram. |
+| Reducers | 0. Mappers = number of J07 part files. |
+| Paths | out `<output-base>/snapshot=dblp.<label>/run_id=<hex>/J08-coauthor-pair-expansion/`. |
+| Codec, idempotency | as J07; logical output equal for any J07 reducer count (tested). |
+| Fixtures | as J07; sample result: 15 teams, largest team 8 (28 pairs), 107 pairs. |
+| Arguments | `--input --output-base --snapshot-label --code-version --config-version --config-digest` required; `--dataset-id --attempt --max-team-size --input-run-id` optional. |
+| Tests | `tests/module-unit/hadoop/TeamJobsSuite`. |
