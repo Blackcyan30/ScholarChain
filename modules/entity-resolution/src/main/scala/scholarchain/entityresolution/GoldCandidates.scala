@@ -167,9 +167,9 @@ object GoldCandidatesMain:
     )
     val output = Path.of(args.head).toAbsolutePath.normalize()
     val sources = args.drop(1).toVector.map(s => Path.of(s).toAbsolutePath.normalize())
-    sources.foreach(LocalRecords.upstreamManifest)
+    LocalRecords.upstreamManifest(sources.head)
     val works = LocalRecords.read[WorkRecord](sources.head)
-    val candidates = sources.tail.flatMap(LocalRecords.read[MatchCandidate])
+    val candidates = sources.tail.flatMap(path => LocalRecords.readCandidates(path)._1)
     val gold = GoldCandidates
       .select(works, candidates, CohortPerKind)
       .fold(error => throw IllegalArgumentException(error), identity)

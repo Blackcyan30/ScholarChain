@@ -1,6 +1,6 @@
 package scholarchain.entityresolution
 
-import java.nio.file.Files
+import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 import munit.FunSuite
@@ -11,6 +11,23 @@ import scholarchain.core.wire.Wire
 class ResolutionBatchSuite extends FunSuite:
   import BatchFixtures.*
 
+  private def runCli(output: Path, works: Path, candidates: Path): Unit =
+    ResolutionBatchMain.main(
+      Array(
+        output.toString,
+        "review",
+        "review-v1",
+        "0.85",
+        "0.55",
+        "0.55",
+        "0.8",
+        "2026-11-22T15:13:00Z",
+        works.toString,
+        "-",
+        candidates.toString
+      )
+    )
+
   test("the CLI publishes decisions for two works and a single candidate") {
     val root = Files.createTempDirectory("resolution-small-batch")
     val works = root.resolve("works.jsonl")
@@ -19,21 +36,7 @@ class ResolutionBatchSuite extends FunSuite:
     try
       Files.write(works, Vector(Wire.write(first), Wire.write(second)).asJava)
       Files.write(candidates, Vector(Wire.write(pair(first, second))).asJava)
-      ResolutionBatchMain.main(
-        Array(
-          output.toString,
-          "review",
-          "review-v1",
-          "0.85",
-          "0.55",
-          "0.55",
-          "0.8",
-          "2026-11-22T15:13:00Z",
-          works.toString,
-          "-",
-          candidates.toString
-        )
-      )
+      runCli(output, works, candidates)
       val names = Vector("accepted", "rejected", "unresolved", "conflict")
       assert(names.forall(n => Files.isRegularFile(output.resolve(s"$n.jsonl"))))
       assertEquals(Files.readAllLines(output.resolve("unresolved.jsonl")).size, 1)
@@ -46,6 +49,91 @@ class ResolutionBatchSuite extends FunSuite:
       )
       assert(!Files.exists(goldOutput))
       assert(Files.isRegularFile(output.resolve("unresolved.jsonl")))
+    finally
+      Using.resource(Files.walk(root))(_.iterator().asScala.toVector.reverse.foreach(Files.delete))
+  }
+
+  test("a completed J06 partition must contain the number of rows its counters report") {
+    val root = Files.createTempDirectory("resolution-j06")
+    val works = root.resolve("works.jsonl")
+    val job = "J06-candidate-join"
+    val jobDir = Files.createDirectory(root.resolve(job))
+    val partition = Files.createDirectory(jobDir.resolve("candidates"))
+    val digest = IdHash.textHash("configuration")
+    val params = Map("policyVersion" -> "candidate-features-v1")
+    val runId = StableIds.runId(job, "test", 1, digest, 1, Vector.empty, Vector(inputRun), params)
+    val manifest = RunManifest(
+      jobName = job,
+      runId = runId,
+      codeVersion = "test",
+      configVersion = 1,
+      configDigest = digest,
+      attempt = 1,
+      inputSnapshotIds = Vector.empty,
+      inputRunIds = Vector(inputRun),
+      parameters = params
+    )
+    val counters = jobDir.resolve("_counters.json")
+    val twoRows = """{"INPUT_RECORDS":2,"ACCEPTED_RECORDS":2,"REJECTED_RECORDS":0,
+      "FIELD_DROPS":0,"REJECTS_WRITTEN":0,"CANDIDATES_WRITTEN":2}"""
+    def writePart(n: Int, block: String): Path =
+      val p = pair(first, second, block)
+      val row = p.copy(provenance = p.provenance.copy(runId = runId))
+      Files.write(partition.resolve(f"part-r-$n%05d"), Vector(Wire.write(row)).asJava)
+    try
+      Files.write(works, Vector(Wire.write(first), Wire.write(second)).asJava)
+      Files.writeString(jobDir.resolve("_run-manifest.json"), Wire.write(manifest))
+      Files.createFile(jobDir.resolve("_SUCCESS"))
+      Files.writeString(counters, twoRows)
+      val part1 = writePart(0, "first-block")
+      val part2 = writePart(1, "other-block")
+      val complete = root.resolve("complete")
+      runCli(complete, works, partition)
+      val summary = ujson.read(Files.readString(complete.resolve("summary.json")))
+      assertEquals(summary("inputCandidateRows").num, 2.0)
+
+      def assertJobRootRejected(candidateRoot: Path): Unit =
+        val batchOutput = root.resolve("job-root-batch")
+        val goldOutput = root.resolve("job-root-gold.jsonl")
+        val batchError =
+          intercept[IllegalArgumentException](runCli(batchOutput, works, candidateRoot))
+        val goldError = intercept[IllegalArgumentException](
+          GoldCandidatesMain.main(
+            Array(goldOutput.toString, works.toString, candidateRoot.toString)
+          )
+        )
+        assert(batchError.getMessage.contains("select the J06 candidates partition"))
+        assertEquals(goldError.getMessage, batchError.getMessage)
+        assert(!Files.exists(batchOutput))
+        assert(!Files.exists(goldOutput))
+
+      assertJobRootRejected(jobDir)
+      val renamedJobDir = Files.move(jobDir, root.resolve("archived-job"))
+      try assertJobRootRejected(renamedJobDir)
+      finally Files.move(renamedJobDir, jobDir)
+
+      Files.delete(part1)
+      val partial = root.resolve("partial")
+      val error = intercept[IllegalArgumentException](runCli(partial, works, partition))
+      assert(error.getMessage.contains("expected 2") && error.getMessage.contains("read 1"))
+      assert(!Files.exists(partial))
+      val gold = root.resolve("gold.jsonl")
+      val goldError = intercept[IllegalArgumentException](
+        GoldCandidatesMain.main(Array(gold.toString, works.toString, partition.toString))
+      )
+      assertEquals(goldError.getMessage, error.getMessage)
+      assert(!Files.exists(gold))
+      runCli(root.resolve("explicit-part"), works, part2)
+
+      Files.delete(part2)
+      val empty = root.resolve("empty")
+      Files.writeString(
+        counters,
+        """{"INPUT_RECORDS":0,"ACCEPTED_RECORDS":0,
+        "REJECTED_RECORDS":0,"FIELD_DROPS":0,"REJECTS_WRITTEN":0}"""
+      )
+      runCli(empty, works, partition)
+      assertEquals(Files.size(empty.resolve("predictions.jsonl")), 0L)
     finally
       Using.resource(Files.walk(root))(_.iterator().asScala.toVector.reverse.foreach(Files.delete))
   }

@@ -6,7 +6,8 @@ import scholarchain.core.validation.Validation
 import scholarchain.core.wire.Wire
 
 /** Optional source evidence. `None` distinguishes unavailable citations from an observed empty
-  * neighborhood. A researcher candidate identifies a specific author slot in the supplied work.
+  * neighborhood. External v1 identifier keys can only assert work IDs. A researcher identifier must
+  * be embedded in the specific bound author slot in the supplied work.
   */
 final case class SubjectEvidence(
     work: WorkRecord,
@@ -133,15 +134,15 @@ private[entityresolution] object MatchEvidence:
       e.citations.forall(_.forall(StableIds.isWorkId)) &&
       (if kind == CandidateKind.Work then e.work.workId == subject else mention.nonEmpty) &&
       keys.forall { key =>
-        val keyBelongsToWork = if key.idType.subjectIsWork then key.subjectId == e.work.workId
-        else e.work.authors.exists(_.mentionId == key.subjectId)
-        keyBelongsToWork &&
+        key.subjectId == e.work.workId &&
         sourceBound(key.provenance, source, native) &&
         key.provenance.snapshotId == e.work.provenance.snapshotId &&
         Validation.validate(key).isRight
       }
     }
-    if !evidenceIsBound then Left(s"unbound or duplicate source evidence for $subject")
+    if keys.exists(key => !key.idType.subjectIsWork) then
+      Left("external v1 author keys cannot establish a source mention slot")
+    else if !evidenceIsBound then Left(s"unbound or duplicate source evidence for $subject")
     else
       val workId = if kind == CandidateKind.Work then Some(subject) else input.map(_.work.workId)
       val sourceKeys = workId.toVector.flatMap(id => exact.bySubject.getOrElse(id, Vector.empty))
@@ -160,7 +161,7 @@ private[entityresolution] object MatchEvidence:
         )
         val workMetadata =
           input.flatMap(_.metadata).toVector.flatMap(_.identifiers).flatMap(metadataId)
-        val workAssertions = (keys.filter(_.idType.subjectIsWork) ++ sourceKeys).map(assertionId)
+        val workAssertions = (keys ++ sourceKeys).map(assertionId)
         val publicationIds = groupedIds(nativeId ++ workFields ++ workMetadata ++ workAssertions)
         val ids = kind match
           case CandidateKind.Work       => publicationIds
@@ -172,7 +173,7 @@ private[entityresolution] object MatchEvidence:
                 a.dblpPersonKey.map(ExactIdType.DblpPerson.wire -> _)
               ).flatten
             )
-            groupedIds(fields ++ keys.filter(_.subjectId == subject).map(assertionId))
+            groupedIds(fields)
         Right(Side(source, native, input, mention, ids, publicationIds))
 
   private def assertionId(key: ExactIdentifierKey): (String, String) =

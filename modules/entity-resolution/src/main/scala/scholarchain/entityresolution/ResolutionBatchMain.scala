@@ -12,10 +12,11 @@ import scholarchain.core.config.EntityResolutionConfig
 import scholarchain.core.ids.{IdHash, StableIds}
 import scholarchain.core.model.*
 import scholarchain.core.validation.Validator
-import scholarchain.core.wire.{RecordCodec, Wire}
+import scholarchain.core.wire.{RecordCodec, StrictJson, Wire}
 
 private[entityresolution] object LocalRecords:
   private val MaxRecords = 50000
+  private val CandidateJoin = "J06-candidate-join"
 
   def lines(path: Path): Vector[String] =
     val files =
@@ -62,17 +63,83 @@ private[entityresolution] object LocalRecords:
       else Option.when(path.getFileName.toString.startsWith("part-"))(path.getParent)
     partition
       .flatMap(p => Option(p.getParent))
-      .map(_.resolve("_run-manifest.json"))
-      .filter(Files.isRegularFile(_))
-      .map { file =>
-        require(
-          Files.isRegularFile(file.resolveSibling("_SUCCESS")),
-          s"selected upstream run is incomplete: $file"
+      .flatMap(completedManifest)
+
+  private def completedManifest(job: Path): Option[RunManifest] =
+    val file = job.resolve("_run-manifest.json")
+    Option.when(Files.isRegularFile(file)) {
+      require(
+        Files.isRegularFile(job.resolve("_SUCCESS")),
+        s"selected upstream run is incomplete: $file"
+      )
+      Wire
+        .readValidated[RunManifest](Files.readString(file, UTF_8))
+        .fold(error => throw IllegalArgumentException(s"$file: ${error.message}"), identity)
+    }
+
+  /** A directory selected as a complete J06 candidate partition must reconcile with the completed
+    * run. A standalone file is an explicit selection and has no whole-run row claim.
+    */
+  def readCandidates(path: Path): (Vector[MatchCandidate], Option[RunManifest]) =
+    val directory = Files.isDirectory(path)
+    val input = if directory then path.toRealPath() else path
+    val jobRoot = directory && (
+      Option(input.getFileName).exists(_.toString == CandidateJoin) ||
+        completedManifest(input).exists(_.jobName == CandidateJoin)
+    )
+    require(!jobRoot, s"select the J06 candidates partition: ${input.resolve("candidates")}")
+    val manifest = upstreamManifest(input)
+    val j06 = directory && (
+      Option(input.getParent)
+        .flatMap(p => Option(p.getFileName))
+        .exists(_.toString == CandidateJoin) ||
+        manifest.exists(_.jobName == CandidateJoin)
+    )
+    val rows = read[MatchCandidate](input)
+    if j06 then
+      require(
+        input.getFileName.toString == "candidates",
+        s"expected the J06 candidates partition: $input"
+      )
+      val completed = manifest
+        .filter(_.jobName == CandidateJoin)
+        .getOrElse(throw IllegalArgumentException(s"missing completed J06 manifest: $input"))
+      val expected = expectedJ06Rows(input.getParent.resolve("_counters.json"))
+      require(
+        rows.size.toLong == expected,
+        s"incomplete J06 candidates partition $input: expected $expected rows, read ${rows.size}"
+      )
+      require(
+        rows.forall(_.provenance.runId == completed.runId),
+        s"J06 candidates contain a different run ID: $input"
+      )
+      require(
+        rows.map(_.candidateId).distinct.size == rows.size,
+        s"duplicate candidate IDs in J06 partition: $input"
+      )
+    (rows, manifest)
+
+  private def expectedJ06Rows(path: Path): Long =
+    val counts = ujson.read(Files.readString(path, UTF_8)).obj
+    def count(name: String): Long =
+      counts
+        .get(name)
+        .flatMap(_.numOpt)
+        .filter(n => n.isFinite && n >= 0 && n.isWhole && n <= StrictJson.MaxSafeLong.toDouble)
+        .fold(throw IllegalArgumentException(s"invalid or missing J06 counter $name: $path"))(
+          _.toLong
         )
-        Wire
-          .readValidated[RunManifest](Files.readString(file, UTF_8))
-          .fold(error => throw IllegalArgumentException(s"$file: ${error.message}"), identity)
-      }
+    val input = count("INPUT_RECORDS")
+    val accepted = count("ACCEPTED_RECORDS")
+    val rejected = count("REJECTED_RECORDS")
+    val drops = count("FIELD_DROPS")
+    val rejectsWritten = count("REJECTS_WRITTEN")
+    require(
+      input == accepted + rejected && rejectsWritten == rejected + drops,
+      s"J06 counters do not reconcile: $path"
+    )
+    // The producer first creates this counter when a candidate is emitted.
+    if counts.contains("CANDIDATES_WRITTEN") then count("CANDIDATES_WRITTEN") else 0L
 
 /** Local bounded runner. The positional arguments pin the exact selected input partitions and
   * resolved scoring settings. A live model transport is intentionally absent from this entrypoint.
@@ -100,13 +167,13 @@ object ResolutionBatchMain:
     val worksPath = Path.of(args(8)).toAbsolutePath.normalize()
     val keyPath = Option.when(args(9) != "-")(Path.of(args(9)).toAbsolutePath.normalize())
     val candidatePaths = args.drop(10).toVector.map(s => Path.of(s).toAbsolutePath.normalize())
-    val upstream = (Vector(worksPath) ++ keyPath ++ candidatePaths)
-      .flatMap(LocalRecords.upstreamManifest)
-      .distinct
+    val candidateInputs = candidatePaths.map(LocalRecords.readCandidates)
+    val upstream = ((Vector(worksPath) ++ keyPath).flatMap(LocalRecords.upstreamManifest) ++
+      candidateInputs.flatMap(_._2)).distinct
     val works = LocalRecords.read[WorkRecord](worksPath)
     val allKeys = keyPath.toVector.flatMap(LocalRecords.read[ExactIdentifierKey])
     val workKeys = allKeys.filter(_.idType.subjectIsWork)
-    val candidates = candidatePaths.flatMap(LocalRecords.read[MatchCandidate])
+    val candidates = candidateInputs.flatMap(_._1)
     val selected =
       candidates.map(_.provenance) ++ works.map(_.provenance) ++ allKeys.map(_.provenance)
     val manifest = buildManifest(

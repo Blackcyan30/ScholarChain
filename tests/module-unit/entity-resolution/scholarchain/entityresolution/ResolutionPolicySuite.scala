@@ -194,9 +194,30 @@ class ResolutionPolicySuite extends FunSuite:
         )
       )
     }
-    val s2 = score(candidate(a, b, CandidateKind.Researcher), s2Keys*)
-    assertEquals(s2.decision.decision, MatchOutcome.Accepted)
-    assert(s2.decision.reasonCodes.contains("MATCH_S2_AUTHOR"))
+    assert(policy.evaluate(candidate(a, b, CandidateKind.Researcher), run, s2Keys).isLeft)
+  }
+
+  test("a v1 ORCID assertion cannot be retargeted to a different slot on the same work") {
+    val orcid = "0000-0002-1825-0097"
+    val multi = work("conf/test/AdaSam", names = Vector("Ada Wu", "Sam Lee"))
+    val ada = work("conf/test/AdaOnly", names = Vector("Ada Wu"), orcid = Some(orcid))
+    val original = ExactIdentifierKey(
+      ExactIdType.Orcid,
+      orcid,
+      multi.authors.head.mentionId,
+      multi.provenance
+    )
+    val forged = original.copy(subjectId = multi.authors(1).mentionId)
+    val pair = candidate(multi, ada, CandidateKind.Researcher, positions = (1, 0))
+    val result = policy.evaluate(
+      pair,
+      run,
+      Vector(SubjectEvidence(multi, identifiers = Vector(forged)), SubjectEvidence(ada))
+    )
+    assert(
+      result.isLeft,
+      s"slot-retargeted assertion was consumed: ${result.toOption.map(_.decision.decision)}"
+    )
   }
 
   test("repository exact evidence requires an explicit stable item URL and source binding") {
@@ -364,11 +385,9 @@ class ResolutionPolicySuite extends FunSuite:
       MatchOutcome.Unresolved
     )
 
-    val exactKeys = x.authors.map(a =>
-      ExactIdentifierKey(ExactIdType.S2Author, "12345", a.mentionId, x.provenance)
-    )
+    val bound = x.copy(authors = x.authors.map(_.copy(orcid = Some("0000-0002-1825-0097"))))
     val agreed =
-      low.evaluate(c, run, Vector(SubjectEvidence(x, identifiers = exactKeys))).toOption.get
+      low.evaluate(c, run, Vector(SubjectEvidence(bound))).toOption.get
     assertEquals(agreed.path, MatchPath.ExactId)
     assertEquals(agreed.decision.decision, MatchOutcome.Accepted)
   }
@@ -425,20 +444,15 @@ class ResolutionPolicySuite extends FunSuite:
     assertEquals(separateResult.decision.reasonCodes, Vector("RESEARCHER_ACCEPTANCE_PARKED"))
     assert(!separateResult.adjudicationEligible)
 
-    val leftId =
-      ExactIdentifierKey(ExactIdType.S2Author, "12345", dblp.authors(0).mentionId, dblp.provenance)
-    val rightId = ExactIdentifierKey(
-      ExactIdType.S2Author,
-      "12345",
-      crossref.authors(1).mentionId,
-      crossref.provenance
-    )
-    val authorA = x.copy(identifiers = Vector(leftId))
-    val equal = score(pair, authorA, y.copy(identifiers = Vector(rightId)))
+    def withOrcid(evidence: SubjectEvidence, position: Int, orcid: String): SubjectEvidence =
+      val work = evidence.work
+      val author = work.authors(position).copy(orcid = Some(orcid))
+      evidence.copy(work = work.copy(authors = work.authors.updated(position, author)))
+    val authorA = withOrcid(x, 0, "0000-0002-1825-0097")
+    val equal = score(pair, authorA, withOrcid(y, 1, "0000-0002-1825-0097"))
     assertEquals(equal.path, MatchPath.ExactId)
     assertEquals(equal.decision.decision, MatchOutcome.Accepted)
-    val conflicting =
-      score(pair, authorA, y.copy(identifiers = Vector(rightId.copy(idValue = "67890"))))
+    val conflicting = score(pair, authorA, withOrcid(y, 1, "0000-0002-0564-5719"))
     assertEquals(conflicting.decision.decision, MatchOutcome.Conflict)
 
     val workKey = key(dblp, ExactIdType.Doi, doi)
