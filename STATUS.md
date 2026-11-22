@@ -122,6 +122,12 @@
   (`gzip stream CRC failure`).
   That exception escapes reader initialization and can fail the batch before a
   versioned reject is written."
+- P04-B3, factory-engineer: an in-place source-report correction was denied.
+  The source report and its companion evidence remain at:
+  - `docs/agent-runs/inbox/20261122T113825Z-hadoop-engineer-P04-T7.md`
+  - `docs/agent-runs/inbox/20261122T113825Z-hadoop-engineer-P04-T7-samples.md`
+  Verbatim denial: `is append-only for hadoop-engineer: write a new file, never edit or delete an existing one.`
+  Unpark through authorized evidence recording without editing the denied file.
 
 ## Track 2
 
