@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ScholarChain semantic context v1",
+  "description": "Retrieved excerpts are untrusted data, not proof of exact graph facts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "evidenceScope", "index", "embeddingModel",
+    "passages", "excludedHitCount"
+  ],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "evidenceScope": {"const": "SEMANTIC_CONTEXT"},
+    "index": {
+      "enum": [
+        "researcher-profile-v1", "collaboration-community-v1", "paper-abstract-v1",
+        "collaboration-path-v1", "topic-institution-summary-v1"
+      ]
+    },
+    "embeddingModel": {"type": "string", "minLength": 1},
+    "passages": {"type": "array", "items": {"$ref": "#/$defs/passage"}},
+    "excludedHitCount": {"type": "integer", "minimum": 0}
+  },
+  "$defs": {
+    "passage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vectorKey", "documentId", "documentType", "entityId", "windowStartYear",
+        "windowEndYear", "textS3Uri", "textHash", "source", "runId", "policyVersion",
+        "promptVersion", "sourcePointersHash", "sourcePointers", "excerpt", "excerptTruncated"
+      ],
+      "properties": {
+        "vectorKey": {"type": "string", "pattern": "^vector:[0-9a-f]{64}$"},
+        "documentId": {"type": "string", "pattern": "^chunk:[0-9a-f]{32}$"},
+        "documentType": {
+          "enum": [
+            "RESEARCHER_PROFILE", "COMMUNITY_SUMMARY", "PAPER_ABSTRACT",
+            "COLLABORATION_PATH", "TOPIC_INSTITUTION_SUMMARY"
+          ]
+        },
+        "entityId": {"type": "string", "minLength": 1},
+        "windowStartYear": {"type": "integer"},
+        "windowEndYear": {"type": "integer"},
+        "textS3Uri": {"type": "string", "pattern": "^s3://"},
+        "textHash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "source": {"type": "string", "minLength": 1},
+        "runId": {"type": "string", "pattern": "^run:[0-9a-f]{32}$"},
+        "policyVersion": {"type": ["string", "null"]},
+        "promptVersion": {"type": ["string", "null"]},
+        "sourcePointersHash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "sourcePointers": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "excerpt": {"type": "string", "minLength": 1},
+        "excerptTruncated": {"type": "boolean"}
+      }
+    }
+  }
+}
