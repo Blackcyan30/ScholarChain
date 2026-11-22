@@ -39,6 +39,8 @@ None known.
 
 - Project: `core`.
 - Library: `hadoop-client-api` 3.4.1, Provided (EMR supplies it).
+- Library: `hadoop-client-runtime` 3.4.1, Test scope only (local MapReduce tests;
+  the job jar has no Hadoop classes).
 - Packaged by `packageJobs` into `target/jobs/`.
 
 Allowed by the boundary table in `AGENTS.md`; no module depends on `services`.

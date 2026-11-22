@@ -15,7 +15,7 @@ Pipeline stages exchange data only through these versioned contracts on S3.
 - `modules/core/src/main/java/.gitkeep` is the only placeholder left.
 - Unit-test root: `tests/module-unit/core/` (never `src/test`).
 - Frozen wire examples: `tests/module-unit/core/resources/wire/<RecordType>.v1.json`,
-  21 files.
+  24 files.
 
 ## Public API
 
@@ -138,6 +138,40 @@ T8 (work order P03-T8b) changed the HOCON parser, `loadFromProcess`, the DBLP ke
   - `RunManifest(runId, jobName, codeVersion, configVersion: Int, configDigest,
     attempt: Int, inputSnapshotIds: Vector[String], inputRunIds: Vector[String],
     parameters: Map[String, String])`; it has no Provenance.
+
+#### Pipeline records (P04-T1, schema v1)
+
+Full list: `docs/agent-runs/phase-04/step-02-domain-engineer-api.md`.
+Files: `PipelineEnums.scala`, `PipelineRecords.scala`.
+- Enums: `CandidateKind` (RESEARCHER, WORK), `BlockSource` (NAME_INITIAL, NAME_FULL,
+  COAUTHOR_CONTEXT, TITLE_TOKEN, TITLE_YEAR, VENUE_YEAR, AFFILIATION, EXACT_IDENTIFIER),
+  `ExactIdType` (DOI, ARXIV, OPENALEX_WORK, S2_PAPER are work subjects; ORCID,
+  OPENALEX_AUTHOR, S2_AUTHOR, DBLP_PERSON are mention subjects) and `RejectReason`
+  (MALFORMED_RECORD, UNSUPPORTED_RECORD_TYPE, MISSING_REQUIRED_FIELD, INVALID_IDENTIFIER,
+  CONTRACT_VIOLATION).
+- `MatchFeature(name, value: Double)`: name `^[a-z][A-Za-z0-9]*$`, value finite.
+- `MatchCandidate(candidateId, kind, leftId, rightId, leftSource, rightSource,
+  leftSourceRecordId, rightSourceRecordId, blockKey, blockSource,
+  features: Vector[MatchFeature], provenance)`:
+  - `leftId < rightId` by `String.compareTo`; mention IDs for RESEARCHER, work IDs for
+    WORK;
+  - features strictly ascending by name (a Vector, so the bytes are stable);
+  - `provenance.sourceRecordIds == [leftId, rightId]`; `policyVersion` is required.
+- `ExactIdentifierKey(idType, idValue, subjectId, provenance)`: `idValue` is in the
+  `ExternalIds` normal form of `idType`.
+- `RejectRecord(rejectId, stage, inputLocation, reason, detail, rawExcerpt: Option,
+  provenance)`: `rawExcerpt` at most 1000 characters; `provenance.sourceRecordIds` is
+  the native key, else `[inputLocation]`.
+- IDs (`StableIds`, new kinds `Candidate` and `Reject`; `isStableId` accepts both):
+  - `candidate:<32 hex>` = H(`scholarchain/match-candidate/v1`, [kind wire, leftId,
+    rightId, blockKey, policyVersion]); `matchCandidateId` takes either pair order;
+    `isMatchCandidateId`.
+  - `reject:<32 hex>` = H(`scholarchain/reject/v1`, [stage, `provenance.sourceType`
+    wire, inputLocation, reason wire, runId]); `rejectId`; `isRejectId`.
+- Wire: `RecordCodec` givens for the 3 records; validators `Validator.matchCandidate`,
+  `exactIdentifierKey` and `rejectRecord` (IdMismatch is checked).
+- Frozen examples: `tests/module-unit/core/resources/wire/{MatchCandidate,
+  ExactIdentifierKey,RejectRecord}.v1.json`.
 
 ### Package `scholarchain.core.ids`
 
@@ -438,12 +472,12 @@ External identifier normal forms (DOI, ORCID and OpenAlex are aligned with
   `publishers/`, `funders/`, `awards/`, `topics/`); uppercase the first letter;
   require `^[WASIPFGT][1-9][0-9]*$` and the letter the field expects (works W, authors
   A, venues S, institutions I, topics T).
-  Core rejects a leading zero; the manifest allows `[0-9]+`.
+  A leading zero is rejected, never stripped; the manifest agrees (P04-T1).
 - DBLP record key: kept verbatim and case-sensitive, `^[a-z]+(/[^\s/]+)+$` (2 or more
   segments), not starting with `homepages/`.
   It also accepts `https://dblp.org/rec/<key>` or `http://`, optionally ending in
   `.html`, `.xml` or `.bib`, and returns the bare key.
-  The manifest pattern differs (see known issues).
+  The manifest states the same pattern (agreed in P04-T1).
 - DBLP person key: `^homepages(/[^\s/]+){2,}$`; the PID URL `https://dblp.org/pid/<pid>`
   maps to `homepages/<pid>`; a bare PID is rejected.
   UNVERIFIED on both sides.
@@ -496,7 +530,7 @@ This is `RunManifest.configDigest`.
 
 ### Schema versions
 
-- All 21 record types are at schema version 1, and readers accept {1}.
+- All 24 record types are at schema version 1, and readers accept {1}.
 - The top-level JSON is one flat object.
   It starts with `"recordType"` (string) and `"schemaVersion"` (integer), followed by
   the fields in declaration order.
@@ -511,9 +545,9 @@ This is `RunManifest.configDigest`.
 
 ## Done
 
-- 21 record types (the 20 contract records plus `RunManifest`), the stable ID
-  functions, six enums plus three graph enums, uPickle wire formats with a schema
-  version per record, record validation and the configuration loader logic.
+- 24 record types (the 20 contract records, `RunManifest` and the 3 of P04-T1), the
+  stable ID functions, six enums plus three graph enums, uPickle wire formats with a
+  schema version per record, record validation and the configuration loader logic.
 - 74 unit tests at T3 in 5 suites (ExternalIds 14, StableIds 14, Wire 11, Validation 19,
   ConfigLoader 16) and 21 frozen golden JSON files.
   `sbt check` passed (T3 report).
@@ -522,7 +556,9 @@ This is `RunManifest.configDigest`.
   work order).
 - Typesafe Config 1.4.10 is pinned (T7, dependency-updater).
 - `StrictJson` enforces the strict number rule.
-  `sbt check` is green with 90 core tests (after repair round 3) and 314 contract tests.
+  `sbt check` was green with 90 core tests (after repair round 3) and 314 contract tests.
+- P04-T1 added `MatchCandidate`, `ExactIdentifierKey` and `RejectRecord` at schema v1
+  (24 frozen wire files); `sbt check` is green with 99 core tests and 314 contract tests.
 
 ## Not done
 
@@ -537,14 +573,11 @@ This is `RunManifest.configDigest`.
   golden comparison is structural.
 - Whole Doubles are written as integers (`1`, not `1.0`).
   The strict wire number rule is enforced by `StrictJson` (sbt check green, 90 core
-  tests, 314 contract tests).
+  tests at that time, 314 contract tests).
 - The null guard walks every decoded record, a cost Spark bulk decode may want to avoid
   later.
 - `AuthorMention.normalizedName` is checked only for normal form, not against
   `rawName`, because DBLP adds homonym suffixes like ` 0001`.
-- Core and the dataset manifest disagree on the DBLP record key pattern (manifest
-  `^[a-z]+(/[A-Za-z0-9-]+)+$`) and on a leading zero in OpenAlex IDs.
-  One agreed rule is needed at T5.
 - The DBLP person key form and PID mapping are unverified (Q-DBLP-2); the ROR checksum
   is not verified; DOI case folding is ASCII-only (Q-LINK-1).
 - arXiv and Semantic Scholar normal forms exist but no selected dataset uses them.

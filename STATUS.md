@@ -31,10 +31,11 @@
 - Done means and checks of every task live in
   [phase 4](docs/agent-runs/phase-04/prompt.md) (section 3) and
   [phase 5](docs/agent-runs/phase-05/prompt.md) (section 2).
-- Next task: P04-T1 (domain-engineer).
+- Group 4A is done: plan 4670fae, P04-T1 79ccb65, P04-T3 1b9ba71, P04-T2 a73f4a2
+  ([run log](docs/agent-runs/phase-04/run-log.md)).
+  `sbt check` passed at P04-T1: core 99 tests, contracts 314.
+- Next group: 4B, with P04-T4 (test-engineer) running.
 - Phase 4:
-  - 4A: P04-T1 domain-engineer, `MatchCandidate` record; P04-T2 build-engineer,
-    Hadoop test runtime; P04-T3 dataset-engineer, carried fixes.
   - 4B: P04-T4 test-engineer, normalizer agreement test; P04-T5 hadoop-engineer, J01
     DBLP extract; P04-T6 hadoop-engineer, J07 and J08 team and pairs.
   - 4C: all hadoop-engineer: P04-T7 J02 source normalize; P04-T8 J03 and J04 exact
@@ -47,18 +48,24 @@
     and evaluation harness.
   - 5C: P05-T6 test-engineer, black-box tests; P05-T7 code-reviewer, review, gate.
 - Carried items it owns:
-  - `linkage_keys.py` prefix fold uses `str.lower()` and `upper()`: P04-T3.
   - Cross-language test that the core and Python normalizers agree: P04-T4.
-  - Manifest lines 307-309 overstate the OpenAlex line-count check: P04-T3.
   - Nine dataset questions stay unresolved in the manifest; Q-DBLP-4: P04-T5.
   - Spark Scala 2.12 vs 2.13 for EMR 7.x: analysis in P05-T1, settled in phase 6,
     cheapest correct first, with cost sign-off.
+- Open items:
+  - build-engineer wrote `tests/module-unit/hadoop/LocalMapReduceSmokeSuite.scala`
+    outside its territory; it is left uncommitted for hadoop-engineer to adopt or
+    replace in P04-T5.
+  - slf4j NOP warning on the hadoop test classpath (minor, build-engineer).
 
 ### Shared changes
 
 - The P04-F1 amendment line in the shared top was updated (committed at 3310852).
 - The manifest carried item moved out of the shared top into this section.
-- P04-T1 will add the `MatchCandidate` record to `modules/core`.
+- P04-T1 (79ccb65): `modules/core` records `MatchCandidate`, `ExactIdentifierKey` and
+  `RejectRecord`; additive edits to Wire, Validation and StableIds plus two new files.
+- P04-T2 (a73f4a2): `build.sbt` adds Test-scope `hadoop-client-runtime` to `hadoop`.
+- P04-T3 (1b9ba71): `datasets/` manifest wording and `linkage_keys.py` ASCII-only fold.
 
 ### Parked
 
