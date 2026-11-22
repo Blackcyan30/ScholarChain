@@ -87,7 +87,7 @@ Pending tests for parked implementation work carry the corresponding park ID.
   The inspection was set aside and has no bearing on ordinary track commits.
   Unpark only if a human performs the inspection under the applicable project rules.
 - P07-B3, orchestrator: the prompt file write was denied.
-  Filing the exact prompt under existing ownership is deferred to the human's decision.
+  The orchestrator later recovered both verbatim kickoff prompt copies.
 - P07-B4, orchestrator: resolved after the human restored worktree metadata access.
   Staging and track commits resumed; the historical denial remains below.
 - P07-B5, orchestrator: the documentation lookup portion is resolved under P08-G1.
@@ -182,3 +182,104 @@ The phase report is `phase-report.md`.
 The documentation-engineer ran `source toolchain/env.sh && sbt check` on 2026-11-22.
 It exited 0 at 2:33:51 AM local time with 90 core tests and 314 contract tests passed.
 The output reported zero failures and 10 project test runs passed.
+
+The [combined gate packet](../phase-08/gate-packet.md) records the pending Phase 8
+reviews, parked items and later local verification.
+
+## Track 2 status before gate compaction
+
+## Track 2
+
+- Human D5, 2026-11-22: future work groups use one coherent work order per owner,
+  with about four jobs or components at most and all merged task IDs retained.
+  Each merged task gets a sourced `sbt check`, fresh review and commit.
+  Repairs retain the same owner and ID; do not create lettered repair tasks.
+  Each report has at most one addendum; later evidence goes in the next task report.
+  Work orders cite earlier report paths without restating them.
+  This does not split, redo or change committed or already-running tasks.
+- Codex, `~/dev/ScholarChain-t2`, branch `track-2`; combined phase 7 and 8 gate.
+- The human reports P04-F1 ratified, and commit 3310852 contains the amendment.
+- Plan and dependencies are in [phase 7 run log](../../../docs/agent-runs/phase-07/run-log.md).
+- Group 1: P07-T1, P07-T2 and P07-T3 are reviewed and complete.
+- Group 2: P07-T9, P07-T10 and unparked P07-T4, P07-T5 and P07-T6 are reviewed.
+- Group 3: P07-T7 local tests and P07-T8 phase report are complete.
+  The final local Phase 7 review approved with parked work recorded in the report.
+- Group 4: P08-T1, P08-T2 and P08-T3 local scopes are reviewed.
+  The sourced check passed 518 tests with P07-B5 and P08-B3 ignored.
+- Group 5: P08-T4 independent tests and the initial P08-T5 reports are complete.
+  The 2026-11-22 human notes add P08-G1 through P08-G4 before the combined gate.
+- P08-G1 and P08-G4 passed independent review; G2 and G3 are parked below.
+- P08-G2, test-engineer: add a bounded Scala integration suite for the real S3,
+  DynamoDB, S3 Vectors and Neptune loader adapters behind an explicit profile.
+  Check skipped mode locally and defer live execution to Phase 15.
+- P08-G3, storage-engineer: implement the configured Bedrock Runtime `Embedder`,
+  defaulting to Titan Text Embeddings V2 unless another model is already named.
+  Mock the client for tests and retain live execution under P08-B2.
+- P08-G4, storage-engineer: verify Neptune bulk CSV headers, identifiers, labels and
+  property types from current AWS documentation and test a hand-checked sample.
+- P07-B7 decision: commit current vector files and P07-T7/T8 records together, with
+  both phases named in the commit body, without reconstructing a Phase 7 snapshot.
+- The current-files commit is `9bbbb37`.
+  P08-T3, P08-T2 and P08-T4 followed in `19110e8`, `6e23edc` and `5bfb23f`.
+- L1 review policy: repair only blocker or major findings affecting a spec gate,
+  graded requirement, correctness, provenance, idempotency or security.
+  Record minor findings and nits for Phase 11.
+  Re-review open blocker and major findings plus regressions in the repair diff.
+  Park a finding when it recurs for a second time, with evidence.
+- Conditional P08-T6: route any necessary rag dependencies to the build and version
+  owners, within the rag project block.
+- Each source task uses its cited spec and prior contracts, includes feature tests,
+  and completes with sourced `sbt check` and review before a track commit.
+- Tonight uses local fakes or stubs, with no Docker or live AWS or API execution.
+- Pending tests for parked implementation work carry the corresponding park ID.
+- Shared changes: `modules/core/src/main/scala/scholarchain/core/model/Exports.scala`,
+  `modules/core/src/main/scala/scholarchain/core/validation/ExportValidators.scala`,
+  `modules/core/src/main/scala/scholarchain/core/ids/ExportHashFields.scala`,
+  `modules/core/MODULE.md`, `tests/module-unit/core/resources/export-v1/`,
+  `tests/module-unit/core/scholarchain/core/wire/ExportContractSuite.scala`, and
+  `tests/contracts/scholarchain/contracts/ExportV1ContractSuite.scala`.
+  Group 2 adds SDK dependency wiring in `build.sbt` and `project/Versions.scala`.
+- The final sourced check passed 524 tests with three parked tests ignored.
+- P07-B4 resolved after the human restored worktree metadata access.
+  The orchestrator resumed ordinary task commits before P07-B7 was parked.
+- P07-B6 resolved after the authorized exact Scala probe exited successfully.
+### Parked
+
+- P07-B1, test-engineer: bounded AWS storage suite deferred to phase 15.
+- P08-B1, experiment-engineer: 10,000-vector ingestion deferred to phase 15.
+- P08-B2, storage-engineer: live Bedrock embedding calls deferred to phase 15.
+- P08-B3, storage-engineer: reconciliation of ambiguous or unrecorded vector writes
+  awaits bounded, authorized Phase 15 readback against the correct destination and
+  immutable identity; automatic resubmission is disabled.
+- P08-B4, documentation-engineer: formatting an append-only inbox move list was denied.
+  The original move list remains intact; evidence is in the Phase 8 run log.
+  Unpark after a human decision on the evidence formatting.
+- P08-B5, storage-engineer: editing the G3 API attachment was denied by the
+  append-only ownership hook.
+  The verbatim denial is in the Phase 8 run log; G3 code repairs continue separately.
+- Phase 11 review: check the P07-B7 commit's missing linked P07-T6 report and
+  add non-ASCII coverage to the G4 hand-checked CSV fixture.
+- P07-B2, factory-engineer: optional hook inspection was denied.
+  Evidence and unpark conditions are in the phase 7 run log.
+- P07-B3 resolved by orchestrator recovery of the exact kickoff prompt.
+- P07-B5 documentation lookup is complete under P08-G1.
+  Account quotas, deployment settings and cloud verification remain open.
+  The prior denial remains in the Phase 7 run log.
+- P07-B7 current-files staging was committed as `9bbbb37`.
+  The prior denial remains in the Phase 7 run log.
+
+- P08-B6, build-engineer and test-engineer: isolate live G2 cases in a separate task.
+  Ordinary checks must remain offline even with inherited JVM flags and valid fixtures.
+  Unpark after an offline regression and fresh independent approval.
+  [Review evidence](../../../docs/agent-runs/phase-08/review-g2-02-report.md).
+- P08-B7, storage-engineer: interruption can leave a reserved job without a receipt.
+  Recover its exact failure receipt, test replay and obtain a fresh independent review.
+  [Review evidence](../../../docs/agent-runs/phase-08/review-g3-05-report.md).
+- P08-B8, human: restoration of the unrelated Phase 3 inbox attachment was denied.
+  The identical attachment remains in `docs/agent-runs/phase-03/`.
+  Human resolution is needed before restoring the original inbox path.
+  [Verbatim denial](../../../docs/agent-runs/inbox/20261122T113301Z-documentation-engineer-P08-T5-resume.md).
+- G2 and G3 candidate source, tests and build changes remain uncommitted.
+- The [pending gate packet](../../../docs/agent-runs/phase-08/gate-packet.md) records decisions.
+
+GATE: WAITING FOR HUMAN

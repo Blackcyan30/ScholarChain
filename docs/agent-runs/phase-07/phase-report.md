@@ -1,5 +1,8 @@
 # Phase 07 report
 
+The [combined gate packet](../phase-08/gate-packet.md) records the current pending
+human decisions and the separate committed and candidate check evidence.
+
 Status: local Phase 7 approved by the final adversarial review.
 The unparked local storage implementation and independent tests are recorded below.
 The initial staging denial under P07-B4 was resolved after the human restored access.
@@ -63,7 +66,8 @@ python3 tests/integration/storage_phase15.py --enable-aws \
 
 - P07-B1: bounded live AWS storage readback awaits Phase 15 authorization.
 - P07-B2: optional hook inspection was denied.
-- P07-B3: filing the exact prompt awaits a human decision after a denied write.
+- P07-B3: the orchestrator recovered both verbatim kickoff prompt copies.
+  The original denied write remains recorded in the run log.
 - P07-B5: documentation access is restored.
   Neptune CSV conformance, production immutable artifact verification, durable
   submission ledger and service-specific replay remain open.

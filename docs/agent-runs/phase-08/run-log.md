@@ -87,3 +87,11 @@ Command blocked by PreToolUse hook: Blocked by guard-ownership hook:
 docs/agent-runs/inbox/20261122T105843Z-storage-engineer-P08-G3-api.md is append-only
 for storage-engineer: write a new file, never edit or delete an existing one.
 ```
+
+## Pending combined gate
+
+G2 task isolation is parked as P08-B6 after its repeated major finding.
+G3 receipt recovery is parked as P08-B7 after its final review round.
+The denied Phase 3 restoration is parked as P08-B8.
+The [gate packet](gate-packet.md) links the findings and unpark conditions.
+The [check evidence](check-evidence.md) separates committed and candidate checks.
