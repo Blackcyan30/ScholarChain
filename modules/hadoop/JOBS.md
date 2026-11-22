@@ -69,6 +69,111 @@ Job name `J01-dblp-extract`, policy version `dblp-extract-v1`.
 | Arguments | `--input --output-base --snapshot-label --code-version --config-version --config-digest` required; `--dataset-id --attempt --reducers --charset --max-record-bytes --max-split-bytes` optional. |
 | Tests | `tests/module-unit/hadoop/`: `DblpXmlRecordReaderSuite`, `DblpXmlParserSuite`, `DblpExtractorSuite`, `CommonJobPlumbingSuite`, `DblpExtractJobSuite`. |
 
+## J03 ExactIdentifierIndexJob
+
+`scholarchain.hadoop.link.ExactIdentifierIndexJob` reads `WorkRecord` v1 JSON lines,
+including nested mentions, and emits `ExactIdentifierKey` v1 gzip JSON lines in `index/`.
+It emits DOI, arXiv, OpenAlex work and Semantic Scholar work IDs, plus mention ORCID,
+DBLP person and OpenAlex author IDs when present.
+Crossref and arXiv native work identifiers supply DOI and arXiv keys when optional fields
+are empty.
+When a native and an optional identifier disagree, both assertions are emitted for J04.
+It preserves the original subject and provenance.
+Malformed and invalid work lines go to `rejects/`.
+The map-only job has no combiner, partitioner or reducer.
+Its counters include `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `REJECTED_RECORDS`,
+`MALFORMED_RECORDS`, `SCHEMA_FAILURE_RECORDS`, `REJECTS_WRITTEN` and
+`INDEX_KEYS_WRITTEN`.
+The output is `<base>/snapshot=<dataset>.<label>/run_id=<hex>/J03-exact-identifier-index/`.
+It uses `JobSupport` gzip, run manifests and completed-run skipping.
+Inputs are caller-supplied paths; infrastructure has not fixed S3 prefixes.
+The sample LocalJobRunner fixture reads J01 works; no cloud job was run.
+The mapper checks the work source against the configured dataset.
+Mention and work source identifiers absent from the v1 WorkRecord cannot be emitted.
+The `index/` directory exists even when no work has an exact identifier.
+`--input-fingerprint` is required as described below for J04-J06.
+
+## J04 ExactIdentifierJoinJob
+
+Entry point `scholarchain.hadoop.link.ExactIdentifierJoinJob` runs two Hadoop jobs.
+The input is J03 `index/`, gzip JSON lines of `ExactIdentifierKey` v1.
+The first mapper keys work assertions by subject ID; the reducer groups those assertions.
+Under P04-B8, every author-mention assertion is copied unchanged to the first stage's
+`deferred/` output and counted as `DEFERRED_MENTION_ASSERTIONS`.
+No author-mention exact assertion enters the second stage or produces an exact candidate.
+The second mapper also rejects an author assertion if one appears in its input.
+Duplicate identical assertions are counted, and distinct provenance assertions are retained.
+If one identifier family has conflicting values, the original keys go to `conflicts/`.
+If source provenance has multiple native IDs, an invalid native ID, or a work ID that
+disagrees with its source ID, the original keys go to `unresolved/` without matching.
+The v1 mention key does not carry an author position to verify its work association.
+Other subjects produce versioned `SubjectIndexEntry` v1 in `clean/`.
+The second mapper keys the clean records by identifier family and normalized value.
+The reducer compares the subjects' other asserted identifiers before producing a match.
+Conflicting subjects go to `ExactPairConflict` v1 in `conflicts/`, preserving both sides.
+Equal work identifiers with no contradictory shared family produce `MatchCandidate` v1 in
+`matches/` with `EXACT_IDENTIFIER` and feature `exactIdentifier=1`.
+These are evidence candidates, not merge decisions.
+Contradictions unavailable in the v1 inputs cannot be detected.
+Both reducers stream groups above `--max-block-size` to review output without expansion.
+The subject stage uses `conflicts/` for an oversized group and increments `OVERSIZE_BLOCKS`.
+The identifier stage uses `oversize/` for that case.
+Both use hash partitioning on the complete key, no combiner, and `--reducers` (default 2).
+Both write versioned rejects for invalid wire input and reconcile accepted and rejected counts.
+Counters include `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `REJECTED_RECORDS`,
+`SCHEMA_FAILURE_RECORDS`, `REJECTS_WRITTEN`, `DUPLICATE_RECORDS`, `CONFLICT_RECORDS`,
+`OVERSIZE_BLOCKS`, `DEFERRED_MENTION_ASSERTIONS` in the first stage, and
+`EXACT_MATCHES_WRITTEN` in the second stage.
+Each job has its own snapshot, run ID, gzip outputs, counters, manifest and completion marker.
+Its output base and run parameters follow the J03 layout; S3 prefixes are not yet fixed.
+`LinkJobsSuite` tests local subject conflicts, cross-subject conflicts and exact candidates.
+
+## J05 BlockingKeyJob
+
+Entry point `scholarchain.hadoop.link.BlockingKeyJob` consumes supplied WorkRecord v1 lines.
+The caller chooses which records to block; this job does not subtract exact matches.
+Its mapper emits versioned `BlockingEntry` v1 records to `blocks/` and rejects invalid input.
+The entry carries compact work metadata, the applicable mention and source provenance.
+It emits title-token, title-year, venue-year, full-name, name-initial, coauthor and
+affiliation keys.
+Keys hash their normalized terms and include the rule name.
+Name-initial fallback keys include a source pair and eight deterministic subject buckets.
+Each subject participates in every opposite-source bucket for its own bucket.
+The reducer emits only cross-source pairs from these fallback keys.
+This retains each cross-source pair once when its fallback group is within the limit.
+Skewed fallback groups may still overflow and are retained whole for review.
+Each mention uses at most eight distinct coauthor names in lexical order.
+These bounds are part of `blocking-v2`; they can reduce recall for large teams.
+This job is map-only, with no combiner, partitioner or reducers.
+Counters are the standard input, accepted, rejected, malformed, schema and reject counts,
+plus `BLOCK_ENTRIES_WRITTEN`.
+Paths, gzip, idempotency and input arguments follow the shared plumbing; S3 is not fixed.
+The sample fixture reads J01 output; `LinkJobsSuite` checks block keys and local execution.
+
+J03-J06 require `--input-fingerprint sha256:<64 lowercase hex>`.
+The caller must provide a digest identifying the exact selected immutable input, including
+its content or an equivalent immutable upstream run and output selection.
+It participates in the run ID and manifest; the job does not independently rehash input.
+J04 derives its second-stage fingerprint from the first-stage run and `clean/` selection.
+The source-pair bucket fallback can amplify each author into up to 32 additional entries.
+
+## J06 CandidateJoinJob
+
+Entry point `scholarchain.hadoop.link.CandidateJoinJob` reads J05 `blocks/` JSON lines.
+The mapper validates the wire record and recomputes the key, then shuffles by block key.
+Malformed or inconsistent entries go to `rejects/` with derived input-location provenance.
+The reducer keeps at most `--max-block-size` entries (default 100).
+An oversized group is written whole to `oversize/`, counted and never partly expanded.
+Other independently emitted keys serve as fallbacks; they do not guarantee full recall.
+Within a bounded group, subjects are deduplicated deterministically and paired in ID order.
+`candidates/` contains `MatchCandidate` v1 with sorted binary name, title, year, venue,
+source, coauthor and affiliation features and derived run provenance.
+There is no combiner; the whole key is hash partitioned across `--reducers` (default 2).
+Counters are the standard input, accepted, rejected, schema and reject counts, plus
+`OVERSIZE_BLOCKS` and `CANDIDATES_WRITTEN`.
+Paths, gzip, idempotency and input arguments follow shared plumbing; S3 is not fixed.
+`LinkJobsSuite` tests local J01-J05-J06 execution, an oversize block, and a malformed line.
+
 ## Provisional researcher key (J07 and J08)
 
 Before entity resolution there is no canonical researcher.
