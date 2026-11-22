@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "state": "PREPARATION_ONLY",
+  "experiment_id": "phase15-vector-ingestion",
+  "park_id": "P08-B1",
+  "execution": {
+    "commit_sha": null,
+    "dataset_snapshot": null,
+    "dataset_manifest_sha256": null,
+    "run_id": null,
+    "started_at_utc": null,
+    "ended_at_utc": null,
+    "region": "us-east-2",
+    "aws_profile": null,
+    "live_embedding_adapter": null,
+    "embedding_model_version": null,
+    "configuration": null
+  },
+  "bounds": {
+    "target_meaningful_units": 10000,
+    "minimum_meaningful_units": 10000,
+    "smaller_corpus_instructor_approval": null,
+    "maximum_units": null,
+    "maximum_attempts_per_unit": null,
+    "maximum_elapsed_seconds": null,
+    "estimated_cost_usd": null,
+    "approved_cost_usd": null,
+    "remaining_project_budget_usd": null,
+    "cost_signoff_reference": null
+  },
+  "indexes": [
+    "researcher-profile-v1",
+    "collaboration-community-v1",
+    "paper-abstract-v1",
+    "collaboration-path-v1",
+    "topic-institution-summary-v1"
+  ],
+  "evidence": {
+    "raw_directory": "experiments/phase15-vector-ingestion/raw/<run-id>/",
+    "required": [
+      "input_snapshot_and_distinct_unit_count",
+      "start_and_end_timestamps",
+      "ingestion_throughput",
+      "rejected_records_and_reasons",
+      "duplicate_and_unchanged_handling",
+      "query_latency_samples",
+      "per_index_counts",
+      "metadata_schema_and_model_version",
+      "object_counts",
+      "estimated_and_observed_cost",
+      "failed_attempts_and_errors"
+    ]
+  }
+}
