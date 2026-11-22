@@ -250,6 +250,13 @@ def blackBoxTests(id: String, folder: String): Project =
 
 lazy val contractTests = blackBoxTests("contractTests", "contracts")
 lazy val adversarialTests = blackBoxTests("adversarialTests", "adversarial")
+  .settings(
+    // LocalJobRunner exercises Hadoop jobs in black-box tests without packaging Hadoop.
+    libraryDependencies ++= Seq(
+      "org.apache.hadoop" % "hadoop-client-api" % V.hadoop % Test,
+      "org.apache.hadoop" % "hadoop-client-runtime" % V.hadoop % Test
+    )
+  )
 
 // Root: aggregates everything, so `test` and `Test/compile` cover all modules and the
 // contract and adversarial tests. Holds no sources.
