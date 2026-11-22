@@ -91,7 +91,8 @@ Repeated author on one paper: mentions of one work with the same ORCID, DBLP per
 without either, the same normalized name collapse to the first mention (lowest position).
 All mentions keep an AuthorshipRecord pointing at the collapsed researcher; the team has
 distinct researchers, so a self-pair cannot appear.
-Positions and mention IDs are typed fields of the core v2 `PublicationTeam` and `CoauthorPairCandidate`.
+Positions and mention IDs are typed fields of the core v2 `PublicationTeam` and v3
+`CoauthorPairCandidate`.
 
 ## J07 PublicationTeamJob (`scholarchain.hadoop.team.PublicationTeamJob`)
 
@@ -118,7 +119,7 @@ Pure logic: `TeamBuilder`.
 
 ## J08 CoauthorPairExpansionJob (`scholarchain.hadoop.team.CoauthorPairExpansionJob`)
 
-Job name `J08-coauthor-pair-expansion`, policy version `coauthor-pair-expansion-v1`.
+Job name `J08-coauthor-pair-expansion`, policy version `coauthor-pair-expansion-v2`.
 A map-only job (0 reducers): a team expands inside one map call as a stream, so no reducer
 group or memory grows with a team and the quadratic cost is only output volume.
 
@@ -128,10 +129,10 @@ group or memory grows with a team and the quadratic cost is only output volume.
 | Mapper input, output | key byte offset, value one `PublicationTeam` JSON line; named outputs below, no shuffle. |
 | Combiner, partitioner, reducer | none (map-only). |
 | Expansion | team of n researchers gives n * (n - 1) / 2 pairs, i < j in team order; endpoints through core `canonicalPair` (researcherA < researcherB); `mentionIdA`, `positionA` follow researcherA and `mentionIdB`, `positionB` follow researcherB (they swap with the endpoints, never follow author order); `workId`, `year` from the team; provenance sourceType DBLP, this run, snapshot, policy, `sourceRecordIds = [workId]`. |
-| Outputs (gzip JSON lines) | `pairs/` `CoauthorPairCandidate` v2; `oversize-teams/` the `PublicationTeam` of an oversize team (named output `oversize`, Hadoop forbids `-` in names); `rejects/` `RejectRecord`. |
-| Oversize policy | `--max-team-size` (`scholarchain.pairs.max.team.size`), default 500 (124,750 pairs). A team above it is counted (OVERSIZE_AUTHOR_TEAMS), routed whole to `oversize-teams/` and NOT expanded (PAIRS_SKIPPED_OVERSIZE holds the n * (n - 1) / 2 skipped); it is accepted, not rejected, and its team stays in J07 `teams/` so maximum team size metrics are unaffected. A consortium paper's pairs are weak collaboration evidence and would dominate edge counts. Raising the threshold changes the run ID. |
+| Outputs (gzip JSON lines) | `pairs/` `CoauthorPairCandidate` v3 includes team size; `oversize-teams/` the complete `PublicationTeam` (named output `oversize`); `rejects/` `RejectRecord`. |
+| Oversize policy | `--max-team-size` (`scholarchain.pairs.max.team.size`), default 500, controls reporting only. Every team is expanded; teams above the threshold are counted and also written whole to `oversize-teams/`. The threshold and v2 policy change the run ID. |
 | Reject conditions | malformed JSON, invalid `PublicationTeam` including misaligned mention or position vectors (CONTRACT_VIOLATION). |
-| Counters | INPUT_RECORDS, ACCEPTED_RECORDS, REJECTED_RECORDS, MALFORMED_RECORDS, SCHEMA_FAILURE_RECORDS, EMITTED_PAIRS, TEAMS_WITHOUT_PAIRS (size 1), OVERSIZE_AUTHOR_TEAMS, OVERSIZE_TEAMS_WRITTEN, PAIRS_SKIPPED_OVERSIZE, REJECTS_WRITTEN, histogram `ScholarChain.TeamSizes`. Maximum team size is not a counter (counters sum): read it from J07 `teams/` or the histogram. |
+| Counters | INPUT_RECORDS, ACCEPTED_RECORDS, REJECTED_RECORDS, MALFORMED_RECORDS, SCHEMA_FAILURE_RECORDS, EMITTED_PAIRS, TEAMS_WITHOUT_PAIRS (size 1), OVERSIZE_AUTHOR_TEAMS, OVERSIZE_TEAMS_WRITTEN, REJECTS_WRITTEN, histogram `ScholarChain.TeamSizes`. Maximum team size is not a counter (counters sum): read it from J07 `teams/` or the histogram. |
 | Reducers | 0. Mappers = number of J07 part files. |
 | Paths | out `<output-base>/snapshot=dblp.<label>/run_id=<hex>/J08-coauthor-pair-expansion/`. |
 | Codec, idempotency | as J07; logical output equal for any J07 reducer count (tested). |

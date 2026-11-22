@@ -153,10 +153,10 @@ ${article("P6", 2021, Seq("F1 Ff", "G2 Gg", "H3 Hh", "I4 Ii", "J5 Jj", "K6 Kk"))
 
   test("J08 pairs: n*(n-1)/2 per team, canonical order, work, year, positions, provenance") {
     val teams = read[PublicationTeam](small.j7.jobDir, "teams").map(t => t.workId -> t).toMap
-    val pairs = read[CoauthorPairCandidate](small.j8.jobDir, "pairs")
+    val pairs = read[CoauthorPairCandidateV3](small.j8.jobDir, "pairs")
     val byWork = pairs.groupBy(_.workId)
     def n(k: String) = teams(s"work:dblp:conf/x/$k").teamSize
-    Seq("P1", "P2", "P3", "P4", "P5", "P8").foreach { k =>
+    Seq("P1", "P2", "P3", "P4", "P5", "P6", "P8").foreach { k =>
       val t = teams(s"work:dblp:conf/x/$k")
       assertEquals(byWork.get(t.workId).fold(0)(_.size), n(k) * (n(k) - 1) / 2, k)
     }
@@ -164,11 +164,12 @@ ${article("P6", 2021, Seq("F1 Ff", "G2 Gg", "H3 Hh", "I4 Ii", "J5 Jj", "K6 Kk"))
       Seq("P1", "P2", "P3", "P4").map(k => byWork.get(s"work:dblp:conf/x/$k").fold(0)(_.size)),
       Seq(0, 1, 3, 10)
     )
-    assert(!byWork.contains("work:dblp:conf/x/P6"), "oversize team is not expanded")
-    assertEquals(pairs.size, 16)
+    assertEquals(pairs.size, 31)
     pairs.foreach { x =>
       assert(StableIds.isCanonicalPair(x.researcherA, x.researcherB), x.toString)
       val t = teams(x.workId)
+      assertEquals(x.teamSize, t.teamSize)
+      assertEquals(x.provenance.policyVersion, Some(J08.PolicyVersion))
       assertEquals(x.year, t.year)
       assertEquals(x.provenance.runId, small.j8.runId)
       assertEquals(x.provenance.snapshotId, Some("snapshot:dblp:2026-11-01"))
@@ -198,17 +199,80 @@ ${article("P6", 2021, Seq("F1 Ff", "G2 Gg", "H3 Hh", "I4 Ii", "J5 Jj", "K6 Kk"))
     assertEquals(c("ACCEPTED_RECORDS"), 7L)
     assertEquals(c("OVERSIZE_AUTHOR_TEAMS"), 1L)
     assertEquals(c("OVERSIZE_TEAMS_WRITTEN"), 1L)
-    assertEquals(c("PAIRS_SKIPPED_OVERSIZE"), 15L)
-    assertEquals(c("EMITTED_PAIRS"), 16L)
+    assertEquals(c.getOrElse("PAIRS_SKIPPED_OVERSIZE", 0L), 0L)
+    assertEquals(c("EMITTED_PAIRS"), 31L)
     assertEquals(c("TEAMS_WITHOUT_PAIRS"), 1L)
     val over = read[PublicationTeam](small.j8.jobDir, "oversize-teams")
     assertEquals(over.map(_.workId), Vector("work:dblp:conf/x/P6"))
     assertEquals(c("ScholarChain.TeamSizes.le_0008"), 2L)
-    // Raising the threshold expands the team: 16 + 15 pairs, no oversize.
+    // Raising the threshold changes reporting, not expansion.
     val all = chain(Some(xml), max = 500)
     assertEquals(all.j8.counters.toMap.apply("EMITTED_PAIRS"), 31L)
     assertEquals(all.j8.counters.toMap.getOrElse("OVERSIZE_AUTHOR_TEAMS", 0L), 0L)
     assertNotEquals(all.j8.runId, small.j8.runId)
+  }
+
+  test("J08 streams all pairs of a 501-author team at the default threshold") {
+    val run = RunContext(small.j8.runId, "snapshot:dblp:2026-11-01", "fixture", J08.JobName)
+    val work = "work:dblp:conf/x/large"
+    val mentions =
+      (0 until 501).toVector.map(StableIds.mentionId(SourceType.Dblp, "conf/x/large", _))
+    val ids = mentions.map(m => StableIds.scholarChainResearcherId(m).toOption.get)
+    val team = PublicationTeam(
+      work,
+      Some(2020),
+      ids,
+      mentions,
+      (0 until 501).toVector,
+      501,
+      Provenance(
+        SourceType.Dblp,
+        Vector(work),
+        Some(run.snapshotId),
+        run.runId,
+        Some("fixture"),
+        None
+      )
+    )
+    val in = tempDir("large-team-in")
+    Files.writeString(in.resolve("team.jsonl"), Wire.write(team) + "\n")
+    val result = J08.run(
+      J08.Spec(p(in), p(tempDir("large-team-out")), "dblp", "2026-11-01", "test", 1, digest),
+      localConf(tempDir("large-team-work"))
+    )
+    val counters = result.counters.toMap
+    assertEquals(counters("EMITTED_PAIRS"), 125250L)
+    assertEquals(counters("OVERSIZE_AUTHOR_TEAMS"), 1L)
+    assertEquals(counters("OVERSIZE_TEAMS_WRITTEN"), 1L)
+    assertEquals(read[PublicationTeam](result.jobDir, "oversize-teams"), Vector(team))
+    val paths = Files.list(jp(result.jobDir).resolve("pairs"))
+    var count = 0L
+    try
+      val it = paths.iterator()
+      while it.hasNext do
+        val file = it.next()
+        if file.toString.endsWith(".gz") then
+          val reader = new java.io.BufferedReader(
+            new java.io.InputStreamReader(
+              new java.util.zip.GZIPInputStream(Files.newInputStream(file)),
+              java.nio.charset.StandardCharsets.UTF_8
+            )
+          )
+          try
+            var line = reader.readLine()
+            while line != null do
+              val pair = Wire
+                .readValidated[CoauthorPairCandidateV3](line)
+                .fold(e => fail(e.message), identity)
+              assertEquals(pair.teamSize, 501)
+              assertEquals(pair.workId, work)
+              assertEquals(pair.provenance.runId, result.runId)
+              count += 1
+              line = reader.readLine()
+          finally reader.close()
+    finally paths.close()
+    assertEquals(count, 125250L)
+    println(s"large team: size=501 pairs=$count oversize=${counters("OVERSIZE_AUTHOR_TEAMS")}")
   }
 
   test("J07 and J08 are deterministic: equal logical output for any reducer count") {
@@ -346,7 +410,7 @@ ${article("P6", 2021, Seq("F1 Ff", "G2 Gg", "H3 Hh", "I4 Ii", "J5 Jj", "K6 Kk"))
   test("sample: J01 into J07 into J08, largest team and pair expansion") {
     val s = chain(None, max = 500)
     val teams = read[PublicationTeam](s.j7.jobDir, "teams")
-    val pairs = read[CoauthorPairCandidate](s.j8.jobDir, "pairs")
+    val pairs = read[CoauthorPairCandidateV3](s.j8.jobDir, "pairs")
     val c7 = s.j7.counters.toMap
     val c8 = s.j8.counters.toMap
     assertEquals(c7("INPUT_RECORDS"), 24L)

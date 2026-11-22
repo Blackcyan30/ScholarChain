@@ -13,7 +13,7 @@ import org.apache.hadoop.mapreduce.lib.output.{
 }
 import scholarchain.core.ids.StableIds
 import scholarchain.core.model.{
-  CoauthorPairCandidate,
+  CoauthorPairCandidateV3,
   Provenance,
   PublicationTeam,
   RejectReason,
@@ -29,7 +29,7 @@ import scholarchain.hadoop.common.*
   */
 object CoauthorPairExpansionJob:
   val JobName = "J08-coauthor-pair-expansion"
-  val PolicyVersion = "coauthor-pair-expansion-v1"
+  val PolicyVersion = "coauthor-pair-expansion-v2"
   val PairOutput = "pairs"
 
   /** Named output (Hadoop forbids `-` in the name); its files sit under `oversize-teams/`. */
@@ -37,7 +37,7 @@ object CoauthorPairExpansionJob:
   val OversizeDir = "oversize-teams"
   val RejectOutput = "rejects"
 
-  /** Oversize threshold key: a team with more than this many researchers is not expanded. */
+  /** Oversize threshold key: teams above this size are additionally reported. */
   val MaxTeamSizeKey = "scholarchain.pairs.max.team.size"
   val DefaultMaxTeamSize = 500
 
@@ -158,7 +158,7 @@ object CoauthorPairExpansionJob:
     * mention ID and position following its researcher (never the author order). Provenance holds
     * the work ID as source record.
     */
-  def expand(team: PublicationTeam, run: RunContext): Iterator[CoauthorPairCandidate] =
+  def expand(team: PublicationTeam, run: RunContext): Iterator[CoauthorPairCandidateV3] =
     val prov = Provenance(
       sourceType = SourceType.Dblp,
       sourceRecordIds = Vector(team.workId),
@@ -174,7 +174,7 @@ object CoauthorPairExpansionJob:
     yield
       val (a, b) = StableIds.canonicalPair(team.researcherIds(i), team.researcherIds(j))
       val (x, y) = if a == team.researcherIds(i) then (i, j) else (j, i)
-      CoauthorPairCandidate(
+      CoauthorPairCandidateV3(
         researcherA = a,
         researcherB = b,
         workId = team.workId,
@@ -183,15 +183,15 @@ object CoauthorPairExpansionJob:
         positionA = team.positions(x),
         mentionIdB = team.mentionIds(y),
         positionB = team.positions(y),
+        teamSize = team.teamSize,
         provenance = prov
       )
 
   /** Input: (offset, one PublicationTeam JSON line). Output (named outputs, gzip text): `pairs/`
-    * CoauthorPairCandidate; `oversize-teams/` the PublicationTeam of a team above the threshold
-    * (not expanded); `rejects/` RejectRecord. Counters: INPUT_RECORDS, ACCEPTED_RECORDS,
-    * REJECTED_RECORDS, MALFORMED_RECORDS, SCHEMA_FAILURE_RECORDS, OVERSIZE_AUTHOR_TEAMS,
-    * OVERSIZE_TEAMS_WRITTEN, PAIRS_SKIPPED_OVERSIZE, EMITTED_PAIRS, TEAMS_WITHOUT_PAIRS,
-    * REJECTS_WRITTEN and the team size histogram.
+    * CoauthorPairCandidate v3; `oversize-teams/` the PublicationTeam above the threshold;
+    * `rejects/` RejectRecord. Counters: INPUT_RECORDS, ACCEPTED_RECORDS, REJECTED_RECORDS,
+    * MALFORMED_RECORDS, SCHEMA_FAILURE_RECORDS, OVERSIZE_AUTHOR_TEAMS, OVERSIZE_TEAMS_WRITTEN,
+    * EMITTED_PAIRS, TEAMS_WITHOUT_PAIRS, REJECTS_WRITTEN and the team size histogram.
     */
   final class PairMapper extends Mapper[LongWritable, Text, NullWritable, Text]:
     private type Ctx = Mapper[LongWritable, Text, NullWritable, Text]#Context
@@ -244,17 +244,13 @@ object CoauthorPairExpansionJob:
               (RejectReason.MalformedRecord, JobCounter.MalformedRecords)
             case _ => (RejectReason.ContractViolation, JobCounter.SchemaFailureRecords)
           reject(ctx, reason, counter, err.message, loc, None, text)
-        case Right(team) if team.teamSize > maxTeam =>
-          JobCounter.AcceptedRecords.inc(ctx)
-          JobCounter.incTeamSize(ctx, team.teamSize)
-          JobCounter.OversizeAuthorTeams.inc(ctx)
-          write(OversizeOutput, Wire.write(team))
-          JobCounter.OversizeTeamsWritten.inc(ctx)
-          val n = team.teamSize.toLong
-          JobCounter.PairsSkippedOversize.inc(ctx, n * (n - 1) / 2)
         case Right(team) =>
           JobCounter.AcceptedRecords.inc(ctx)
           JobCounter.incTeamSize(ctx, team.teamSize)
+          if team.teamSize > maxTeam then
+            JobCounter.OversizeAuthorTeams.inc(ctx)
+            write(OversizeOutput, Wire.write(team))
+            JobCounter.OversizeTeamsWritten.inc(ctx)
           if team.teamSize < 2 then JobCounter.TeamsWithoutPairs.inc(ctx)
           var count = 0L
           expand(team, run).foreach { p =>
