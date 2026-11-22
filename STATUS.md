@@ -67,9 +67,12 @@
     Q-DBLP-4; T6 J07 and J08; T6a domain-engineer, v2 records; T6b hadoop-engineer,
     J07 and J08 to v2; T6c test-engineer, version-aware contracts; T6d hadoop-engineer,
     flaky test.
-  - 4C: all hadoop-engineer: T7 J02 source normalize is dispatched;
-    next P04-T8+T9 covers J03 and J04 exact IDs and J05 and J06 blocking;
-    T10 J09 export and local driver.
+  - 4C: hadoop-engineer: P04-T7 J02 is paused, with uncommitted files named in
+    [its report](docs/agent-runs/inbox/20261122T114831Z-hadoop-engineer-P04-T7.md).
+    P04-T10a H1 is in progress; its core prerequisite is commit `2a7e626`.
+    Independent J03-J06 and J09/local driver implementation remains open.
+    Only the J02-dependent full pipeline run is parked, and J02 is excluded from
+    independent evidence until reviewed.
   - 4D: T11 test-engineer, adversarial tests; T12 code-reviewer, review.
 - Phase 5:
   - 5A: P05-T1 spark-engineer, Spark and Scala analysis; P05-T2 and P05-T3
@@ -128,6 +131,20 @@
   - `docs/agent-runs/inbox/20261122T113825Z-hadoop-engineer-P04-T7-samples.md`
   Verbatim denial: `is append-only for hadoop-engineer: write a new file, never edit or delete an existing one.`
   Unpark through authorized evidence recording without editing the denied file.
+- P04-B4, hadoop-engineer: the P04-T7 review loop reached its five-round cap.
+  Supported sample runs passed, but J02 remains unapproved and uncommitted.
+  The open finding is recorded verbatim in
+  [review 05](docs/agent-runs/phase-04/review-05-report.md):
+  "With `--max-file-bytes 2147483647`, a 2147483648-byte plain profile requires an
+  unrepresentable Java byte array before the reader sets its oversize flag.
+  The task fails before emitting a reject."
+  Unpark by isolating the huge-file limit through bounded streaming or configuration,
+  then run a fresh review.
+- P04-B5, factory-engineer: the reviewer diagnostic was denied.
+  The complete verbatim denial and command are in
+  [review 05](docs/agent-runs/phase-04/review-05-report.md).
+  The denied diagnostic is set aside with no retry.
+  Unpark through human review or an authorized read-only invocation.
 
 ## Track 2
 
