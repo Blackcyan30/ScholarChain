@@ -15,6 +15,33 @@ import scholarchain.core.model.{
 import scholarchain.core.wire.Wire
 
 class NeptuneSuite extends FunSuite:
+  test("Gremlin CSV matches the hand-checked UTF-8 vertex and edge sample") {
+    val node = Wire
+      .readValidated[GraphNode](
+        Files.readString(Paths.get("tests/contracts/resources/wire/GraphNode.v1.json"))
+      )
+      .toOption
+      .get
+    val edge = Wire
+      .readValidated[GraphEdge](
+        Files.readString(Paths.get("tests/contracts/resources/wire/GraphEdge.v1.json"))
+      )
+      .toOption
+      .get
+    val work = GraphNode(edge.toId, NodeClass.Work, "Paper, \"One\"", Map.empty, node.provenance)
+    val batch = GraphBatch(Vector(work, node), Vector(edge), Vector.empty, Vector.empty)
+    val result = NeptuneCsv.encode(batch)
+    val root = Paths.get("tests/module-unit/storage/resources/neptune")
+    assertEquals(result.vertices, Files.readAllBytes(root.resolve("vertices.csv")).toVector)
+    assertEquals(result.edges, Files.readAllBytes(root.resolve("edges.csv")).toVector)
+    assertEquals(NeptuneCsv.encode(batch.copy(nodes = batch.nodes.reverse)), result)
+    intercept[IllegalArgumentException] {
+      NeptuneCsv.encode(
+        batch.copy(nodes = Vector(node.copy(properties = Map("bad,key" -> "x")), work))
+      )
+    }
+  }
+
   test("read-only queries use a fixed template and parameters") {
     val query = ReadQueries.researcher("researcher:sc1:12345678901234567890123456789012")
     assert(query.statement.contains("$id"))
@@ -127,7 +154,14 @@ class NeptuneSuite extends FunSuite:
       GraphEdge(id, a.nodeId, EdgeClass.CoauthoredWith, b.nodeId, properties, support.provenance)
     val nodes = Vector(a, b, workNode)
     val edges = Vector(edge, authored(a.nodeId), authored(b.nodeId))
-    GraphBatch(nodes, edges, Vector(support), Vector(work))
+    val validBatch = GraphBatch(nodes, edges, Vector(support), Vector(work))
+    val edgeCsv = new String(
+      NeptuneCsv.encode(validBatch).edges.toArray,
+      java.nio.charset.StandardCharsets.UTF_8
+    )
+    assert(edgeCsv.linesIterator.next().contains("jointPublicationCount:Long"))
+    assert(edgeCsv.linesIterator.next().contains("firstCollaborationYear:Int"))
+    assert(edgeCsv.contains(support.edgeId))
     val alternateProvenance = support.provenance.copy(
       sourceRecordIds = support.provenance.sourceRecordIds :+ "conf/kdd/Other19"
     )

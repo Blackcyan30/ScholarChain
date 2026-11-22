@@ -1,0 +1,2 @@
+~id,~from,~to,~label,policyVersion:String,promptVersion:String,runId:String,snapshotId:String,sourceRecordIds:String,sourceType:String,position:String
+"edge:73e7174866bf835396c50f03d3502700","researcher:orcid:0000-0002-1825-0097","work:dblp:conf/kdd/SmithJ19","AUTHORED","graph-v1","","run:535233386a6df95447b5b963f725c981","snapshot:dblp:2024-06-01","[""conf/kdd/SmithJ19""]","DBLP","0"
