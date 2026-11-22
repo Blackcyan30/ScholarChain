@@ -30,9 +30,8 @@ import scholarchain.hadoop.common.RunContext
   * so the team has distinct researcher IDs (the core validator demands it) and J08 can never
   * produce a self-pair.
   *
-  * Team provenance convention: `sourceRecordIds = [workId, "<position>:<mentionId>" ...]`, one
-  * entry per researcher in `researcherIds` order, naming that researcher's first mention. J08 reads
-  * the author positions from it because the core pair record has no position field.
+  * Team fields `mentionIds` and `positions` are parallel to `researcherIds` and name each
+  * researcher's first mention (positions strictly ascending); provenance holds the work ID.
   */
 object TeamBuilder:
   val PolicyVersion = "publication-team-v1"
@@ -113,18 +112,11 @@ object TeamBuilder:
               workId = work.workId,
               year = work.year,
               researcherIds = members.map(_._2.researcherId),
+              mentionIds = members.map(_._1.mentionId),
+              positions = members.map(_._1.position),
               teamSize = members.size,
-              provenance = provenance.copy(sourceRecordIds =
-                work.workId +: members.map((m, _) => s"${m.position}:${m.mentionId}")
-              )
+              provenance = provenance
             )
           )
       Built(authorship, team, all.size - members.size)
     }
-
-  /** Splits `<position>:<mentionId>` of a team provenance entry. */
-  def parseMember(entry: String): Option[(Int, String)] =
-    entry.indexOf(':') match
-      case i if i > 0 =>
-        entry.substring(0, i).toIntOption.filter(_ >= 0).map(p => (p, entry.substring(i + 1)))
-      case _ => None

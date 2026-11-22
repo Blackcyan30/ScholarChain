@@ -103,17 +103,14 @@ ${article("P6", 2021, Seq("F1 Ff", "G2 Gg", "H3 Hh", "I4 Ii", "J5 Jj", "K6 Kk"))
     )
     assert(!teams.contains(w("P7")), "a work without authors has no team")
     assertEquals(teams(w("P3")).year, Some(2020))
-    // Team provenance: work ID then position:mention per researcher, in author order.
+    // Typed team fields: mention IDs and positions parallel to the researchers.
     val t3 = teams(w("P3"))
-    assertEquals(t3.provenance.sourceRecordIds.size, 4)
+    assertEquals(t3.positions, Vector(0, 1, 2))
     assertEquals(
-      t3.provenance.sourceRecordIds.drop(1).map(_.takeWhile(_ != ':')),
-      Vector("0", "1", "2")
+      t3.mentionIds,
+      (0 to 2).toVector.map(StableIds.mentionId(SourceType.Dblp, "conf/x/P3", _))
     )
-    assertEquals(
-      t3.provenance.sourceRecordIds(2).dropWhile(_ != ':').drop(1),
-      StableIds.mentionId(SourceType.Dblp, "conf/x/P3", 1)
-    )
+    assertEquals(t3.provenance.sourceRecordIds, Vector(w("P3")))
     assertEquals(t3.provenance.runId, small.j7.runId)
     // ORCID gives the final researcher ID.
     assertEquals(teams(w("P8")).researcherIds.head, "researcher:orcid:0000-0002-1825-0097")
@@ -176,14 +173,12 @@ ${article("P6", 2021, Seq("F1 Ff", "G2 Gg", "H3 Hh", "I4 Ii", "J5 Jj", "K6 Kk"))
       assertEquals(x.provenance.runId, small.j8.runId)
       assertEquals(x.provenance.snapshotId, Some("snapshot:dblp:2026-11-01"))
       assertEquals(x.provenance.sourceType, SourceType.Dblp)
-      // positions: provenance entries name the A and B members in pair order.
-      val ids = x.provenance.sourceRecordIds
-      assertEquals(ids.head, x.workId)
-      val members = t.provenance.sourceRecordIds.tail
+      // mention and position follow their researcher in canonical order.
       val idxA = t.researcherIds.indexOf(x.researcherA)
       val idxB = t.researcherIds.indexOf(x.researcherB)
-      assertEquals(ids(1), members(idxA))
-      assertEquals(ids(2), members(idxB))
+      assertEquals((x.mentionIdA, x.positionA), (t.mentionIds(idxA), t.positions(idxA)))
+      assertEquals((x.mentionIdB, x.positionB), (t.mentionIds(idxB), t.positions(idxB)))
+      assertEquals(x.provenance.sourceRecordIds, Vector(x.workId))
     }
     // Hand check P3: researchers 0,1,2 give pairs (0,1), (0,2), (1,2) as unordered sets.
     val t3 = teams("work:dblp:conf/x/P3")
@@ -290,8 +285,7 @@ ${article("P6", 2021, Seq("F1 Ff", "G2 Gg", "H3 Hh", "I4 Ii", "J5 Jj", "K6 Kk"))
     assertEquals(read[RejectRecord](r7.jobDir, "rejects").size, 3)
 
     val team = read[PublicationTeam](small.j7.jobDir, "teams").find(_.workId.endsWith("P3")).get
-    val badProv =
-      team.copy(provenance = team.provenance.copy(sourceRecordIds = Vector(team.workId)))
+    val badProv = team.copy(mentionIds = team.mentionIds.dropRight(1))
     val in8 = tempDir("rej8")
     Files.write(
       in8.resolve("teams.jsonl"),
@@ -325,28 +319,28 @@ ${article("P6", 2021, Seq("F1 Ff", "G2 Gg", "H3 Hh", "I4 Ii", "J5 Jj", "K6 Kk"))
     )
     val prov = Provenance(
       SourceType.Dblp,
-      Vector("work:dblp:conf/x/T", "0:m0", "1:m1", "2:m2"),
+      Vector("work:dblp:conf/x/T"),
       Some(run.snapshotId),
       run.runId,
       Some("p"),
       None
     )
-    val team = PublicationTeam("work:dblp:conf/x/T", Some(2020), ids, 3, prov)
-    val pairs = J08.expand(team, run).toOption.get.toVector
+    val mentions = Vector(0, 1, 2).map(StableIds.mentionId(SourceType.Dblp, "conf/x/T", _))
+    val team =
+      PublicationTeam("work:dblp:conf/x/T", Some(2020), ids, mentions, Vector(0, 1, 2), 3, prov)
+    assertEquals(Validation.validate(team).isRight, true)
+    val pairs = J08.expand(team, run).toVector
     assertEquals(pairs.size, 3)
+    val byResearcher = ids.zip(mentions.zip(Vector(0, 1, 2))).toMap
     pairs.foreach { x =>
       assert(StableIds.isCanonicalPair(x.researcherA, x.researcherB))
       assertEquals(Validation.validate(x).isRight, true)
+      assertEquals((x.mentionIdA, x.positionA), byResearcher(x.researcherA))
+      assertEquals((x.mentionIdB, x.positionB), byResearcher(x.researcherB))
     }
-    val first = pairs
-      .find(x =>
-        x.provenance.sourceRecordIds(1) == "0:m0" || x.provenance.sourceRecordIds(2) == "0:m0"
-      )
-      .get
-    assertEquals(
-      first.provenance.sourceRecordIds(1) == "0:m0",
-      first.researcherA == ids(0)
-    )
+    // Swap case: author order and canonical order differ for at least one pair.
+    assert(pairs.exists(x => x.positionA > x.positionB), pairs.toString)
+    assert(pairs.exists(x => x.positionA < x.positionB), pairs.toString)
   }
 
   test("sample: J01 into J07 into J08, largest team and pair expansion") {

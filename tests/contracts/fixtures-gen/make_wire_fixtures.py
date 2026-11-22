@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the frozen v1 wire examples under tests/contracts/resources/wire/.
+"""Generate the frozen wire examples under tests/contracts/resources/wire/.
 
 Owner: test-engineer. Written from the public API of modules/core/MODULE.md only
 (field names, envelope, stable ID formulas), never from core sources, so the hashed IDs
@@ -9,6 +9,11 @@ recomputes the same IDs.
 
 Run from the repository root: python3 -I tests/contracts/fixtures-gen/make_wire_fixtures.py
 The output is frozen: regenerate only on a deliberate contract change (schema bump).
+
+Schema versions (MODULE.md "Schema versions", P04-T6a): every record is at v1 except the
+ones in SCHEMA_VERSIONS. Each record's current shape is written to <name>.v<version>.json.
+The superseded shape of a bumped record is kept in HISTORY and written to <name>.v1.json
+unchanged, so the contract suites can check that a reader rejects it as unsupported.
 """
 
 import hashlib
@@ -119,8 +124,15 @@ def prov(source="DBLP", records=(DBLP_KEY,), snapshot=SNAPSHOT_ID, policy=INGEST
     }
 
 
-def env(record_type, body):
-    out = {"recordType": record_type, "schemaVersion": 1}
+SCHEMA_VERSIONS = {"PublicationTeam": 2, "CoauthorPairCandidate": 2}
+
+
+def version_of(record_type):
+    return SCHEMA_VERSIONS.get(record_type, 1)
+
+
+def env(record_type, body, version):
+    out = {"recordType": record_type, "schemaVersion": version}
     out.update(body)
     return out
 
@@ -136,6 +148,42 @@ mention1 = {
     "rawName": "José Müller", "normalizedName": "jose muller",
     "orcid": None, "dblpPersonKey": PERSON_KEY_B, "openAlexAuthorId": OA_AUTHOR_B,
     "institutionIds": [], "provenance": prov(),
+}
+
+# v2 (P04-T6a): the team carries mentionIds and positions parallel to researcherIds, in
+# author order (positions strictly ascending), each the first mention of its researcher.
+TEAM_V2 = {
+    "workId": WORK_ID, "year": 2019, "researcherIds": [RES_A, RES_B],
+    "mentionIds": [MENTION_0, MENTION_1], "positions": [0, 1], "teamSize": 2,
+    "provenance": prov(records=(WORK_ID,), policy="publication-team-v1"),
+}
+
+
+def pair_from_team(team, i, j):
+    """The documented expansion: endpoints in canonical order (String order, which Python's
+    str comparison matches for these ASCII IDs); the mention and position of each endpoint
+    swap with it, never follow author order."""
+    members = list(zip(team["researcherIds"], team["mentionIds"], team["positions"]))
+    a, b = sorted([members[i], members[j]], key=lambda m: m[0])
+    assert a[0] != b[0]
+    return {
+        "researcherA": a[0], "researcherB": b[0], "workId": team["workId"],
+        "year": team["year"], "mentionIdA": a[1], "positionA": a[2],
+        "mentionIdB": b[1], "positionB": b[2],
+        "provenance": prov(records=(team["workId"],), policy="coauthor-pair-expansion-v1"),
+    }
+
+
+# Superseded shapes, frozen as history: v1 documents a v2 reader must reject.
+HISTORY = {
+    ("PublicationTeam", 1): {
+        "workId": WORK_ID, "year": 2019, "researcherIds": [RES_A, RES_B], "teamSize": 2,
+        "provenance": prov(policy=ER_POLICY),
+    },
+    ("CoauthorPairCandidate", 1): {
+        "researcherA": RES_A, "researcherB": RES_B, "workId": WORK_ID, "year": 2019,
+        "provenance": prov(policy=ER_POLICY),
+    },
 }
 
 docs = {
@@ -158,14 +206,8 @@ docs = {
         "researcherId": RES_A, "workId": WORK_ID, "mentionId": MENTION_0, "position": 0,
         "year": 2019, "matchConfidence": 0.97, "provenance": prov(policy=ER_POLICY),
     },
-    "PublicationTeam": {
-        "workId": WORK_ID, "year": 2019, "researcherIds": [RES_A, RES_B], "teamSize": 2,
-        "provenance": prov(policy=ER_POLICY),
-    },
-    "CoauthorPairCandidate": {
-        "researcherA": RES_A, "researcherB": RES_B, "workId": WORK_ID, "year": 2019,
-        "provenance": prov(policy=ER_POLICY),
-    },
+    "PublicationTeam": TEAM_V2,
+    "CoauthorPairCandidate": pair_from_team(TEAM_V2, 0, 1),
     "CoauthorEdge": {
         "edgeId": COAUTHOR_EDGE_ID, "researcherA": RES_A, "researcherB": RES_B,
         "jointPublicationCount": 1, "firstCollaborationYear": 2019,
@@ -280,14 +322,19 @@ expected_ids = {
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, body in docs.items():
-        (OUT / f"{name}.v1.json").write_text(
-            json.dumps(env(name, body), ensure_ascii=False, indent=2) + "\n",
+    files = [(name, version_of(name), body) for name, body in docs.items()]
+    for (name, version), body in HISTORY.items():
+        assert version < version_of(name), (name, version)
+        files.append((name, version, body))
+    for name, version, body in files:
+        (OUT / f"{name}.v{version}.json").write_text(
+            json.dumps(env(name, body, version), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8")
     (OUT.parent / "expected-ids.json").write_text(
         json.dumps(expected_ids, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8")
-    print(f"wrote {len(docs)} wire examples and expected-ids.json under {OUT.parent}")
+    print(f"wrote {len(docs)} current and {len(HISTORY)} history wire examples and "
+          f"expected-ids.json under {OUT.parent}")
 
 
 if __name__ == "__main__":

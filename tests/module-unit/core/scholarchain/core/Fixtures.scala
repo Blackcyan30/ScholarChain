@@ -142,6 +142,8 @@ object Fixtures:
     workId = workId,
     year = Some(2019),
     researcherIds = Vector(researcherA, researcherB),
+    mentionIds = Vector(mention0.mentionId, mention1.mentionId),
+    positions = Vector(0, 1),
     teamSize = 2,
     provenance = derived(Vector(workId), "team-v1")
   )
@@ -151,6 +153,10 @@ object Fixtures:
     researcherB = pairB,
     workId = workId,
     year = Some(2019),
+    mentionIdA = mention0.mentionId,
+    positionA = 0,
+    mentionIdB = mention1.mentionId,
+    positionB = 1,
     provenance = derived(Vector(workId), "pairs-v1")
   )
 

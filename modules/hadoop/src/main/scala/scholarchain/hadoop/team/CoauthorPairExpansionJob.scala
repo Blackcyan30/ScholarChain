@@ -154,49 +154,37 @@ object CoauthorPairExpansionJob:
     )
     r.counters.foreach((k, v) => println(s"  $k=$v"))
 
-  /** Pure expansion: pairs i < j in team order, endpoints in the core canonical order, positions
-    * and mention IDs from the team provenance. Left when the team provenance does not follow the
-    * J07 convention.
+  /** Pure expansion: pairs i < j in team order; endpoints in the core canonical order, with each
+    * mention ID and position following its researcher (never the author order). Provenance holds
+    * the work ID as source record.
     */
-  def expand(
-      team: PublicationTeam,
-      run: RunContext
-  ): Either[String, Iterator[CoauthorPairCandidate]] =
-    val ids = team.provenance.sourceRecordIds
-    val members = ids.drop(1).map(TeamBuilder.parseMember)
-    if ids.headOption.contains(team.workId) && members.size == team.teamSize &&
-      members.forall(_.isDefined)
-    then
-      val entries = members.flatten
-      val base = Provenance(
-        sourceType = SourceType.Dblp,
-        sourceRecordIds = Vector.empty,
-        snapshotId = Some(run.snapshotId),
-        runId = run.runId,
-        policyVersion = Some(run.policyVersion),
-        promptVersion = None
+  def expand(team: PublicationTeam, run: RunContext): Iterator[CoauthorPairCandidate] =
+    val prov = Provenance(
+      sourceType = SourceType.Dblp,
+      sourceRecordIds = Vector(team.workId),
+      snapshotId = Some(run.snapshotId),
+      runId = run.runId,
+      policyVersion = Some(run.policyVersion),
+      promptVersion = None
+    )
+    val n = team.teamSize
+    for
+      i <- Iterator.range(0, n)
+      j <- Iterator.range(i + 1, n)
+    yield
+      val (a, b) = StableIds.canonicalPair(team.researcherIds(i), team.researcherIds(j))
+      val (x, y) = if a == team.researcherIds(i) then (i, j) else (j, i)
+      CoauthorPairCandidate(
+        researcherA = a,
+        researcherB = b,
+        workId = team.workId,
+        year = team.year,
+        mentionIdA = team.mentionIds(x),
+        positionA = team.positions(x),
+        mentionIdB = team.mentionIds(y),
+        positionB = team.positions(y),
+        provenance = prov
       )
-      val n = team.teamSize
-      Right(
-        for
-          i <- Iterator.range(0, n)
-          j <- Iterator.range(i + 1, n)
-        yield
-          val (a, b) = StableIds.canonicalPair(team.researcherIds(i), team.researcherIds(j))
-          // Provenance lists the members in pair order (researcherA first).
-          val iFirst = a == team.researcherIds(i)
-          val (x, y) = if iFirst then (entries(i), entries(j)) else (entries(j), entries(i))
-          CoauthorPairCandidate(
-            researcherA = a,
-            researcherB = b,
-            workId = team.workId,
-            year = team.year,
-            provenance = base.copy(sourceRecordIds =
-              Vector(team.workId, s"${x._1}:${x._2}", s"${y._1}:${y._2}")
-            )
-          )
-      )
-    else Left(s"team provenance of ${team.workId} does not follow the J07 convention")
 
   /** Input: (offset, one PublicationTeam JSON line). Output (named outputs, gzip text): `pairs/`
     * CoauthorPairCandidate; `oversize-teams/` the PublicationTeam of a team above the threshold
@@ -265,24 +253,12 @@ object CoauthorPairExpansionJob:
           val n = team.teamSize.toLong
           JobCounter.PairsSkippedOversize.inc(ctx, n * (n - 1) / 2)
         case Right(team) =>
-          expand(team, run) match
-            case Left(why) =>
-              reject(
-                ctx,
-                RejectReason.ContractViolation,
-                JobCounter.SchemaFailureRecords,
-                why,
-                loc,
-                Some(team.workId),
-                text
-              )
-            case Right(pairs) =>
-              JobCounter.AcceptedRecords.inc(ctx)
-              JobCounter.incTeamSize(ctx, team.teamSize)
-              if team.teamSize < 2 then JobCounter.TeamsWithoutPairs.inc(ctx)
-              var count = 0L
-              pairs.foreach { p =>
-                write(PairOutput, Wire.write(p))
-                count += 1
-              }
-              if count > 0 then JobCounter.EmittedPairs.inc(ctx, count)
+          JobCounter.AcceptedRecords.inc(ctx)
+          JobCounter.incTeamSize(ctx, team.teamSize)
+          if team.teamSize < 2 then JobCounter.TeamsWithoutPairs.inc(ctx)
+          var count = 0L
+          expand(team, run).foreach { p =>
+            write(PairOutput, Wire.write(p))
+            count += 1
+          }
+          if count > 0 then JobCounter.EmittedPairs.inc(ctx, count)

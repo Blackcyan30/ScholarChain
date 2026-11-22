@@ -148,20 +148,22 @@ object Wire:
     try Right(ujson.read(text))
     catch case NonFatal(e) => Left(WireError.MalformedJson(describe(e)))
 
-/** Codecs of every record type. All are at schema version 1, the first frozen version. A change to
-  * a record's wire shape (or to any nested record it embeds) bumps its version here and adds a new
-  * frozen example under tests/module-unit/core/resources/wire/.
+/** Codecs of every record type. All are at schema version 1, the first frozen version, except
+  * CoauthorPairCandidate at 2 (readers accept only 2: a v1 pair has no mention or position and none
+  * can be derived). A change to a record's wire shape (or to any nested record it embeds) bumps its
+  * version here and adds a new frozen example under tests/module-unit/core/resources/wire/.
   */
 object RecordCodec:
   val V1: Set[Int] = Set(1)
+  val V2: Set[Int] = Set(2)
 
   given RecordCodec[Provenance] = RecordCodec("Provenance", 1, V1)
   given RecordCodec[AuthorMention] = RecordCodec("AuthorMention", 1, V1)
   given RecordCodec[WorkRecord] = RecordCodec("WorkRecord", 1, V1)
   given RecordCodec[CanonicalResearcher] = RecordCodec("CanonicalResearcher", 1, V1)
   given RecordCodec[AuthorshipRecord] = RecordCodec("AuthorshipRecord", 1, V1)
-  given RecordCodec[PublicationTeam] = RecordCodec("PublicationTeam", 1, V1)
-  given RecordCodec[CoauthorPairCandidate] = RecordCodec("CoauthorPairCandidate", 1, V1)
+  given RecordCodec[PublicationTeam] = RecordCodec("PublicationTeam", 2, V2)
+  given RecordCodec[CoauthorPairCandidate] = RecordCodec("CoauthorPairCandidate", 2, V2)
   given RecordCodec[CoauthorEdge] = RecordCodec("CoauthorEdge", 1, V1)
   given RecordCodec[ResearcherMetrics] = RecordCodec("ResearcherMetrics", 1, V1)
   given RecordCodec[Venue] = RecordCodec("Venue", 1, V1)

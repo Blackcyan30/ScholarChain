@@ -159,6 +159,39 @@ class ValidationSuite extends FunSuite:
     assertRule(gEdge, "fromId", Rule.PairOrder)
   }
 
+  test("pair candidate: mentions and positions are typed, valid and distinct") {
+    assertEquals(errs(pairCandidate), Vector.empty)
+    assertRule(pairCandidate.copy(positionA = -1), "positionA", Rule.Range)
+    assertRule(pairCandidate.copy(positionB = -3), "positionB", Rule.Range)
+    assertRule(pairCandidate.copy(mentionIdA = "mention:x"), "mentionIdA", Rule.MalformedId)
+    assertRule(pairCandidate.copy(mentionIdB = workId), "mentionIdB", Rule.MalformedId)
+    assertRule(
+      pairCandidate.copy(mentionIdB = pairCandidate.mentionIdA),
+      "mentionIdB",
+      Rule.Consistency
+    )
+    assertRule(
+      pairCandidate.copy(positionB = pairCandidate.positionA),
+      "positionB",
+      Rule.Consistency
+    )
+  }
+
+  test("publication team: mentions and positions align, ascend and are distinct") {
+    assertEquals(errs(team), Vector.empty)
+    assertRule(team.copy(mentionIds = Vector(mention0.mentionId)), "mentionIds", Rule.Consistency)
+    assertRule(team.copy(positions = Vector(0)), "positions", Rule.Consistency)
+    assertRule(team.copy(positions = Vector(1, 0)), "positions", Rule.Consistency)
+    assertRule(team.copy(positions = Vector(-1, 1)), "positions[0]", Rule.Range)
+    val dup = Vector(mention0.mentionId, mention0.mentionId)
+    assertRule(team.copy(mentionIds = dup), "mentionIds", Rule.Consistency)
+    assertRule(
+      team.copy(mentionIds = Vector("x", mention1.mentionId)),
+      "mentionIds[0]",
+      Rule.MalformedId
+    )
+  }
+
   test("directed graph edges keep their direction and endpoint classes") {
     val authored = GraphEdge(
       edgeId = StableIds.graphEdgeId(EdgeClass.Authored, workId, researcherA, "g", Vector(workId)),

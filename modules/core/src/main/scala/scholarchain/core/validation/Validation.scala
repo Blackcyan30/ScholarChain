@@ -258,6 +258,29 @@ object Validator:
       Rule.Consistency,
       s"must equal the number of researcherIds (${t.researcherIds.size})"
     )
+    c.ids("mentionIds", t.mentionIds, StableIds.isMentionId, "mention ID")
+    c.distinct("mentionIds", t.mentionIds)
+    c.check(
+      t.mentionIds.size == t.researcherIds.size,
+      "mentionIds",
+      Rule.Consistency,
+      s"must align with researcherIds (${t.researcherIds.size} entries)"
+    )
+    c.check(
+      t.positions.size == t.researcherIds.size,
+      "positions",
+      Rule.Consistency,
+      s"must align with researcherIds (${t.researcherIds.size} entries)"
+    )
+    t.positions.zipWithIndex.foreach((p, i) =>
+      c.check(p >= 0, s"positions[$i]", Rule.Range, "must be >= 0")
+    )
+    c.check(
+      t.positions.zip(t.positions.drop(1)).forall((a, b) => a < b),
+      "positions",
+      Rule.Consistency,
+      "must strictly ascend (author order)"
+    )
     c.nested("provenance", provenance.validate(t.provenance))
   }
 
@@ -266,6 +289,22 @@ object Validator:
     c.id("researcherB", p.researcherB, StableIds.isResearcherId, "researcher ID")
     c.pair("researcherA", p.researcherA, p.researcherB)
     c.id("workId", p.workId, StableIds.isWorkId, "work ID")
+    c.id("mentionIdA", p.mentionIdA, StableIds.isMentionId, "mention ID")
+    c.id("mentionIdB", p.mentionIdB, StableIds.isMentionId, "mention ID")
+    c.check(p.positionA >= 0, "positionA", Rule.Range, "must be >= 0")
+    c.check(p.positionB >= 0, "positionB", Rule.Range, "must be >= 0")
+    c.check(
+      p.mentionIdA != p.mentionIdB,
+      "mentionIdB",
+      Rule.Consistency,
+      "must differ from mentionIdA"
+    )
+    c.check(
+      p.positionA != p.positionB,
+      "positionB",
+      Rule.Consistency,
+      "must differ from positionA (both mentions are on one work)"
+    )
     c.nested("provenance", provenance.validate(p.provenance))
   }
 

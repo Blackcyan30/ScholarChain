@@ -26,7 +26,29 @@ object ContractSupport {
     def toJson(t: T): ujson.Obj = Wire.toJson[T](t)
     def write(t: T): String = Wire.write[T](t)
     def errors(t: T): Vector[ValidationError] = validator.validate(t)
+
+    /** The schema version this family's frozen example is written at. */
+    def version: Int = schemaVersionOf(name)
   }
+
+  /** The current schema version of each record family, frozen here from MODULE.md "Schema versions"
+    * and the P04-T6a reports, never read back from the codec under test. A family absent from this
+    * map is at version 1.
+    */
+  val schemaVersions: Map[String, Int] = Map(
+    "PublicationTeam" -> 2,
+    "CoauthorPairCandidate" -> 2
+  )
+
+  def schemaVersionOf(name: String): Int = schemaVersions.getOrElse(name, 1)
+
+  /** Superseded frozen examples kept as history, as (family, version). A reader at the current
+    * version must reject each one as an unsupported schema version.
+    */
+  val historyFixtures: Vector[(String, Int)] = Vector(
+    "PublicationTeam" -> 1,
+    "CoauthorPairCandidate" -> 1
+  )
 
   val families: Vector[Family[?]] = Vector(
     Family[Provenance]("Provenance"),
@@ -59,7 +81,15 @@ object ContractSupport {
     finally in.close()
   }
 
-  def wireText(name: String): String = resourceText(s"wire/$name.v1.json")
+  def wirePath(name: String, version: Int): String = s"wire/$name.v$version.json"
+
+  /** The frozen example of a family at its current schema version. */
+  def wireText(name: String): String = wireTextAt(name, schemaVersionOf(name))
+
+  /** The frozen example of a family at an explicit schema version (current or history). */
+  def wireTextAt(name: String, version: Int): String = resourceText(wirePath(name, version))
+
+  def resourceExists(path: String): Boolean = getClass.getClassLoader.getResource(path) != null
 
   /** A freshly parsed copy of a frozen example, so mutations never leak between tests. */
   def fresh(name: String): ujson.Value = ujson.read(wireText(name))
