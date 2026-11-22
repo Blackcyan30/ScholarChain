@@ -4,8 +4,8 @@ Status: local Phase 7 approved by the final adversarial review.
 The unparked local storage implementation and independent tests are recorded below.
 The initial staging denial under P07-B4 was resolved after the human restored access.
 The orchestrator resumed task commits and is preparing the phase-end checkpoint.
-The subsequent P07-B7 guard denial parked reconstructed vector staging and the
-dependent phase-end checkpoint commit.
+The human's later current-files decision resolved the P07-B7 vector staging block.
+Commit `9bbbb37` records the current vector files and P07-T7/T8 evidence for both phases.
 The P07-T1 kickoff evidence was committed separately, with shared notes reserved for
 their final Phase 7 checkpoint version.
 
@@ -33,7 +33,18 @@ The final review is `review-final-report.md`.
 The detailed API, schemas, conditional-write and replay behavior, vector metadata,
 caller-supplied batch limits and SDK dependencies are in `modules/storage/MODULE.md`.
 The local SDK uses four AWS Java v2 clients at 2.59.7.
-Service quotas and actual AWS behavior remain unverified under P07-B5.
+The [AWS service limits](aws-service-limits.md) record cites current documentation and
+compares it with the local caller-supplied limits and retry behavior.
+Account-specific quotas, deployment configuration and actual AWS behavior remain open.
+
+- S3 Vectors documents 500 vectors per put, a 20 MiB request limit and class-specific
+  metadata limits, with caller-configured local caps and no active rate limiter.
+- Neptune supports a queue of 64 loads when `queueRequest` is enabled.
+- DynamoDB permits 400 KiB items, 2,048-byte partition keys and 1,024-byte sort keys.
+- Titan Text Embeddings V2 accepts up to 8,192 tokens or 50,000 characters and returns
+  1,024, 512 or 256 dimensions.
+
+The linked record provides each AWS source URL, retry defaults and deployment gaps.
 
 ## Deferred live readback
 
@@ -53,10 +64,10 @@ python3 tests/integration/storage_phase15.py --enable-aws \
 - P07-B1: bounded live AWS storage readback awaits Phase 15 authorization.
 - P07-B2: optional hook inspection was denied.
 - P07-B3: filing the exact prompt awaits a human decision after a denied write.
-- P07-B5: AWS documentation, Neptune CSV conformance, production immutable artifact
-  verification, durable submission ledger and service-specific replay remain open.
-- P07-B7: reconstructed Phase 7 vector staging and the dependent checkpoint commit
-  and P07-T7 and P07-T8 commits await resolution of the pre-tool guard denial.
+- P07-B5: documentation access is restored.
+  Neptune CSV conformance, production immutable artifact verification, durable
+  submission ledger and service-specific replay remain open.
+- P07-B7: the current-files commit `9bbbb37` resolved vector and P07-T7/T8 staging.
 
 P07-B6 was resolved when the authorized exact Scala probe exited 0.
 The historical denial and retry output are recorded in `run-log.md`.

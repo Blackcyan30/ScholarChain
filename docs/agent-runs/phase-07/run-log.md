@@ -90,13 +90,9 @@ Pending tests for parked implementation work carry the corresponding park ID.
   Filing the exact prompt under existing ownership is deferred to the human's decision.
 - P07-B4, orchestrator: resolved after the human restored worktree metadata access.
   Staging and track commits resumed; the historical denial remains below.
-- P07-B5, orchestrator: current AWS service-limit verification, specific service
-  defaults and cloud work depending on those limits are set aside.
-  Unpark when approved documentation access is restored.
-  Local configurable ports, bounded service-independent behavior and SDK adapters that
-  do not rely on unverified service limits continue independently.
-  Assume explicitly caller-supplied limits and make no production AWS claims until
-  documentation and phase 15 checks complete.
+- P07-B5, orchestrator: the documentation lookup portion is resolved under P08-G1.
+  Current limits and configuration gaps are in `aws-service-limits.md`.
+  Cloud verification, account quotas and the remaining implementation gaps stay open.
 - P07-B6, orchestrator: resolved after the authorized exact Scala runtime probe retry.
   The Scala 3.3.9 compiler and JLine classpath ran in a PTY and exited 0 after `:quit`.
   It printed `compiled storage evidence loaded scholarchain.storage.vectors.VectorStore`.
@@ -104,6 +100,7 @@ Pending tests for parked implementation work carry the corresponding park ID.
 - P07-B7, orchestrator: the human unparked this on 2026-11-22.
   Commit current vector files with P07-T7 and P07-T8 records in one commit.
   Its body names both phases, and no Phase 7 snapshot is reconstructed.
+  Commit `9bbbb37` completed that current-files commit.
   The earlier pre-tool denial is retained below as historical evidence.
 
 The P07-B7 denial is preserved verbatim from the orchestrator's tool result.
