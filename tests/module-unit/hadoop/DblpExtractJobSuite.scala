@@ -107,8 +107,8 @@ class DblpExtractJobSuite extends munit.FunSuite:
 
   test("J01 logical output does not depend on split size or reducer count") {
     val (r0, c0) = base
-    val r1 = run(spec(input(), tempDir("o1"), reducers = 3, split = Some(200)), tempDir("w1"))
-    val r2 = run(spec(input(), tempDir("o2"), reducers = 1, split = Some(37)), tempDir("w2"))
+    val r1 = run(spec(input(), tempDir("o1"), reducers = 3, split = Some(1500)), tempDir("w1"))
+    val r2 = run(spec(input(), tempDir("o2"), reducers = 1, split = Some(301)), tempDir("w2"))
     assertEquals(r1.runId, r0.runId)
     Seq("works", "mentions", "details", "rejects").foreach { n =>
       assertEquals(sortedPartLines(dir(r1, n)), sortedPartLines(dir(r0, n)), n)

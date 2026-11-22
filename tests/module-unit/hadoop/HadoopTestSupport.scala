@@ -26,7 +26,15 @@ object HadoopTestSupport:
     val conf = new Configuration(false)
     conf.set("mapreduce.framework.name", "local")
     conf.set("fs.defaultFS", "file:///")
+    // Every job gets its own local, tmp and staging dirs: nothing under the JVM-wide default
+    // /tmp/hadoop-<user> is shared between jobs that run in parallel suites.
     conf.set("mapreduce.cluster.local.dir", dir.resolve("local").toString)
+    conf.set("hadoop.tmp.dir", dir.resolve("tmp").toString)
+    conf.set("mapreduce.jobtracker.staging.root.dir", dir.resolve("staging").toString)
+    // Job.waitForCompletion(false) sleeps this long between status polls; the default 5000 ms
+    // made every tiny local job last a multiple of 5 s and was the cause of the suite times.
+    conf.setInt("mapreduce.client.completion.pollinterval", 50)
+    conf.setBoolean("fs.file.impl.disable.cache", true)
     conf.setInt("mapreduce.local.map.tasks.maximum", 1)
     conf
 
