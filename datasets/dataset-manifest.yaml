@@ -304,9 +304,10 @@ datasets:
       raw_prefix: "s3://${RAW_BUCKET}/openalex/snapshot_date=2026-10-14/"
       sample_prefix: "s3://${RAW_BUCKET}/samples/openalex/"
     integrity:
-      method: "No checksum is published. Each part is checked against the manifest's
-        content_length on download and its line count against record_count after
-        decompression; manifest.json itself is pinned by the SHA-256 below."
+      method: "No checksum is published. fetch-openalex.sh checks each part's byte size
+        against the manifest's content_length on download; manifest.json itself is pinned by
+        the SHA-256 below. record_count is the publisher's figure and is not verified by any
+        script (no line count is run); a count check belongs to the hadoop ingest job."
       published_checksums: []
       computed_checksums:
         - file: "data/jsonl/manifest.json"
