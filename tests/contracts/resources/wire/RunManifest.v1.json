@@ -1,0 +1,18 @@
+{
+  "recordType": "RunManifest",
+  "schemaVersion": 1,
+  "runId": "run:535233386a6df95447b5b963f725c981",
+  "jobName": "hadoop-dblp-ingest",
+  "codeVersion": "0.1.0",
+  "configVersion": 1,
+  "configDigest": "sha256:ffda487cf2ea99409d8f7db30e74a5ca9f565098d831a94c1739f1c5febf6708",
+  "attempt": 1,
+  "inputSnapshotIds": [
+    "snapshot:dblp:2024-06-01"
+  ],
+  "inputRunIds": [],
+  "parameters": {
+    "subset": "kdd",
+    "maxRecords": "1000"
+  }
+}

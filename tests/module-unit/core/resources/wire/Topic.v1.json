@@ -1,0 +1,18 @@
+{
+  "recordType": "Topic",
+  "schemaVersion": 1,
+  "topicId": "topic:openalex:T10001",
+  "label": "Distributed Systems",
+  "normalizedLabel": "distributed systems",
+  "parentTopicId": null,
+  "provenance": {
+    "sourceType": "OPENALEX",
+    "sourceRecordIds": [
+      "T10001"
+    ],
+    "snapshotId": "snapshot:openalex:2026-10-28",
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "openalex-parse-v1",
+    "promptVersion": null
+  }
+}

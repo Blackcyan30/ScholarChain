@@ -163,7 +163,9 @@ lazy val core = module("core", "core")
   .settings(
     libraryDependencies ++= Seq(
       "com.lihaoyi" %% "upickle" % V.upickle, // the only JSON library
-      "org.slf4j" % "slf4j-api" % V.slf4j
+      "org.slf4j" % "slf4j-api" % V.slf4j,
+      // Plain Java artifact (single %, no Scala cross-version); config loading for core.
+      "com.typesafe" % "config" % V.typesafeConfig
     )
   )
 
@@ -275,6 +277,16 @@ ThisBuild / markTestRun := {
   IO.createDirectory(marker.getParentFile)
   IO.touch(marker, setModified = true)
   streams.value.log.info(s"markTestRun: ${results.size} project test runs passed, touched $marker")
+}
+
+// validateDatasets: dataset manifest check. Deliberately NOT part of `check`: it needs
+// network on first run (uv fetches pinned pyyaml) plus uv, xmllint and jq, while `check`
+// stays offline. Run it with `sbt validateDatasets`.
+val validateDatasets = taskKey[Unit]("Run datasets/scripts/validate-manifest.sh")
+ThisBuild / validateDatasets := {
+  val script = (ThisBuild / baseDirectory).value / "datasets" / "scripts" / "validate-manifest.sh"
+  val code = scala.sys.process.Process(Seq("bash", script.getPath)).!
+  if (code != 0) sys.error(s"validate-manifest.sh failed with exit code $code")
 }
 
 addCommandAlias("fmt", "scalafmtAll; scalafmtSbt")

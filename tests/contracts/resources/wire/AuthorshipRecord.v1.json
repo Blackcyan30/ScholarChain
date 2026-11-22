@@ -1,0 +1,20 @@
+{
+  "recordType": "AuthorshipRecord",
+  "schemaVersion": 1,
+  "researcherId": "researcher:orcid:0000-0002-1825-0097",
+  "workId": "work:dblp:conf/kdd/SmithJ19",
+  "mentionId": "mention:a3a3da103257511ef9c565be30b5cd48",
+  "position": 0,
+  "year": 2019,
+  "matchConfidence": 0.97,
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "er-v1",
+    "promptVersion": null
+  }
+}

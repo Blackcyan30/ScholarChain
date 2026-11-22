@@ -1,0 +1,21 @@
+{
+  "recordType": "AnswerClaim",
+  "schemaVersion": 1,
+  "claimId": "claim:80f181a8b2138e16d05f00b53a9988a9",
+  "text": "Josiah Carberry has 1 distinct coauthor in the 2015 to 2026 window.",
+  "evidenceIds": [
+    "evidence:4dfafd79585fb48cfa69375d82a72601"
+  ],
+  "verificationStatus": "VERIFIED",
+  "uncertainty": "Depends on the er-v1 identity resolution policy.",
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "evidence:4dfafd79585fb48cfa69375d82a72601"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "verify-v1",
+    "promptVersion": "verifier-prompt-v1"
+  }
+}

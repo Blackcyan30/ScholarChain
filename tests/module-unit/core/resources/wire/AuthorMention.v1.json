@@ -1,0 +1,25 @@
+{
+  "recordType": "AuthorMention",
+  "schemaVersion": 1,
+  "mentionId": "mention:4693acc9ea2ae0ff3ee3016c57851853",
+  "workId": "work:dblp:conf/example/DoeR19",
+  "position": 0,
+  "rawName": "Josiah Carberry",
+  "normalizedName": "josiah carberry",
+  "orcid": "0000-0002-1825-0097",
+  "dblpPersonKey": null,
+  "openAlexAuthorId": null,
+  "institutionIds": [
+    "institution:ror:05abcde12"
+  ],
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/example/DoeR19"
+    ],
+    "snapshotId": "snapshot:dblp:2026-11-01",
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "dblp-parse-v1",
+    "promptVersion": null
+  }
+}

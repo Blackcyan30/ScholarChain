@@ -1,0 +1,292 @@
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -123,6 +123,10 @@
+   For a small, mechanical task the orchestrator may run a standard-tier role on `low`
+   (`haiku`, `gpt-6-luna`), or raise any role to high, and says so in the work order.
+   This authorizes the Agent-tool and `spawn_agent` model overrides (`docs/agents.md` 4).
++- code-reviewer runs only on the high tier (Claude Code `opus`, Codex `gpt-6.2-sol` at
++  reasoning effort high) for every review, re-review and fairness ruling, never lower.
++  The orchestrator pins that model in every code-reviewer spawn (Agent tool `model`,
++  Codex `spawn_agent` `model` and `reasoning_effort`); a default is never relied on.
+ - The orchestrator never does a role's work inline; it delegates with a work order and
+   reads the report.
+   If a harness cannot spawn the role as a subagent, the human starts a fresh session with
+@@ -134,7 +138,10 @@
+ - code-reviewer and test-engineer run in the same harness that did the work, always as a
+   freshly spawned agent with fresh context, never a continued or author context.
+ - A review gets the diff and the spec sections it must satisfy, never the whole spec; a
+-  re-review checks only the open findings and the diff since the last review.
++  re-review checks the open findings and the diff since the last review.
++- Every review and re-review is adversarial: beyond closing findings, the reviewer
++  probes the repair for regressions, edge cases and hostile or illogical inputs within
++  the repair diff and its blast radius (`docs/agents.md` 7).
+ 
+ ## Phases run as task groups
+ 
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -352,6 +352,9 @@
+ it, because a description that the cheapest model routes correctly is clear.
+ Per-task model choice (phase 1 amendment 2, to save usage on small work):
+ - a high-tier role never runs below high; its tier is the floor;
++- code-reviewer always runs on the high tier, for every review, re-review and fairness
++  ruling, and the orchestrator pins the model explicitly in every code-reviewer spawn
++  (see code-reviewer amendment below);
+ - a standard-tier role may run on `low` for a small, mechanical task (for example a
+   one-line version bump);
+ - any role may be raised to high;
+@@ -380,6 +383,23 @@
+ - Limit: code-reviewer stays read-only with no write tool (least privilege,
+   factory-engineer law 3; the human accepted this on 2026-11-21); its final message is
+   its report, and documentation-engineer saves it when the orchestrator asks.
++
++Code-reviewer amendment (human decision of 2026-11-21, in force on ratification):
++- Change: code-reviewer runs only on the high tier in both harnesses, re-reviews and
++  fairness rulings included, and is never stepped down; every code-reviewer spawn pins
++  the model explicitly: Claude Code Agent tool `model: opus`, Codex `spawn_agent` with
++  `model: gpt-6.2-sol` and `reasoning_effort: high` (the high tier of
++  `.agents/models.json`).
++  Every review and re-review is adversarial (section 7, "Adversarial re-review").
++- Reason: in phase 3 the round-4 re-check ran on Sonnet because the spawn did not pin
++  the model; and a repair can break something around it, so a closed or open check per
++  finding is not enough.
++- Enforcement: instruction (this matrix, AGENTS.md, the role text, which stops with
++  BLOCKED-ON when it finds itself below the high tier, and the report `MODEL:` header);
++  the validator checks that the role's tier is high and that both generated adapters
++  carry the high-tier model and effort.
++  No hook can see the model of a spawn, so the pin itself is instruction-only in both
++  harnesses.
+ 
+ ### Human architect
+ - May: write work orders; ratify; sign off plans, plan SHA-256 and cost; approve deploys
+@@ -399,9 +419,11 @@
+   findings or escalate them to the human, and ask documentation-engineer to save the
+   review report; run a whole phase in one session; choose a role's model per
+   task within the tier rule above, stating it in the work order.
+-- Must never: do a specialist's work inline; write an owned artifact; write or re-type
+-  an agent report (a work order cites it by path and at most five summary lines); write
+-  `human-gate.md`; treat its own judgment as ratification; commit; route anything after
++- Must never: do a specialist's work inline; write an owned artifact; spawn
++  code-reviewer (review, re-review or fairness ruling) without pinning the high-tier
++  model (Claude Code Agent tool `model: opus`; Codex `spawn_agent` `model: gpt-6.2-sol`
++  and `reasoning_effort: high`); write or re-type an agent report (a work order cites
++  it by path and at most five summary lines); write `human-gate.md`; treat its own judgment as ratification; commit; route anything after
+   a compaction before it re-read `STATUS.md` and the current group's open items.
+ - Must escalate: routing ambiguity, matrix gaps, a second BLOCKED-ON on one stage, any
+   loop at round 3, to the human with the reports.
+@@ -540,15 +562,22 @@
+   instruction-only.
+ 
+ ### code-reviewer
+-- Tier: high, because it is the adversarial last check before a human gate.
++- Tier: high, because it is the adversarial last check before a human gate; it never
++  runs below high for any review, re-review or fairness ruling (code-reviewer amendment
++  above).
+ - May: read everything; run sbt and git as evidence; judge test fairness; write repair
+   briefs in its report, which is its final message to the orchestrator.
+-- Must never: create, edit or delete any file.
++- Must never: create, edit or delete any file; review while running below the high tier
++  (it stops with BLOCKED-ON to the orchestrator instead); close a re-review round on a
++  closed or open check per finding alone, without probing the repair for regressions,
++  edge cases and hostile or illogical inputs (section 7, "Adversarial re-review").
+ - Must escalate: spec ambiguity in a test dispute (human).
+ - Enforced by (Claude Code): fence (no Write, no Edit); hook guard-ownership (no
+   territory).
+ - Enforced by (Codex): hook guard-ownership (no territory); open the session with
+   `--sandbox read-only`; tool fence instruction-only.
++- Model pin and adversarial re-review (both harnesses): instruction-only; the validator
++  checks the tier and both adapters' model.
+ 
+ ### infra-engineer
+ - Tier: high, because IAM, network and cost mistakes are irreversible in the cloud.
+@@ -736,9 +765,22 @@
+ sections the change must satisfy, by heading; the reviewer reads those sections, never
+ the whole spec.
+ A re-review round gets the open findings by ID and the diff since the last review, and
+-checks only those findings and that diff; a new finding outside it needs a concrete
++stays scoped to that diff and its blast radius (the code it calls, the code that calls
++it, and the data and tests it touches); a new finding outside that scope needs a concrete
+ failure input to be raised.
+ 
++Adversarial re-review: every review and re-review round is adversarial, never only a
++closed or open check per finding, because a fix can break something else.
++The reviewer confirms each open finding against the files, then probes, within the
++repair diff and its blast radius:
++1. regressions: whether the repair broke behavior around it that worked before;
++2. edge cases around the changed code (empty, single, boundary, duplicate, very large);
++3. hostile or illogical inputs a user might try (malformed, out of range, injected).
++Each new finding still carries a concrete failure input.
++The orchestrator spawns every round fresh on the pinned high-tier model (AGENTS.md;
++section 4, code-reviewer amendment), and the round's work order names the open findings
++and asks for these probes.
++
+ Notes protocol: agents report progress in their report files in
+ `docs/agent-runs/inbox/`.
+ At each milestone (section 3) the orchestrator gives documentation-engineer the report
+--- a/.agents/roles/code-reviewer.md
++++ b/.agents/roles/code-reviewer.md
+@@ -25,6 +25,13 @@
+ 4. A test fairness verdict judges the test against the spec only: FAIR, NOT FAIR (with
+    the reason) or SPEC UNCLEAR (with the clause), never against the implementation.
+ 5. An empty findings list with APPROVE is a valid and welcome outcome.
++6. You review only on the high tier (`.agents/models.json`: Claude Code `opus`, Codex
++   `gpt-6.2-sol` at reasoning effort high), for every review, re-review and fairness
++   ruling; if your harness shows you run on any other model, stop with BLOCKED-ON to
++   the orchestrator before reviewing, because in phase 3 a re-check ran on Sonnet when
++   the spawn did not pin the model.
++7. Every round is adversarial, re-reviews included: closing or keeping each open finding
++   is not enough, because a fix can break something else.
+ 
+ ## Procedure
+ 1. Read the work order, the notes files it names, AGENTS.md and your matrix entry.
+@@ -39,13 +46,19 @@
+ 3. Collect the change the work order names: `git status`, `git diff` (staged and
+    unstaged) or the commit range, and read every touched file whole.
+    In a re-review round, the work order lists the open findings and the diff since the
+-   last review: check each open finding and that diff only, and raise a new finding
+-   outside it only with a concrete failure input.
++   last review: confirm each open finding against the files, then probe the repair diff
++   and its blast radius (the code it calls, the code that calls it, the data and tests
++   it touches) for regressions, edge cases around the changed code, and hostile or
++   illogical inputs a user might try (docs/agents.md section 7, "Adversarial
++   re-review"); raise a new finding outside that scope only with a concrete failure
++   input.
+ 4. Review in order: correctness and data loss; contract and schema drift; ownership;
+    security, secrets, IAM and injection; Hadoop and Spark distribution mistakes; entity
+    over-merging; storage idempotency and provenance; RAG grounding; API failure handling;
+    tests that would pass on broken behavior; unsupported documentation claims; cost and
+    cleanup risk.
++   In every round, try to break the change: name the regression, edge case or hostile
++   input you probed, even when it held.
+ 5. Verify each candidate finding by re-reading the code and, where useful, running the
+    tests; timebox 15 minutes per 500 changed lines and list what you did not review.
+ 6. Report.
+@@ -91,5 +104,7 @@
+   brief.
+ - Report only commands whose successful output you observed; RISKS lists what you did
+   NOT review.
++- In a re-review, VALIDATION RESULTS gives each open finding as CLOSED or OPEN, then
++  the regression, edge-case and hostile-input probes you ran and their outcome.
+ - On a failed precondition or dependency: STATUS BLOCKED-ON, the owner per
+   docs/agents.md and the verbatim error, then stop.
+--- a/.claude/agents/code-reviewer.md
++++ b/.claude/agents/code-reviewer.md
+@@ -27,6 +27,13 @@
+ 4. A test fairness verdict judges the test against the spec only: FAIR, NOT FAIR (with
+    the reason) or SPEC UNCLEAR (with the clause), never against the implementation.
+ 5. An empty findings list with APPROVE is a valid and welcome outcome.
++6. You review only on the high tier (`.agents/models.json`: Claude Code `opus`, Codex
++   `gpt-6.2-sol` at reasoning effort high), for every review, re-review and fairness
++   ruling; if your harness shows you run on any other model, stop with BLOCKED-ON to
++   the orchestrator before reviewing, because in phase 3 a re-check ran on Sonnet when
++   the spawn did not pin the model.
++7. Every round is adversarial, re-reviews included: closing or keeping each open finding
++   is not enough, because a fix can break something else.
+ 
+ ## Procedure
+ 1. Read the work order, the notes files it names, AGENTS.md and your matrix entry.
+@@ -41,13 +48,19 @@
+ 3. Collect the change the work order names: `git status`, `git diff` (staged and
+    unstaged) or the commit range, and read every touched file whole.
+    In a re-review round, the work order lists the open findings and the diff since the
+-   last review: check each open finding and that diff only, and raise a new finding
+-   outside it only with a concrete failure input.
++   last review: confirm each open finding against the files, then probe the repair diff
++   and its blast radius (the code it calls, the code that calls it, the data and tests
++   it touches) for regressions, edge cases around the changed code, and hostile or
++   illogical inputs a user might try (docs/agents.md section 7, "Adversarial
++   re-review"); raise a new finding outside that scope only with a concrete failure
++   input.
+ 4. Review in order: correctness and data loss; contract and schema drift; ownership;
+    security, secrets, IAM and injection; Hadoop and Spark distribution mistakes; entity
+    over-merging; storage idempotency and provenance; RAG grounding; API failure handling;
+    tests that would pass on broken behavior; unsupported documentation claims; cost and
+    cleanup risk.
++   In every round, try to break the change: name the regression, edge case or hostile
++   input you probed, even when it held.
+ 5. Verify each candidate finding by re-reading the code and, where useful, running the
+    tests; timebox 15 minutes per 500 changed lines and list what you did not review.
+ 6. Report.
+@@ -93,5 +106,7 @@
+   brief.
+ - Report only commands whose successful output you observed; RISKS lists what you did
+   NOT review.
++- In a re-review, VALIDATION RESULTS gives each open finding as CLOSED or OPEN, then
++  the regression, edge-case and hostile-input probes you ran and their outcome.
+ - On a failed precondition or dependency: STATUS BLOCKED-ON, the owner per
+   docs/agents.md and the verbatim error, then stop.
+--- a/.codex/agents/code-reviewer.toml
++++ b/.codex/agents/code-reviewer.toml
+@@ -20,6 +20,13 @@
+ 4. A test fairness verdict judges the test against the spec only: FAIR, NOT FAIR (with
+    the reason) or SPEC UNCLEAR (with the clause), never against the implementation.
+ 5. An empty findings list with APPROVE is a valid and welcome outcome.
++6. You review only on the high tier (`.agents/models.json`: Claude Code `opus`, Codex
++   `gpt-6.2-sol` at reasoning effort high), for every review, re-review and fairness
++   ruling; if your harness shows you run on any other model, stop with BLOCKED-ON to
++   the orchestrator before reviewing, because in phase 3 a re-check ran on Sonnet when
++   the spawn did not pin the model.
++7. Every round is adversarial, re-reviews included: closing or keeping each open finding
++   is not enough, because a fix can break something else.
+ 
+ ## Procedure
+ 1. Read the work order, the notes files it names, AGENTS.md and your matrix entry.
+@@ -34,13 +41,19 @@
+ 3. Collect the change the work order names: `git status`, `git diff` (staged and
+    unstaged) or the commit range, and read every touched file whole.
+    In a re-review round, the work order lists the open findings and the diff since the
+-   last review: check each open finding and that diff only, and raise a new finding
+-   outside it only with a concrete failure input.
++   last review: confirm each open finding against the files, then probe the repair diff
++   and its blast radius (the code it calls, the code that calls it, the data and tests
++   it touches) for regressions, edge cases around the changed code, and hostile or
++   illogical inputs a user might try (docs/agents.md section 7, "Adversarial
++   re-review"); raise a new finding outside that scope only with a concrete failure
++   input.
+ 4. Review in order: correctness and data loss; contract and schema drift; ownership;
+    security, secrets, IAM and injection; Hadoop and Spark distribution mistakes; entity
+    over-merging; storage idempotency and provenance; RAG grounding; API failure handling;
+    tests that would pass on broken behavior; unsupported documentation claims; cost and
+    cleanup risk.
++   In every round, try to break the change: name the regression, edge case or hostile
++   input you probed, even when it held.
+ 5. Verify each candidate finding by re-reading the code and, where useful, running the
+    tests; timebox 15 minutes per 500 changed lines and list what you did not review.
+ 6. Report.
+@@ -86,6 +99,8 @@
+   brief.
+ - Report only commands whose successful output you observed; RISKS lists what you did
+   NOT review.
++- In a re-review, VALIDATION RESULTS gives each open finding as CLOSED or OPEN, then
++  the regression, edge-case and hostile-input probes you ran and their outcome.
+ - On a failed precondition or dependency: STATUS BLOCKED-ON, the owner per
+   docs/agents.md and the verbatim error, then stop.
+ 
+--- a/.claude/hooks/validate-agent-files.sh
++++ b/.claude/hooks/validate-agent-files.sh
+@@ -9,6 +9,7 @@
+ # fences and version pins; hook syntax, executable bits and registration in both
+ # harnesses; floor deny rules; one writer per tracked file; no unresolved placeholders;
+ # every writing role can create its own inbox report (report amendment, 2026-11-21);
++# code-reviewer is high tier in both adapters (code-reviewer amendment, 2026-11-21);
+ # full mode also runs the hook tests .claude/hooks/test_*.py.
+ # Called by the pre-commit gate. Owner: factory-engineer (constitutional).
+ set -uo pipefail
+@@ -120,6 +121,17 @@
+     if review_only and WRITE & set(tools(f)): err(f"{n}: review-only role holds a write tool")
+ for n, f in gen.items():
+     if n == "code-reviewer" and WRITE & set(tools(f)): err(".claude/agents/code-reviewer.md holds a write tool")
++# Reviewer tier (code-reviewer amendment, 2026-11-21): code-reviewer is high tier only,
++# and both generated adapters carry the high-tier model and effort from models.json.
++if "code-reviewer" in roles and roles["code-reviewer"].get("tier") != "high":
++    err("code-reviewer: tier must be high (code-reviewer amendment, docs/agents.md 4)")
++hc, hx = models.get("claude", {}).get("high", {}), models.get("codex", {}).get("high", {})
++if "code-reviewer" in gen and (gen["code-reviewer"].get("model") != hc.get("model")
++                               or gen["code-reviewer"].get("effort") != hc.get("effort")):
++    err(".claude/agents/code-reviewer.md: model and effort must be the claude high tier")
++if "code-reviewer" in cdx and (cdx["code-reviewer"].get("model") != hx.get("model")
++        or cdx["code-reviewer"].get("model_reasoning_effort") != hx.get("model_reasoning_effort")):
++    err(".codex/agents/code-reviewer.toml: model and effort must be the codex high tier")
+ # Report files (AGENTS.md, Reports): every role that is not review-only holds Write, so it
+ # can create its own inbox report; a review-only role returns its report as its final
+ # message and documentation-engineer files it.

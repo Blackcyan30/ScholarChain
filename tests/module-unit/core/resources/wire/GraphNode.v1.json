@@ -1,0 +1,20 @@
+{
+  "recordType": "GraphNode",
+  "schemaVersion": 1,
+  "nodeId": "researcher:orcid:0000-0002-1825-0097",
+  "nodeClass": "Researcher",
+  "label": "Josiah Carberry",
+  "properties": {
+    "orcid": "0000-0002-1825-0097"
+  },
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "researcher:orcid:0000-0002-1825-0097"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "graph-v1",
+    "promptVersion": null
+  }
+}

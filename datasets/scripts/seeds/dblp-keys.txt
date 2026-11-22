@@ -1,0 +1,37 @@
+# DBLP record keys that seed the committed samples, one per line, case-sensitive.
+# Every key was observed in the first 8 MiB (compressed) of dblp-2026-11-01.xml.gz.
+# Selection reason per key (linkage cases the later phases must exercise):
+conf/dac/TheWC89
+# 1989, "D. F. Wong 0001" with ORCID attribute; oldest decade.
+conf/dac/WongS89
+# Same researcher, same name form, second 1989 paper.
+conf/dac/ChenW97
+# Same researcher, 1997.
+conf/dac/LuoWH10
+# Same ORCID 0000-0001-8274-9688 under the name variant "Martin D. F. Wong".
+conf/dac/HoCCC05
+# Tsung-Yi Ho with ORCID and Yao-Wen Chang WITHOUT an orcid attribute.
+conf/dac/ChangJC12
+# Yao-Wen Chang WITH orcid attribute; same three-author team as ChangJC14.
+conf/dac/ChangJC14
+# Repeated team, different year (temporal edge weight).
+conf/dac/LuoCH13
+# Tsung-Yi Ho plus a second ORCID-bearing coauthor.
+conf/dac/KeszoczeWHD14
+# Four ORCIDs, author name with a DTD entity (&ouml;).
+conf/dac/TsengLHS15
+# Tseng, Li, Ho, Schlichtmann team, 2015; "Bing Li 0005" homonym number.
+conf/dac/TsengLLHS16
+# Same core team in 2016 plus one new coauthor.
+conf/dac/TsengLFMAHS18
+# Same core team in 2018, seven authors.
+conf/dac/JiHY20
+# IEEE DOI prefix 10.1109 with uppercase DOI suffix.
+conf/dac/YangLSHJ21
+# IEEE DOI prefix 10.1109, 2021.
+conf/dac/LiuXPYZYH024
+# Eight authors, all with ORCID attributes (team-size case).
+data/13/WangB26a
+# A research data record (Zenodo DOI) with a <rel> element; non-publication type.
+reference/vision/X14bd
+# An encyclopedia entry with no author element at all.

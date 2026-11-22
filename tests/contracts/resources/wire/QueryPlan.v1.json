@@ -1,0 +1,29 @@
+{
+  "recordType": "QueryPlan",
+  "schemaVersion": 1,
+  "queryId": "query:aa652261f49f44f983634979648e4adf",
+  "question": "Who has Jane Smith coauthored with between 2010 and 2024?",
+  "operations": [
+    "RESOLVE_RESEARCHER",
+    "DIRECT_COAUTHORS"
+  ],
+  "seedEntityIds": [
+    "researcher:orcid:0000-0002-1825-0097"
+  ],
+  "rankingMetric": "JOINT_PUBLICATION_COUNT",
+  "windowStartYear": 2010,
+  "windowEndYear": 2024,
+  "parameters": {
+    "limit": "10"
+  },
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "query:aa652261f49f44f983634979648e4adf"
+    ],
+    "snapshotId": null,
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": null,
+    "promptVersion": "planner-v1"
+  }
+}

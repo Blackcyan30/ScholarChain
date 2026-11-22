@@ -1,0 +1,29 @@
+{
+  "recordType": "QueryPlan",
+  "schemaVersion": 1,
+  "queryId": "query:c52c59df8f4391dfc6c11ba7275a8e1f",
+  "question": "Who are the direct coauthors of Josiah Carberry since 2015?",
+  "operations": [
+    "RESOLVE_RESEARCHER",
+    "DIRECT_COAUTHORS"
+  ],
+  "seedEntityIds": [
+    "researcher:orcid:0000-0002-1825-0097"
+  ],
+  "rankingMetric": null,
+  "windowStartYear": 2015,
+  "windowEndYear": 2026,
+  "parameters": {
+    "limit": "10"
+  },
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "query:c52c59df8f4391dfc6c11ba7275a8e1f"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": null,
+    "promptVersion": "planner-prompt-v1"
+  }
+}

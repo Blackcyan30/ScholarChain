@@ -1,0 +1,21 @@
+{
+  "recordType": "PublicationTeam",
+  "schemaVersion": 1,
+  "workId": "work:dblp:conf/kdd/SmithJ19",
+  "year": 2019,
+  "researcherIds": [
+    "researcher:orcid:0000-0002-1825-0097",
+    "researcher:sc1:7bfab329674d07185579e84ac2dcacbc"
+  ],
+  "teamSize": 2,
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "er-v1",
+    "promptVersion": null
+  }
+}

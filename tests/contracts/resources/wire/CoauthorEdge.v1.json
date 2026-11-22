@@ -1,0 +1,25 @@
+{
+  "recordType": "CoauthorEdge",
+  "schemaVersion": 1,
+  "edgeId": "coauthor:3dbeab71dfd939051bcfda80fa9b7a14",
+  "researcherA": "researcher:orcid:0000-0002-1825-0097",
+  "researcherB": "researcher:sc1:7bfab329674d07185579e84ac2dcacbc",
+  "jointPublicationCount": 1,
+  "firstCollaborationYear": 2019,
+  "lastCollaborationYear": 2019,
+  "representativeWorkIds": [
+    "work:dblp:conf/kdd/SmithJ19"
+  ],
+  "windowStartYear": 2010,
+  "windowEndYear": 2024,
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "graph-v1",
+    "promptVersion": null
+  }
+}

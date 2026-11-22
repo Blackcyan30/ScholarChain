@@ -1,0 +1,20 @@
+{
+  "recordType": "GraphNode",
+  "schemaVersion": 1,
+  "nodeId": "researcher:orcid:0000-0002-1825-0097",
+  "nodeClass": "Researcher",
+  "label": "Jane Smith",
+  "properties": {
+    "orcid": "0000-0002-1825-0097"
+  },
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "graph-v1",
+    "promptVersion": null
+  }
+}

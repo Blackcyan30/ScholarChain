@@ -1,0 +1,295 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<!DOCTYPE dblp SYSTEM "dblp-2023-06-28.dtd">
+<dblp>
+<incollection mdate="2017-07-12" key="reference/vision/X14bd" publtype="encyclopedia">
+<title>Curvedness.</title>
+<pages>159</pages>
+<year>2014</year>
+<booktitle>Computer Vision, A Reference Guide</booktitle>
+<ee>https://doi.org/10.1007/978-0-387-31439-6_100117</ee>
+<url>db/reference/vision/vision2014.html#X14bd</url>
+</incollection>
+<data mdate="2026-10-30" key="data/13/WangB26a">
+<author orcid="0000-0003-0847-1029">Zhi-Wei Wang</author>
+<author orcid="0000-0003-4790-136X">Samuel Leon Braunstein</author>
+<title>Codes for &quot;Emergent Spacetime and the Large-angle CMB Anomalies: A Derived Primordial Cutoff&quot;.</title>
+<publisher>Zenodo</publisher>
+<year>2026</year>
+<month>August</month>
+<ee type="oa">https://doi.org/10.5281/zenodo.22115603</ee>
+<stream>streams/repo/zenodo</stream>
+<rel type="versionOf" uri="https://doi.org/10.5281/zenodo.22115602" label="Version 1" sort="1"></rel>
+</data>
+<proceedings mdate="2011-11-30" key="conf/dac/2010">
+<editor>Sachin S. Sapatnekar</editor>
+<title>Proceedings of the 47th Design Automation Conference, DAC 2010, Anaheim, California, USA, July 13-18, 2010</title>
+<booktitle>DAC</booktitle>
+<publisher>ACM</publisher>
+<isbn>978-1-4503-0002-5</isbn>
+<year>2010</year>
+<ee>http://dl.acm.org/citation.cfm?id=1837274</ee>
+<url>db/conf/dac/dac2010.html</url>
+</proceedings>
+<inproceedings mdate="2025-01-19" key="conf/dac/LuoWH10">
+<author>Lijuan Luo</author>
+<author orcid="0000-0001-8274-9688">Martin D. F. Wong</author>
+<author>Wen-mei W. Hwu</author>
+<title>An effective GPU implementation of breadth-first search.</title>
+<pages>52-55</pages>
+<year>2010</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/1837274.1837289</ee>
+<ee>https://www.wikidata.org/entity/Q131119693</ee>
+<crossref>conf/dac/2010</crossref>
+<url>db/conf/dac/dac2010.html#LuoWH10</url>
+</inproceedings>
+<inproceedings mdate="2022-10-02" key="conf/dac/TheWC89">
+<author>Khe-Sing The</author>
+<author orcid="0000-0001-8274-9688">D. F. Wong 0001</author>
+<author>Jason Cong</author>
+<title>VIA Minimization by Layout Modification.</title>
+<pages>799-802</pages>
+<year>1989</year>
+<crossref>conf/dac/1989</crossref>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/74382.74533</ee>
+<url>db/conf/dac/dac89.html#TheWC89</url>
+</inproceedings>
+<inproceedings mdate="2022-01-03" key="conf/dac/LuoCH13">
+<author>Yan Luo</author>
+<author orcid="0000-0003-4475-6435">Krishnendu Chakrabarty</author>
+<author orcid="0000-0001-7348-5625">Tsung-Yi Ho</author>
+<title>Design of cyberphysical digital microfluidic biochips under completion-time uncertainties in fluidic operations.</title>
+<pages>44:1-44:7</pages>
+<year>2013</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/2463209.2488788</ee>
+<crossref>conf/dac/2013</crossref>
+<url>db/conf/dac/dac2013.html#LuoCH13</url>
+</inproceedings>
+<inproceedings mdate="2020-10-25" key="conf/dac/KeszoczeWHD14">
+<author orcid="0000-0003-2033-6153">Oliver Kesz&ouml;cze</author>
+<author orcid="0000-0002-4993-7860">Robert Wille</author>
+<author orcid="0000-0001-7348-5625">Tsung-Yi Ho</author>
+<author orcid="0000-0002-9872-1740">Rolf Drechsler</author>
+<title>Exact One-pass Synthesis of Digital Microfluidic Biochips.</title>
+<pages>142:1-142:6</pages>
+<year>2014</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/2593069.2593135</ee>
+<ee>https://www.wikidata.org/entity/Q59242276</ee>
+<crossref>conf/dac/2014</crossref>
+<url>db/conf/dac/dac2014.html#KeszoczeWHD14</url>
+</inproceedings>
+<proceedings mdate="2024-11-11" key="conf/dac/2024">
+<editor>Vivek De</editor>
+<title>Proceedings of the 61st ACM/IEEE Design Automation Conference, DAC 2024, San Francisco, CA, USA, June 23-27, 2024</title>
+<booktitle>DAC</booktitle>
+<publisher>ACM</publisher>
+<year>2024</year>
+<isbn>979-8-4007-0601-1</isbn>
+<ee>https://doi.org/10.1145/3649329</ee>
+<url>db/conf/dac/dac2024.html</url>
+</proceedings>
+<proceedings mdate="2021-11-12" key="conf/dac/2021">
+<title>58th ACM/IEEE Design Automation Conference, DAC 2021, San Francisco, CA, USA, December 5-9, 2021</title>
+<booktitle>DAC</booktitle>
+<publisher>IEEE</publisher>
+<year>2021</year>
+<isbn>978-1-6654-3274-0</isbn>
+<ee>https://doi.org/10.1109/DAC18074.2021</ee>
+<url>db/conf/dac/dac2021.html</url>
+</proceedings>
+<inproceedings mdate="2026-07-18" key="conf/dac/TsengLLHS16">
+<author orcid="0000-0003-1032-8408">Tsun-Ming Tseng</author>
+<author orcid="0000-0001-8239-2674">Mengchu Li</author>
+<author>Bing Li 0005</author>
+<author orcid="0000-0001-7348-5625">Tsung-Yi Ho</author>
+<author orcid="0000-0003-4431-7619">Ulf Schlichtmann</author>
+<title>Columba: co-layout synthesis for continuous-flow microfluidic biochips.</title>
+<pages>147:1-147:6</pages>
+<year>2016</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/2897937.2897997</ee>
+<crossref>conf/dac/2016</crossref>
+<url>db/conf/dac/dac2016.html#TsengLLHS16</url>
+</inproceedings>
+<inproceedings mdate="2019-09-25" key="conf/dac/HoCCC05">
+<author orcid="0000-0001-7348-5625">Tsung-Yi Ho</author>
+<author>Chen-Feng Chang</author>
+<author>Yao-Wen Chang</author>
+<author>Sao-Jie Chen</author>
+<title>Multilevel full-chip routing for the X-based architecture.</title>
+<pages>597-602</pages>
+<year>2005</year>
+<crossref>conf/dac/2005</crossref>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/1065579.1065734</ee>
+<url>db/conf/dac/dac2005.html#HoCCC05</url>
+</inproceedings>
+<inproceedings mdate="2022-12-07" key="conf/dac/YangLSHJ21">
+<author orcid="0000-0003-1027-6708">Kaichen Yang</author>
+<author>Xuan-Yi Lin</author>
+<author>Yixin Sun</author>
+<author orcid="0000-0001-7348-5625">Tsung-Yi Ho</author>
+<author orcid="0000-0002-8791-0597">Yier Jin</author>
+<title>3D-Adv: Black-Box Adversarial Attacks against Deep Learning Models through 3D Sensors.</title>
+<pages>547-552</pages>
+<year>2021</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1109/DAC18074.2021.9586275</ee>
+<crossref>conf/dac/2021</crossref>
+<url>db/conf/dac/dac2021.html#YangLSHJ21</url>
+</inproceedings>
+<inproceedings mdate="2018-11-06" key="conf/dac/ChangJC14">
+<author>Hua-Yu Chang</author>
+<author>Iris Hui-Ru Jiang</author>
+<author orcid="0000-0002-0564-5719">Yao-Wen Chang</author>
+<title>Functional ECO Using Metal-Configurable Gate-Array Spare Cells.</title>
+<pages>191:1-191:6</pages>
+<year>2014</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/2593069.2593145</ee>
+<crossref>conf/dac/2014</crossref>
+<url>db/conf/dac/dac2014.html#ChangJC14</url>
+</inproceedings>
+<inproceedings mdate="2026-01-15" key="conf/dac/JiHY20">
+<author>Weiqing Ji</author>
+<author orcid="0000-0001-7348-5625">Tsung-Yi Ho</author>
+<author>Hailong Yao 0002</author>
+<title>Transfer Learning-Based Microfluidic Design System for Concentration Generation&#8727;.</title>
+<pages>1-6</pages>
+<year>2020</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1109/DAC18072.2020.9218722</ee>
+<crossref>conf/dac/2020</crossref>
+<url>db/conf/dac/dac2020.html#JiHY20</url>
+</inproceedings>
+<inproceedings mdate="2022-10-02" key="conf/dac/ChenW97">
+<author>Chung-Ping Chen</author>
+<author orcid="0000-0001-8274-9688">D. F. Wong 0001</author>
+<title>Optimal Wire-Sizing Function with Fringing Capacitance Consideration.</title>
+<pages>604-607</pages>
+<year>1997</year>
+<crossref>conf/dac/1997</crossref>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/266021.266295</ee>
+<url>db/conf/dac/dac97.html#ChenW97</url>
+</inproceedings>
+<proceedings mdate="2013-05-27" key="conf/dac/2013">
+<title>The 50th Annual Design Automation Conference 2013, DAC '13, Austin, TX, USA, May 29 - June 07, 2013</title>
+<publisher>ACM</publisher>
+<booktitle>DAC</booktitle>
+<year>2013</year>
+<isbn>978-1-4503-2071-9</isbn>
+<ee>http://dl.acm.org/citation.cfm?id=2463209</ee>
+<url>db/conf/dac/dac2013.html</url>
+</proceedings>
+<proceedings mdate="2011-11-30" key="conf/dac/1989">
+<editor>Donald E. Thomas</editor>
+<title>Proceedings of the 26th ACM/IEEE Design Automation Conference, Las Vegas, Nevada, USA, June 25-29, 1989.</title>
+<booktitle>DAC</booktitle>
+<publisher>ACM Press</publisher>
+<year>1989</year>
+<url>db/conf/dac/dac89.html</url>
+<ee>http://dl.acm.org/citation.cfm?id=74382</ee>
+</proceedings>
+<inproceedings mdate="2018-11-06" key="conf/dac/ChangJC12">
+<author>Hua-Yu Chang</author>
+<author>Iris Hui-Ru Jiang</author>
+<author orcid="0000-0002-0564-5719">Yao-Wen Chang</author>
+<title>Timing ECO optimization using metal-configurable gate-array spare cells.</title>
+<pages>802-807</pages>
+<year>2012</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/2228360.2228505</ee>
+<crossref>conf/dac/2012</crossref>
+<url>db/conf/dac/dac2012.html#ChangJC12</url>
+</inproceedings>
+<inproceedings mdate="2025-10-10" key="conf/dac/LiuXPYZYH024">
+<author orcid="0000-0001-7291-3712">Hongduo Liu</author>
+<author orcid="0000-0001-5756-3494">Peng Xu 0052</author>
+<author orcid="0000-0002-1322-5642">Yuan Pu 0001</author>
+<author orcid="0000-0002-8237-377X">Lihao Yin</author>
+<author orcid="0000-0003-0310-3825">Hui-Ling Zhen</author>
+<author orcid="0000-0002-2236-8784">Mingxuan Yuan</author>
+<author orcid="0000-0001-7348-5625">Tsung-Yi Ho</author>
+<author orcid="0000-0001-6406-4810">Bei Yu 0001</author>
+<title>NeuroSelect: Learning to Select Clauses in SAT Solvers.</title>
+<pages>131:1-131:6</pages>
+<year>2024</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/3649329.3656250</ee>
+<crossref>conf/dac/2024</crossref>
+<url>db/conf/dac/dac2024.html#LiuXPYZYH024</url>
+</inproceedings>
+<inproceedings mdate="2019-09-25" key="conf/dac/TsengLHS15">
+<author orcid="0000-0003-1032-8408">Tsun-Ming Tseng</author>
+<author>Bing Li 0005</author>
+<author orcid="0000-0001-7348-5625">Tsung-Yi Ho</author>
+<author orcid="0000-0003-4431-7619">Ulf Schlichtmann</author>
+<title>Reliability-aware synthesis for flow-based microfluidic biochips by dynamic-device mapping.</title>
+<pages>141:1-141:6</pages>
+<year>2015</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/2744769.2744899</ee>
+<crossref>conf/dac/2015</crossref>
+<url>db/conf/dac/dac2015.html#TsengLHS15</url>
+</inproceedings>
+<proceedings mdate="2020-10-14" key="conf/dac/2020">
+<title>57th ACM/IEEE Design Automation Conference, DAC 2020, San Francisco, CA, USA, July 20-24, 2020</title>
+<booktitle>DAC</booktitle>
+<publisher>IEEE</publisher>
+<year>2020</year>
+<isbn>978-1-7281-1085-1</isbn>
+<ee>https://ieeexplore.ieee.org/xpl/conhome/9211868/proceeding</ee>
+<url>db/conf/dac/dac2020.html</url>
+</proceedings>
+<proceedings mdate="2018-11-06" key="conf/dac/2016">
+<title>Proceedings of the 53rd Annual Design Automation Conference, DAC 2016, Austin, TX, USA, June 5-9, 2016</title>
+<booktitle>DAC</booktitle>
+<publisher>ACM</publisher>
+<year>2016</year>
+<isbn>978-1-4503-4236-0</isbn>
+<ee>https://doi.org/10.1145/2897937</ee>
+<url>db/conf/dac/dac2016.html</url>
+</proceedings>
+<proceedings mdate="2019-10-16" key="conf/dac/2018">
+<title>Proceedings of the 55th Annual Design Automation Conference, DAC 2018, San Francisco, CA, USA, June 24-29, 2018</title>
+<publisher>ACM</publisher>
+<booktitle>DAC</booktitle>
+<year>2018</year>
+<isbn>978-1-5386-4114-9</isbn>
+<ee>http://dl.acm.org/citation.cfm?id=3195970</ee>
+<ee>https://ieeexplore.ieee.org/xpl/conhome/8430031/proceeding</ee>
+<url>db/conf/dac/dac2018.html</url>
+</proceedings>
+<inproceedings mdate="2022-10-02" key="conf/dac/WongS89">
+<author orcid="0000-0001-8274-9688">D. F. Wong 0001</author>
+<author>P. S. Sakhamuri</author>
+<title>Efficient Floorplan Area Optimization.</title>
+<pages>586-589</pages>
+<year>1989</year>
+<crossref>conf/dac/1989</crossref>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/74382.74481</ee>
+<url>db/conf/dac/dac89.html#WongS89</url>
+</inproceedings>
+<inproceedings mdate="2026-07-18" key="conf/dac/TsengLFMAHS18">
+<author orcid="0000-0003-1032-8408">Tsun-Ming Tseng</author>
+<author orcid="0000-0001-8239-2674">Mengchu Li</author>
+<author>Daniel Nestor Freitas</author>
+<author>Amy Mongersun</author>
+<author>Ismail Emre Araci</author>
+<author orcid="0000-0001-7348-5625">Tsung-Yi Ho</author>
+<author orcid="0000-0003-4431-7619">Ulf Schlichtmann</author>
+<title>Columba S: a scalable co-layout design automation tool for microfluidic large-scale integration.</title>
+<pages>163:1-163:6</pages>
+<year>2018</year>
+<booktitle>DAC</booktitle>
+<ee>https://doi.org/10.1145/3195970.3196011</ee>
+<ee>https://doi.org/10.1109/DAC.2018.8465905</ee>
+<crossref>conf/dac/2018</crossref>
+<url>db/conf/dac/dac2018.html#TsengLFMAHS18</url>
+</inproceedings>
+</dblp>

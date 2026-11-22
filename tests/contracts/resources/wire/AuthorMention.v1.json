@@ -1,0 +1,25 @@
+{
+  "recordType": "AuthorMention",
+  "schemaVersion": 1,
+  "mentionId": "mention:a3a3da103257511ef9c565be30b5cd48",
+  "workId": "work:dblp:conf/kdd/SmithJ19",
+  "position": 0,
+  "rawName": "Jane Smith",
+  "normalizedName": "jane smith",
+  "orcid": "0000-0002-1825-0097",
+  "dblpPersonKey": "homepages/12/3456",
+  "openAlexAuthorId": null,
+  "institutionIds": [
+    "institution:sc1:d564ebb590412b6471fa6cae7f690236"
+  ],
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "dblp-ingest-v1",
+    "promptVersion": null
+  }
+}

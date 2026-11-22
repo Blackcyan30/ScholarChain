@@ -1,0 +1,4 @@
+# Raw fetch caches and full-corpus downloads never enter git (dataset-engineer iron law 3).
+.work/
+*.part
+__pycache__/

@@ -1,0 +1,17 @@
+{
+  "recordType": "Venue",
+  "schemaVersion": 1,
+  "venueId": "venue:dblp:conf/kdd",
+  "name": "Knowledge Discovery and Data Mining",
+  "acronym": "KDD",
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "dblp-ingest-v1",
+    "promptVersion": null
+  }
+}

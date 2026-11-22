@@ -1,0 +1,1044 @@
+<?xml version='1.0' encoding='utf-8'?>
+<record:record xmlns:activities="http://www.orcid.org/ns/activities" xmlns:common="http://www.orcid.org/ns/common" xmlns:employment="http://www.orcid.org/ns/employment" xmlns:external-identifier="http://www.orcid.org/ns/external-identifier" xmlns:other-name="http://www.orcid.org/ns/other-name" xmlns:person="http://www.orcid.org/ns/person" xmlns:personal-details="http://www.orcid.org/ns/personal-details" xmlns:record="http://www.orcid.org/ns/record" xmlns:work="http://www.orcid.org/ns/work" path="/0000-0001-7348-5625">
+  <!-- ScholarChain sample. Source: https://pub.orcid.org/v3.0/0000-0001-7348-5625/record retrieved 2026-11-21T04:32:56Z, CC0 1.0. Pruned for data minimisation: removed history, preferences, person/{biography,emails,addresses,keywords,researcher-urls}, activities/{educations,qualifications,invited-positions,distinctions,memberships,services,fundings,peer-reviews,research-resources}, employment {department-name,role-title,url,external-ids}; kept 13 of 480 work groups (those with a sample DOI plus the first 3 others). -->
+  <common:orcid-identifier>
+    <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+    <common:path>0000-0001-7348-5625</common:path>
+    <common:host>orcid.org</common:host>
+  </common:orcid-identifier>
+  <person:person path="/0000-0001-7348-5625/person">
+    <common:last-modified-date>2023-10-03T07:01:36.820Z</common:last-modified-date>
+    <person:name visibility="public" path="0000-0001-7348-5625">
+      <common:created-date>2017-10-10T03:54:32.388Z</common:created-date>
+      <common:last-modified-date>2017-10-10T03:54:32.607Z</common:last-modified-date>
+      <personal-details:given-names>Tsung-Yi</personal-details:given-names>
+      <personal-details:family-name>Ho</personal-details:family-name>
+    </person:name>
+    <other-name:other-names path="/0000-0001-7348-5625/other-names" />
+    <external-identifier:external-identifiers path="/0000-0001-7348-5625/external-identifiers" />
+  </person:person>
+  <activities:activities-summary path="/0000-0001-7348-5625/activities">
+    <common:last-modified-date>2026-11-12T22:01:23.516Z</common:last-modified-date>
+    <activities:employments path="/0000-0001-7348-5625/employments">
+      <common:last-modified-date>2026-09-20T03:12:14.713Z</common:last-modified-date>
+      <activities:affiliation-group>
+        <common:last-modified-date>2026-09-20T03:12:14.713Z</common:last-modified-date>
+        <common:external-ids />
+        <employment:employment-summary put-code="15778113" display-index="1" path="/0000-0001-7348-5625/employment/15778113" visibility="public">
+          <common:created-date>2021-09-10T09:53:41.831Z</common:created-date>
+          <common:last-modified-date>2026-09-20T03:12:14.713Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <common:start-date>
+            <common:year>2021</common:year>
+            <common:month>08</common:month>
+            <common:day>02</common:day>
+          </common:start-date>
+          <common:organization>
+            <common:name>Chinese University of Hong Kong</common:name>
+            <common:address>
+              <common:city>Shatin</common:city>
+              <common:country>HK</common:country>
+            </common:address>
+          </common:organization>
+        </employment:employment-summary>
+      </activities:affiliation-group>
+      <activities:affiliation-group>
+        <common:last-modified-date>2023-10-03T07:01:26.110Z</common:last-modified-date>
+        <common:external-ids />
+        <employment:employment-summary put-code="5168232" display-index="1" path="/0000-0001-7348-5625/employment/5168232" visibility="public">
+          <common:created-date>2018-01-07T07:31:42.101Z</common:created-date>
+          <common:last-modified-date>2023-10-03T07:01:26.110Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <common:start-date>
+            <common:year>2015</common:year>
+            <common:month>08</common:month>
+            <common:day>01</common:day>
+          </common:start-date>
+          <common:end-date>
+            <common:year>2023</common:year>
+            <common:month>07</common:month>
+            <common:day>31</common:day>
+          </common:end-date>
+          <common:organization>
+            <common:name>National Tsing Hua University</common:name>
+            <common:address>
+              <common:city>Hsinchu</common:city>
+              <common:country>TW</common:country>
+            </common:address>
+            <common:disambiguated-organization>
+              <common:disambiguated-organization-identifier>34881</common:disambiguated-organization-identifier>
+              <common:disambiguation-source>RINGGOLD</common:disambiguation-source>
+            </common:disambiguated-organization>
+          </common:organization>
+        </employment:employment-summary>
+      </activities:affiliation-group>
+    </activities:employments>
+    <activities:works path="/0000-0001-7348-5625/works">
+      <common:last-modified-date>2026-11-12T22:01:23.516Z</common:last-modified-date>
+      <activities:group>
+        <common:last-modified-date>2026-06-12T14:23:13.270Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/3773087</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/3773087</common:external-id-normalized>
+            <common:external-id-url>https://doi.org/10.1145/3773087</common:external-id-url>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="195389824" path="/0000-0001-7348-5625/work/195389824" visibility="public" display-index="1">
+          <common:created-date>2025-10-28T14:17:09.614Z</common:created-date>
+          <common:last-modified-date>2026-06-12T14:23:13.270Z</common:last-modified-date>
+          <common:source>
+            <common:source-client-id>
+              <common:uri>https://orcid.org/client/0000-0001-9884-1913</common:uri>
+              <common:path>0000-0001-9884-1913</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-client-id>
+            <common:source-name>Crossref</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>ConfiBench: Automatic Testbench Generation with Confidence-Based Scenario Mask and Testbench Ensemble using LLMs for HDL Design</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/3773087</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/3773087</common:external-id-normalized>
+              <common:external-id-url>https://doi.org/10.1145/3773087</common:external-id-url>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/3773087</common:url>
+          <work:type>journal-article</work:type>
+          <common:publication-date>
+            <common:year>2026</common:year>
+            <common:month>11</common:month>
+            <common:day>30</common:day>
+          </common:publication-date>
+          <work:journal-title>ACM Transactions on Design Automation of Electronic Systems</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2026-06-14T09:10:39.259Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/3801558</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/3801558</common:external-id-normalized>
+            <common:external-id-url>https://doi.org/10.1145/3801558</common:external-id-url>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="210018248" path="/0000-0001-7348-5625/work/210018248" visibility="public" display-index="1">
+          <common:created-date>2026-03-28T20:46:00.168Z</common:created-date>
+          <common:last-modified-date>2026-06-14T09:10:39.259Z</common:last-modified-date>
+          <common:source>
+            <common:source-client-id>
+              <common:uri>https://orcid.org/client/0000-0001-9884-1913</common:uri>
+              <common:path>0000-0001-9884-1913</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-client-id>
+            <common:source-name>Crossref</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>FuILT-S: Full Chip ILT With Unified Boundary Healing and SRAF Co-Optimization</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/3801558</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/3801558</common:external-id-normalized>
+              <common:external-id-url>https://doi.org/10.1145/3801558</common:external-id-url>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/3801558</common:url>
+          <work:type>journal-article</work:type>
+          <common:publication-date>
+            <common:year>2026</common:year>
+            <common:month>11</common:month>
+            <common:day>30</common:day>
+          </common:publication-date>
+          <work:journal-title>ACM Transactions on Design Automation of Electronic Systems</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2026-10-27T22:55:56.185Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1109/TCAD.2026.3693628</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1109/tcad.2026.3693628</common:external-id-normalized>
+            <common:external-id-url>https://doi.org/10.1109/TCAD.2026.3693628</common:external-id-url>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="214706085" path="/0000-0001-7348-5625/work/214706085" visibility="public" display-index="1">
+          <common:created-date>2026-05-14T23:28:34.835Z</common:created-date>
+          <common:last-modified-date>2026-10-27T22:55:56.185Z</common:last-modified-date>
+          <common:source>
+            <common:source-client-id>
+              <common:uri>https://orcid.org/client/0000-0001-9884-1913</common:uri>
+              <common:path>0000-0001-9884-1913</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-client-id>
+            <common:source-name>Crossref</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>QDP: Worst Case Fidelity-Aware Qubit Mapping and Routing Using Dynamic Programming</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1109/TCAD.2026.3693628</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1109/tcad.2026.3693628</common:external-id-normalized>
+              <common:external-id-url>https://doi.org/10.1109/TCAD.2026.3693628</common:external-id-url>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1109/TCAD.2026.3693628</common:url>
+          <work:type>journal-article</work:type>
+          <common:publication-date>
+            <common:year>2026</common:year>
+            <common:month>11</common:month>
+          </common:publication-date>
+          <work:journal-title>IEEE Transactions on Computer-Aided Design of Integrated Circuits and Systems</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2024-11-07T20:51:57.852Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/3649329.3656250</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/3649329.3656250</common:external-id-normalized>
+            <common:external-id-url>https://doi.org/10.1145/3649329.3656250</common:external-id-url>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="171209532" path="/0000-0001-7348-5625/work/171209532" visibility="public" display-index="1">
+          <common:created-date>2024-11-07T20:51:57.852Z</common:created-date>
+          <common:last-modified-date>2024-11-07T20:51:57.852Z</common:last-modified-date>
+          <common:source>
+            <common:source-client-id>
+              <common:uri>https://orcid.org/client/0000-0001-9884-1913</common:uri>
+              <common:path>0000-0001-9884-1913</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-client-id>
+            <common:source-name>Crossref</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>NeuroSelect: Learning to Select Clauses in SAT Solvers</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/3649329.3656250</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/3649329.3656250</common:external-id-normalized>
+              <common:external-id-url>https://doi.org/10.1145/3649329.3656250</common:external-id-url>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/3649329.3656250</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2024</common:year>
+            <common:month>06</common:month>
+            <common:day>23</common:day>
+          </common:publication-date>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2022-10-13T06:30:06.043Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1109/DAC18074.2021.9586275</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1109/dac18074.2021.9586275</common:external-id-normalized>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="120674030" path="/0000-0001-7348-5625/work/120674030" visibility="public" display-index="1">
+          <common:created-date>2022-10-13T06:30:06.043Z</common:created-date>
+          <common:last-modified-date>2022-10-13T06:30:06.043Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>3D-Adv: Black-Box Adversarial Attacks against Deep Learning Models
+               through 3D Sensors</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1109/DAC18074.2021.9586275</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1109/dac18074.2021.9586275</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1109/DAC18074.2021.9586275</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2021</common:year>
+          </common:publication-date>
+          <work:journal-title>58th ACM/IEEE Design Automation Conference, DAC 2021, San Francisco,
+               CA, USA, December 5-9, 2021</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2022-10-13T06:30:06.930Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1109/DAC18072.2020.9218722</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1109/dac18072.2020.9218722</common:external-id-normalized>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="88298250" path="/0000-0001-7348-5625/work/88298250" visibility="public" display-index="1">
+          <common:created-date>2021-02-08T03:24:47.036Z</common:created-date>
+          <common:last-modified-date>2021-02-08T03:24:47.036Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Transfer Learning-Based Microfluidic Design System for Concentration
+               Generation\(_*\)</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1109/DAC18072.2020.9218722</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1109/dac18072.2020.9218722</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1109/DAC18072.2020.9218722</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2020</common:year>
+          </common:publication-date>
+          <work:journal-title>57th ACM/IEEE Design Automation Conference, DAC 2020, San Francisco,
+               CA, USA, July 20-24, 2020</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="120674139" path="/0000-0001-7348-5625/work/120674139" visibility="public" display-index="1">
+          <common:created-date>2022-10-13T06:30:06.930Z</common:created-date>
+          <common:last-modified-date>2022-10-13T06:30:06.930Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Transfer Learning-Based Microfluidic Design System for Concentration
+               Generation\(_*\)</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1109/DAC18072.2020.9218722</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1109/dac18072.2020.9218722</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1109/DAC18072.2020.9218722</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2020</common:year>
+          </common:publication-date>
+          <work:journal-title>57th ACM/IEEE Design Automation Conference, DAC 2020, San Francisco,
+               CA, USA, July 20-24, 2020</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2022-10-13T06:30:06.750Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/3195970.3196011</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/3195970.3196011</common:external-id-normalized>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="55579827" path="/0000-0001-7348-5625/work/55579827" visibility="public" display-index="1">
+          <common:created-date>2019-03-22T07:23:44.920Z</common:created-date>
+          <common:last-modified-date>2019-03-22T07:23:44.920Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Columba S: a scalable co-layout design automation tool for microfluidic
+               large-scale integration</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/3195970.3196011</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/3195970.3196011</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/3195970.3196011</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2018</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 55th Annual Design Automation Conference, DAC
+               2018, San Francisco, CA, USA, June 24-29, 2018</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="88298294" path="/0000-0001-7348-5625/work/88298294" visibility="public" display-index="1">
+          <common:created-date>2021-02-08T03:24:50.388Z</common:created-date>
+          <common:last-modified-date>2021-02-08T03:24:50.388Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Columba S: a scalable co-layout design automation tool for microfluidic
+               large-scale integration</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/3195970.3196011</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/3195970.3196011</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/3195970.3196011</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2018</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 55th Annual Design Automation Conference, DAC
+               2018, San Francisco, CA, USA, June 24-29, 2018</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="120674119" path="/0000-0001-7348-5625/work/120674119" visibility="public" display-index="1">
+          <common:created-date>2022-10-13T06:30:06.750Z</common:created-date>
+          <common:last-modified-date>2022-10-13T06:30:06.750Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Columba S: a scalable co-layout design automation tool for microfluidic
+               large-scale integration</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/3195970.3196011</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/3195970.3196011</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/3195970.3196011</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2018</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 55th Annual Design Automation Conference, DAC
+               2018, San Francisco, CA, USA, June 24-29, 2018</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2022-10-13T06:30:07.896Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/2897937.2897997</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/2897937.2897997</common:external-id-normalized>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="55579886" path="/0000-0001-7348-5625/work/55579886" visibility="public" display-index="1">
+          <common:created-date>2019-03-22T07:23:51.789Z</common:created-date>
+          <common:last-modified-date>2019-03-22T07:23:51.789Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Columba: co-layout synthesis for continuous-flow microfluidic biochips</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2897937.2897997</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2897937.2897997</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2897937.2897997</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2016</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 53rd Annual Design Automation Conference, DAC
+               2016, Austin, TX, USA, June 5-9, 2016</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="88298348" path="/0000-0001-7348-5625/work/88298348" visibility="public" display-index="1">
+          <common:created-date>2021-02-08T03:24:53.860Z</common:created-date>
+          <common:last-modified-date>2021-02-08T03:24:53.860Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Columba: co-layout synthesis for continuous-flow microfluidic biochips</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2897937.2897997</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2897937.2897997</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2897937.2897997</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2016</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 53rd Annual Design Automation Conference, DAC
+               2016, Austin, TX, USA, June 5-9, 2016</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="120674267" path="/0000-0001-7348-5625/work/120674267" visibility="public" display-index="1">
+          <common:created-date>2022-10-13T06:30:07.896Z</common:created-date>
+          <common:last-modified-date>2022-10-13T06:30:07.896Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Columba: co-layout synthesis for continuous-flow microfluidic biochips</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2897937.2897997</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2897937.2897997</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2897937.2897997</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2016</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 53rd Annual Design Automation Conference, DAC
+               2016, Austin, TX, USA, June 5-9, 2016</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2019-03-22T07:24:06.364Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/2897937</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/2897937</common:external-id-normalized>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="55580035" path="/0000-0001-7348-5625/work/55580035" visibility="public" display-index="1">
+          <common:created-date>2019-03-22T07:24:06.364Z</common:created-date>
+          <common:last-modified-date>2019-03-22T07:24:06.364Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Proceedings of the 53rd Annual Design Automation Conference, DAC
+               2016, Austin, TX, USA, June 5-9, 2016</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>isbn</common:external-id-type>
+              <common:external-id-value>978-1-4503-4236-0</common:external-id-value>
+              <common:external-id-normalized transient="true">9781450342360</common:external-id-normalized>
+              <common:external-id-relationship>part-of</common:external-id-relationship>
+            </common:external-id>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2897937</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2897937</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2897937</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2016</common:year>
+          </common:publication-date>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2022-10-13T06:30:07.849Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/2744769.2744899</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/2744769.2744899</common:external-id-normalized>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="55579907" path="/0000-0001-7348-5625/work/55579907" visibility="public" display-index="1">
+          <common:created-date>2019-03-22T07:23:54.686Z</common:created-date>
+          <common:last-modified-date>2019-03-22T07:23:54.686Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Reliability-aware synthesis for flow-based microfluidic biochips by
+               dynamic-device mapping</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2744769.2744899</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2744769.2744899</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2744769.2744899</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2015</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 52nd Annual Design Automation Conference, San Francisco,
+               CA, USA, June 7-11, 2015</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="88298365" path="/0000-0001-7348-5625/work/88298365" visibility="public" display-index="1">
+          <common:created-date>2021-02-08T03:24:54.751Z</common:created-date>
+          <common:last-modified-date>2021-02-08T03:24:54.751Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Reliability-aware synthesis for flow-based microfluidic biochips by
+               dynamic-device mapping</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2744769.2744899</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2744769.2744899</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2744769.2744899</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2015</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 52nd Annual Design Automation Conference, San Francisco,
+               CA, USA, June 7-11, 2015</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="120674261" path="/0000-0001-7348-5625/work/120674261" visibility="public" display-index="1">
+          <common:created-date>2022-10-13T06:30:07.849Z</common:created-date>
+          <common:last-modified-date>2022-10-13T06:30:07.849Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Reliability-aware synthesis for flow-based microfluidic biochips by
+               dynamic-device mapping</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2744769.2744899</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2744769.2744899</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2744769.2744899</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2015</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 52nd Annual Design Automation Conference, San Francisco,
+               CA, USA, June 7-11, 2015</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2022-10-13T06:30:06.296Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/2593069.2593135</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/2593069.2593135</common:external-id-normalized>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="55579933" path="/0000-0001-7348-5625/work/55579933" visibility="public" display-index="1">
+          <common:created-date>2019-03-22T07:23:57.224Z</common:created-date>
+          <common:last-modified-date>2019-03-22T07:23:57.224Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Exact One-pass Synthesis of Digital Microfluidic Biochips</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2593069.2593135</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2593069.2593135</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2593069.2593135</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2014</common:year>
+          </common:publication-date>
+          <work:journal-title>The 51st Annual Design Automation Conference 2014, DAC '14, San
+               Francisco, CA, USA, June 1-5, 2014</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="88298396" path="/0000-0001-7348-5625/work/88298396" visibility="public" display-index="1">
+          <common:created-date>2021-02-08T03:24:56.216Z</common:created-date>
+          <common:last-modified-date>2021-02-08T03:24:56.216Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Exact One-pass Synthesis of Digital Microfluidic Biochips</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2593069.2593135</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2593069.2593135</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2593069.2593135</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2014</common:year>
+          </common:publication-date>
+          <work:journal-title>The 51st Annual Design Automation Conference 2014, DAC '14, San
+               Francisco, CA, USA, June 1-5, 2014</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="120674060" path="/0000-0001-7348-5625/work/120674060" visibility="public" display-index="1">
+          <common:created-date>2022-10-13T06:30:06.296Z</common:created-date>
+          <common:last-modified-date>2022-10-13T06:30:06.296Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Exact One-pass Synthesis of Digital Microfluidic Biochips</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2593069.2593135</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2593069.2593135</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2593069.2593135</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2014</common:year>
+          </common:publication-date>
+          <work:journal-title>The 51st Annual Design Automation Conference 2014, DAC '14, San
+               Francisco, CA, USA, June 1-5, 2014</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2022-10-13T06:30:07.518Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/2463209.2488788</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/2463209.2488788</common:external-id-normalized>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="55579956" path="/0000-0001-7348-5625/work/55579956" visibility="public" display-index="1">
+          <common:created-date>2019-03-22T07:23:59.330Z</common:created-date>
+          <common:last-modified-date>2019-03-22T07:23:59.330Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Design of cyberphysical digital microfluidic biochips under completion-time
+               uncertainties in fluidic operations</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2463209.2488788</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2463209.2488788</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2463209.2488788</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2013</common:year>
+          </common:publication-date>
+          <work:journal-title>The 50th Annual Design Automation Conference 2013, DAC '13, Austin,
+               TX, USA, May 29 - June 07, 2013</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="88298419" path="/0000-0001-7348-5625/work/88298419" visibility="public" display-index="1">
+          <common:created-date>2021-02-08T03:24:56.933Z</common:created-date>
+          <common:last-modified-date>2021-02-08T03:24:56.933Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Design of cyberphysical digital microfluidic biochips under completion-time
+               uncertainties in fluidic operations</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2463209.2488788</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2463209.2488788</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2463209.2488788</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2013</common:year>
+          </common:publication-date>
+          <work:journal-title>The 50th Annual Design Automation Conference 2013, DAC '13, Austin,
+               TX, USA, May 29 - June 07, 2013</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="120674214" path="/0000-0001-7348-5625/work/120674214" visibility="public" display-index="1">
+          <common:created-date>2022-10-13T06:30:07.518Z</common:created-date>
+          <common:last-modified-date>2022-10-13T06:30:07.518Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Design of cyberphysical digital microfluidic biochips under completion-time
+               uncertainties in fluidic operations</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/2463209.2488788</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/2463209.2488788</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/2463209.2488788</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2013</common:year>
+          </common:publication-date>
+          <work:journal-title>The 50th Annual Design Automation Conference 2013, DAC '13, Austin,
+               TX, USA, May 29 - June 07, 2013</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+      <activities:group>
+        <common:last-modified-date>2022-10-13T06:30:06.840Z</common:last-modified-date>
+        <common:external-ids>
+          <common:external-id>
+            <common:external-id-type>doi</common:external-id-type>
+            <common:external-id-value>10.1145/1065579.1065734</common:external-id-value>
+            <common:external-id-normalized transient="true">10.1145/1065579.1065734</common:external-id-normalized>
+            <common:external-id-relationship>self</common:external-id-relationship>
+          </common:external-id>
+        </common:external-ids>
+        <work:work-summary put-code="55580012" path="/0000-0001-7348-5625/work/55580012" visibility="public" display-index="1">
+          <common:created-date>2019-03-22T07:24:04.304Z</common:created-date>
+          <common:last-modified-date>2019-03-22T07:24:04.304Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Multilevel full-chip routing for the X-based architecture</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/1065579.1065734</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/1065579.1065734</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/1065579.1065734</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2005</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 42nd Design Automation Conference, DAC 2005,
+               San Diego, CA, USA, June 13-17, 2005</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="88298475" path="/0000-0001-7348-5625/work/88298475" visibility="public" display-index="1">
+          <common:created-date>2021-02-08T03:24:58.610Z</common:created-date>
+          <common:last-modified-date>2021-02-08T03:24:58.610Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Multilevel full-chip routing for the X-based architecture</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/1065579.1065734</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/1065579.1065734</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/1065579.1065734</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2005</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 42nd Design Automation Conference, DAC 2005,
+               San Diego, CA, USA, June 13-17, 2005</work:journal-title>
+        </work:work-summary>
+        <work:work-summary put-code="120674130" path="/0000-0001-7348-5625/work/120674130" visibility="public" display-index="1">
+          <common:created-date>2022-10-13T06:30:06.840Z</common:created-date>
+          <common:last-modified-date>2022-10-13T06:30:06.840Z</common:last-modified-date>
+          <common:source>
+            <common:source-orcid>
+              <common:uri>https://orcid.org/0000-0001-7348-5625</common:uri>
+              <common:path>0000-0001-7348-5625</common:path>
+              <common:host>orcid.org</common:host>
+            </common:source-orcid>
+            <common:source-name>Tsung-Yi Ho</common:source-name>
+          </common:source>
+          <work:title>
+            <common:title>Multilevel full-chip routing for the X-based architecture</common:title>
+          </work:title>
+          <common:external-ids>
+            <common:external-id>
+              <common:external-id-type>doi</common:external-id-type>
+              <common:external-id-value>10.1145/1065579.1065734</common:external-id-value>
+              <common:external-id-normalized transient="true">10.1145/1065579.1065734</common:external-id-normalized>
+              <common:external-id-relationship>self</common:external-id-relationship>
+            </common:external-id>
+          </common:external-ids>
+          <common:url>https://doi.org/10.1145/1065579.1065734</common:url>
+          <work:type>conference-paper</work:type>
+          <common:publication-date>
+            <common:year>2005</common:year>
+          </common:publication-date>
+          <work:journal-title>Proceedings of the 42nd Design Automation Conference, DAC 2005,
+               San Diego, CA, USA, June 13-17, 2005</work:journal-title>
+        </work:work-summary>
+      </activities:group>
+    </activities:works>
+  </activities:activities-summary>
+</record:record>

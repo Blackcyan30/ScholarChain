@@ -1,0 +1,29 @@
+{
+  "recordType": "EvidenceItem",
+  "schemaVersion": 1,
+  "evidenceId": "evidence:4dfafd79585fb48cfa69375d82a72601",
+  "evidenceType": "GRAPH_PATH",
+  "workId": null,
+  "subjectIds": [
+    "researcher:orcid:0000-0002-1825-0097",
+    "researcher:sc1:780ed6f4b0f3df6b9390e18ed5f98b4a"
+  ],
+  "sourceUri": "neptune://graph/coauthored-with",
+  "chunkId": null,
+  "graphPath": [
+    "researcher:orcid:0000-0002-1825-0097",
+    "researcher:sc1:780ed6f4b0f3df6b9390e18ed5f98b4a"
+  ],
+  "score": 0.842,
+  "text": "Josiah Carberry coauthored 2 works with Renee Doe between 2019 and 2021.",
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "edge:e952ba63df4f141bd8b6b48f45718c6d"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "fusion-v1",
+    "promptVersion": null
+  }
+}

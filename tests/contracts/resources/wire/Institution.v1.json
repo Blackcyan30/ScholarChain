@@ -1,0 +1,18 @@
+{
+  "recordType": "Institution",
+  "schemaVersion": 1,
+  "institutionId": "institution:sc1:d564ebb590412b6471fa6cae7f690236",
+  "name": "Harvard University",
+  "rorId": null,
+  "countryCode": "US",
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "er-v1",
+    "promptVersion": null
+  }
+}

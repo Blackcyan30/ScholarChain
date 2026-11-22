@@ -1,0 +1,30 @@
+{
+  "recordType": "MatchDecision",
+  "schemaVersion": 1,
+  "sourceId": "mention:d1825ca15076170f1c93c253e4521eda",
+  "targetId": "researcher:sc1:780ed6f4b0f3df6b9390e18ed5f98b4a",
+  "features": {
+    "nameSimilarity": 0.91,
+    "coauthorOverlap": 0.5
+  },
+  "rulesFired": [
+    "dblp-person-key-exact"
+  ],
+  "decision": "ACCEPTED",
+  "confidence": 0.99,
+  "reasonCodes": [
+    "EXACT_DBLP_PERSON_KEY"
+  ],
+  "modelId": null,
+  "decidedAt": "2026-11-20T12:00:00Z",
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "mention:d1825ca15076170f1c93c253e4521eda"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "er-v1",
+    "promptVersion": null
+  }
+}

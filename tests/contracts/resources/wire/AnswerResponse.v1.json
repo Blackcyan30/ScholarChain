@@ -1,0 +1,42 @@
+{
+  "recordType": "AnswerResponse",
+  "schemaVersion": 1,
+  "queryId": "query:aa652261f49f44f983634979648e4adf",
+  "answer": "Jane Smith coauthored with José Müller in 2019.",
+  "claims": [
+    {
+      "claimId": "claim:fc39cfbd44e39d44925bd902bda2c8c5",
+      "text": "Jane Smith coauthored with José Müller in 2019.",
+      "evidenceIds": [
+        "evidence:101aab932ecb0012826b14108787f4fc"
+      ],
+      "verificationStatus": "VERIFIED",
+      "uncertainty": null,
+      "provenance": {
+        "sourceType": "SCHOLARCHAIN",
+        "sourceRecordIds": [
+          "evidence:101aab932ecb0012826b14108787f4fc"
+        ],
+        "snapshotId": null,
+        "runId": "run:535233386a6df95447b5b963f725c981",
+        "policyVersion": null,
+        "promptVersion": "verifier-v1"
+      }
+    }
+  ],
+  "evidenceIds": [
+    "evidence:101aab932ecb0012826b14108787f4fc"
+  ],
+  "abstained": false,
+  "uncertainty": "One joint publication in the window.",
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "query:aa652261f49f44f983634979648e4adf"
+    ],
+    "snapshotId": null,
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": null,
+    "promptVersion": "synthesis-v1"
+  }
+}

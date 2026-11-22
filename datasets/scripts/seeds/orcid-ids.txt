@@ -1,0 +1,8 @@
+# ORCID iDs whose public records seed the ORCID and OpenAlex author samples.
+# Each iD appears as an orcid attribute on DBLP records listed in dblp-keys.txt.
+0000-0001-7348-5625
+# Tsung-Yi Ho (DBLP name form "Tsung-Yi Ho").
+0000-0002-0564-5719
+# Yao-Wen Chang (DBLP name form "Yao-Wen Chang").
+0000-0001-8274-9688
+# Martin D. F. Wong (DBLP name forms "D. F. Wong 0001" and "Martin D. F. Wong").

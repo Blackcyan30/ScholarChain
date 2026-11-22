@@ -1,0 +1,18 @@
+{
+  "recordType": "CoauthorPairCandidate",
+  "schemaVersion": 1,
+  "researcherA": "researcher:orcid:0000-0002-1825-0097",
+  "researcherB": "researcher:sc1:780ed6f4b0f3df6b9390e18ed5f98b4a",
+  "workId": "work:dblp:conf/example/DoeR19",
+  "year": 2019,
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "work:dblp:conf/example/DoeR19"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "pairs-v1",
+    "promptVersion": null
+  }
+}

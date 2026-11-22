@@ -1,0 +1,17 @@
+{
+  "recordType": "RunManifest",
+  "schemaVersion": 1,
+  "runId": "run:866b57475e14f1b8ca5dec038a049749",
+  "jobName": "hadoop-parse-dblp",
+  "codeVersion": "git:3c00e13",
+  "configVersion": 1,
+  "configDigest": "sha256:fc97427692c441cb47c16a4c52ed9ea1aa9f4160ee2e852a3a6bf9d922b5099a",
+  "attempt": 1,
+  "inputSnapshotIds": [
+    "snapshot:dblp:2026-11-01"
+  ],
+  "inputRunIds": [],
+  "parameters": {
+    "subset": "sample"
+  }
+}

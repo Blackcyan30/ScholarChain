@@ -1,0 +1,31 @@
+{
+  "recordType": "ResearcherMetrics",
+  "schemaVersion": 1,
+  "researcherId": "researcher:orcid:0000-0002-1825-0097",
+  "publicationCount": 1,
+  "distinctCoauthorCount": 1,
+  "totalCoauthorOccurrences": 1,
+  "averageCoauthorsPerPaper": 1.0,
+  "maximumCoauthorsOnOnePaper": 1,
+  "maximumTeamWorkIds": [
+    "work:dblp:conf/kdd/SmithJ19"
+  ],
+  "weightedDegree": 1.0,
+  "componentId": "component-0001",
+  "componentSize": 2,
+  "communityId": "community-0007",
+  "bridgeScore": 0.25,
+  "coreness": 1,
+  "windowStartYear": 2010,
+  "windowEndYear": 2024,
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "graph-v1",
+    "promptVersion": null
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "recordType": "GraphEdge",
+  "schemaVersion": 1,
+  "edgeId": "edge:73e7174866bf835396c50f03d3502700",
+  "fromId": "researcher:orcid:0000-0002-1825-0097",
+  "edgeType": "AUTHORED",
+  "toId": "work:dblp:conf/kdd/SmithJ19",
+  "properties": {
+    "position": "0"
+  },
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "graph-v1",
+    "promptVersion": null
+  }
+}

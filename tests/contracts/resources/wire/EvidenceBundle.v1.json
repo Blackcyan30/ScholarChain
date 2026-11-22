@@ -1,0 +1,46 @@
+{
+  "recordType": "EvidenceBundle",
+  "schemaVersion": 1,
+  "bundleId": "bundle:90a83bbb95cfe16644e7fac23a61f895",
+  "queryId": "query:aa652261f49f44f983634979648e4adf",
+  "items": [
+    {
+      "evidenceId": "evidence:101aab932ecb0012826b14108787f4fc",
+      "evidenceType": "GRAPH_PATH",
+      "workId": null,
+      "subjectIds": [
+        "researcher:orcid:0000-0002-1825-0097",
+        "researcher:sc1:7bfab329674d07185579e84ac2dcacbc"
+      ],
+      "sourceUri": "graph://coauthor-path/coauthor:3dbeab71dfd939051bcfda80fa9b7a14",
+      "chunkId": null,
+      "graphPath": [
+        "researcher:orcid:0000-0002-1825-0097",
+        "work:dblp:conf/kdd/SmithJ19",
+        "researcher:sc1:7bfab329674d07185579e84ac2dcacbc"
+      ],
+      "score": 0.92,
+      "text": null,
+      "provenance": {
+        "sourceType": "SCHOLARCHAIN",
+        "sourceRecordIds": [
+          "coauthor:3dbeab71dfd939051bcfda80fa9b7a14"
+        ],
+        "snapshotId": null,
+        "runId": "run:535233386a6df95447b5b963f725c981",
+        "policyVersion": "graph-v1",
+        "promptVersion": null
+      }
+    }
+  ],
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "query:aa652261f49f44f983634979648e4adf"
+    ],
+    "snapshotId": null,
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "fusion-v1",
+    "promptVersion": null
+  }
+}

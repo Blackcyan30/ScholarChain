@@ -5,6 +5,8 @@ _tc_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-${(%):-%x}}")" && pwd)"
 . "$_tc_dir/versions.env"
 export SCHOLARCHAIN_TOOLS="${SCHOLARCHAIN_TOOLS:-$HOME/.local/share/scholarchain-tools}"
 export JAVA_HOME="$SCHOLARCHAIN_TOOLS/jdk-$JDK_VERSION"
+# The macOS Corretto tarball keeps the JDK under Contents/Home.
+[ "$(uname -s)" = Darwin ] && JAVA_HOME="$JAVA_HOME/Contents/Home"
 case ":$PATH:" in
   *":$JAVA_HOME/bin:"*) ;;
   *) export PATH="$JAVA_HOME/bin:$HOME/.local/bin:$PATH" ;;

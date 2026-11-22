@@ -20,20 +20,12 @@ Every statement links to the evidence that backs it.
 | Phase | State | Evidence |
 |---|---|---|
 | 01 agent factory | done, ratified and committed | `docs/agent-runs/phase-01/` |
-| 02 build | technical disposition complete; human gate pending | See below |
+| 02 build | complete, accepted at e243a81 | `docs/agent-runs/phase-02/` |
+| 03 contracts, config, manifests | in progress | `docs/agent-runs/phase-03/` |
 
-Round 3 returned REQUEST_CHANGES with two major and three minor findings.
-Round 2 finding 1 is partially closed, and findings 2 and 3 are closed.
-[Round 3 report](docs/agent-runs/phase-02/review-03-report.md) and
+Phase 02 was accepted by the human gate in `docs/agent-runs/phase-02/`.
+The Sol/Terra/Luna model amendment is approved and in force.
 [Phase 02 report](docs/agent-runs/phase-02/phase-report.md).
-The human accepted findings 1 and 3 as-is and approved the model amendment for
-finding 2 in chat.
-Findings 4 and 5 were repaired and approved in scoped reviews.
-Normal sbt verification exited 0 at 11:41:23 CST with Java 17, sbt 1.13.1,
-Scala 3.3.9 and 10 project test runs.
-The standalone regression and all four build-contract scenarios passed earlier.
-Phase 02 closure awaits the human gate record and commit.
-Scoped review evidence is recorded in [repair 03](docs/agent-runs/phase-02/repair-03.md).
 
 ## Decisions, phase 1 (factory)
 
@@ -103,6 +95,23 @@ Each decision names its evidence.
   Terraform CLI is deferred to phase 12 and is not installed.
 - Routing decision: the ratified ownership map beats the work order, so empty roots were
   created by each owner, not by build-engineer (`run-log.md`, notes).
+
+## Decisions, phase 3 (contracts)
+
+- Human decisions of 2026-11-21 (evidence: `docs/agent-runs/phase-03/`):
+  - Six dataset questions resolved; the decisions are in `resolved_questions` of
+    `datasets/dataset-manifest.yaml` (`step-05c-dataset-engineer-report.md`).
+  - The wire number rule is strict: integral Int, Long of magnitude at most 2^53-1,
+    finite Double, true or false, no string for a number.
+    It is enforced by `scholarchain.core.wire.StrictJson`, which every core record
+    uses (`modules/core/MODULE.md`, `review-fairness-01.md`).
+  - The Mac is the build host.
+- Typesafe Config 1.4.10 is the HOCON library, in `core` only
+  (`step-07-dependency-updater-report.md`).
+- Large dataset fetches run only in the cloud, to S3, under SCHOLARCHAIN_CLOUD_JOB=1;
+  the local cap is 100 MiB (`step-05c-dataset-engineer-report.md`).
+- Pending ratification: the P03-F1 factory amendment
+  (`factory-amendment-followup-report.md`).
 
 ## Open decisions
 

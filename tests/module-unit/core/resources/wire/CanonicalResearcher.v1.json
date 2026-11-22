@@ -1,0 +1,28 @@
+{
+  "recordType": "CanonicalResearcher",
+  "schemaVersion": 1,
+  "researcherId": "researcher:orcid:0000-0002-1825-0097",
+  "displayName": "Josiah Carberry",
+  "normalizedName": "josiah carberry",
+  "orcid": "0000-0002-1825-0097",
+  "dblpPersonKeys": [],
+  "openAlexAuthorIds": [
+    "A1000000001"
+  ],
+  "mentionIds": [
+    "mention:4693acc9ea2ae0ff3ee3016c57851853"
+  ],
+  "institutionIds": [
+    "institution:ror:05abcde12"
+  ],
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "mention:4693acc9ea2ae0ff3ee3016c57851853"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "er-v1",
+    "promptVersion": null
+  }
+}

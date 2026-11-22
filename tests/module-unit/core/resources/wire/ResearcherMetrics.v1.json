@@ -1,0 +1,32 @@
+{
+  "recordType": "ResearcherMetrics",
+  "schemaVersion": 1,
+  "researcherId": "researcher:orcid:0000-0002-1825-0097",
+  "publicationCount": 2,
+  "distinctCoauthorCount": 1,
+  "totalCoauthorOccurrences": 2,
+  "averageCoauthorsPerPaper": 1,
+  "maximumCoauthorsOnOnePaper": 1,
+  "maximumTeamWorkIds": [
+    "work:dblp:conf/example/DoeR19",
+    "work:dblp:journals/example/RoeD21"
+  ],
+  "weightedDegree": 2,
+  "componentId": "cc-1",
+  "componentSize": 2,
+  "communityId": "community-17",
+  "bridgeScore": 0.25,
+  "coreness": 1,
+  "windowStartYear": 2015,
+  "windowEndYear": 2026,
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "coauthor:6bd61c0e955965379cc1d40a2a7be586"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "graph-v1",
+    "promptVersion": null
+  }
+}

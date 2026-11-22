@@ -1,0 +1,24 @@
+{
+  "recordType": "GraphEdge",
+  "schemaVersion": 1,
+  "edgeId": "edge:e952ba63df4f141bd8b6b48f45718c6d",
+  "fromId": "researcher:orcid:0000-0002-1825-0097",
+  "edgeType": "COAUTHORED_WITH",
+  "toId": "researcher:sc1:780ed6f4b0f3df6b9390e18ed5f98b4a",
+  "properties": {
+    "jointPublicationCount": "2",
+    "firstCollaborationYear": "2019",
+    "lastCollaborationYear": "2021",
+    "coauthorEdgeId": "coauthor:6bd61c0e955965379cc1d40a2a7be586"
+  },
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "coauthor:6bd61c0e955965379cc1d40a2a7be586"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "graph-v1",
+    "promptVersion": null
+  }
+}

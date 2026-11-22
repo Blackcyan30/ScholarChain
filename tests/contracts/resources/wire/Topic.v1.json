@@ -1,0 +1,18 @@
+{
+  "recordType": "Topic",
+  "schemaVersion": 1,
+  "topicId": "topic:sc1:28a0c0abdfc45afbaf122f770719d9cc",
+  "label": "Graph Mining",
+  "normalizedLabel": "graph mining",
+  "parentTopicId": "topic:openalex:T10064",
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "er-v1",
+    "promptVersion": null
+  }
+}

@@ -3,13 +3,21 @@
 Machine tools only.
 Library versions live in `project/Versions.scala`, MCP server versions in `.mcp.json`.
 The pins are stated once in `versions.env`; this file gives the reason for each.
-Platform: Linux x86_64, user space only, no sudo, no system package manager.
+Platforms: linux-x64 and darwin-arm64 (macOS), user space only, no sudo, no system
+package manager.
+Linux x86_64 was the only platform until 2026-11-20.
+The human then said the Linux server blackpanther is out of service for the foreseeable
+future and that the project must build and run on their Mac too, "that was never the
+intention", so the toolchain now also supports macOS arm64.
+`install.sh` picks the platform from `uname -s` and `uname -m` and stops on any other.
 
 ## Use
 
 - `bash toolchain/install.sh` installs or verifies everything and is safe to rerun.
 - `source toolchain/env.sh` sets `JAVA_HOME` and `PATH` for the current shell.
   No shell rc file is edited; add that line to your own rc if you want it permanent.
+- On macOS the Corretto tarball keeps the JDK under `Contents/Home`, so `JAVA_HOME` ends
+  in `jdk-17.0.21.1.2/Contents/Home` there; `env.sh` handles it.
 - Tools live under `~/.local/share/scholarchain-tools/`.
   `sbt` and `scalafmt` are symlinked into `~/.local/bin`.
 
@@ -57,7 +65,28 @@ For a reproducible install and build, unset these in the shell that runs the too
 | sbt launcher | 1.13.1 | `4a20e36c...4083be` | `sbt --script-version` |
 | scalafmt CLI (native) | 3.11.5 | `4a29c365...fae290` | `scalafmt --version` |
 
-Full checksums are in `versions.env`.
+Full checksums are in `versions.env`, one per platform where the download differs.
+The table shows the linux-x64 checksums; the darwin-arm64 ones follow.
+
+| Tool | darwin-arm64 asset | Checksum (sha256) |
+|---|---|---|
+| JDK, Amazon Corretto | `amazon-corretto-17.0.21.1.2-macosx-aarch64.tar.gz` | `111f7438...d855b60` |
+| scalafmt CLI (native) | `scalafmt-aarch64-apple-darwin.zip` | `8ccd72f8...0483d5d` |
+| terraform-mcp-server | `terraform-mcp-server_1.4.1_darwin_arm64.zip` | `10e6d49e...c17f1b` |
+
+- macOS checksums: Corretto's is the SHA-256 on the Corretto 17 GitHub release notes for
+  17.0.21.1.2 (the tarball row, not the pkg); the download matched it.
+  scalafmt's is the digest GitHub publishes for the release asset, and the download
+  matched it.
+  HashiCorp's is from the published `terraform-mcp-server_1.4.1_SHA256SUMS`, and the
+  download matched it.
+  No checksum was computed from a download alone.
+- The sbt tgz is platform independent; one URL and checksum serve both platforms.
+- scalafmt on macOS is the native arm64 zip holding one binary; the pin stays 3.11.5.
+- terraform-mcp-server is installed by `install.sh` on darwin-arm64 into
+  `~/.local/bin`, because the terraform MCP server in `.mcp.json` failed there with
+  ENOENT.
+  On linux-x64 it stays verify-only (phase 1 install).
 
 - JDK: the Corretto checksum is the one Amazon publishes on its release page; the
   download matched it.
@@ -90,6 +119,12 @@ Full checksums are in `versions.env`.
 | Claude Code | 2.1.329 | `claude --version`: `2.1.329 (Claude Code)` |
 | Codex | 0.171.0 | `codex --version`: `codex-cli 0.171.0` |
 
+- On macOS the uv, uvx, AWS CLI, Claude Code and Codex copies come from the user's own
+  installs (Homebrew and vendor installers), not from this repository.
+  Version drift there is a warning in `install.sh`, not a failure.
+  Observed on 2026-11-20: uv and uvx 0.9.14 (Homebrew), AWS CLI 2.32.21, Claude Code
+  2.1.323, Codex 0.171.0 (matches).
+  The human decides whether to align them; this role does not upgrade them.
 - uv and uvx start the `aws-api` and `aws-docs` MCP servers.
 - terraform-mcp-server is pinned to 1.4.1 by `docs/agents.md` section 5.
 - The AWS CLI is for the human and for the gated deploy scripts.
@@ -105,6 +140,22 @@ Full checksums are in `versions.env`.
 
 Terraform has no pin and no checksum yet.
 Both are chosen and recorded in this ledger in phase 12, when the tool is needed.
+
+## Verification
+
+Each row records one platform's observed output.
+
+| Platform | Date | Command | Output |
+|---|---|---|---|
+| linux-x64 | phase 1 and 2 | history | rows were recorded in the phase 1 and 2 reports |
+| darwin-arm64 | 2026-11-20 | `java -version` | `openjdk version "17.0.21.1" 2026-11-17 LTS` |
+| darwin-arm64 | 2026-11-20 | `sbt --version` | `sbt version in this project: 1.13.1`, `sbt runner version: 1.13.1` |
+| darwin-arm64 | 2026-11-20 | `scalafmt --version` | `scalafmt 3.11.5` |
+| darwin-arm64 | 2026-11-20 | `terraform-mcp-server --version` | `Version: 1.4.1` |
+
+The darwin-arm64 rows ran in one zsh shell after `source toolchain/env.sh`, with `sbt`
+run from the repository root.
+The linux-x64 install path was edited and not rerun in this change.
 
 ## Mismatches with other files
 

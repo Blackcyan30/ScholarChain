@@ -1,0 +1,28 @@
+{
+  "recordType": "CanonicalResearcher",
+  "schemaVersion": 1,
+  "researcherId": "researcher:orcid:0000-0002-1825-0097",
+  "displayName": "Jane Smith",
+  "normalizedName": "jane smith",
+  "orcid": "0000-0002-1825-0097",
+  "dblpPersonKeys": [
+    "homepages/12/3456"
+  ],
+  "openAlexAuthorIds": [],
+  "mentionIds": [
+    "mention:a3a3da103257511ef9c565be30b5cd48"
+  ],
+  "institutionIds": [
+    "institution:sc1:d564ebb590412b6471fa6cae7f690236"
+  ],
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "er-v1",
+    "promptVersion": null
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "authoredEdge": "edge:73e7174866bf835396c50f03d3502700",
+  "bundle": "bundle:90a83bbb95cfe16644e7fac23a61f895",
+  "chunk": "chunk:54087da2f2df7a9bff42ac3b2ba20cca",
+  "claim": "claim:fc39cfbd44e39d44925bd902bda2c8c5",
+  "claimTextHash": "sha256:11b940806052058a46667fd4c9e654288a87d46c5ac62c5619db73e32b883e87",
+  "coauthorEdge": "coauthor:3dbeab71dfd939051bcfda80fa9b7a14",
+  "configDigest": "sha256:ffda487cf2ea99409d8f7db30e74a5ca9f565098d831a94c1739f1c5febf6708",
+  "evidence": "evidence:101aab932ecb0012826b14108787f4fc",
+  "institution": "institution:sc1:d564ebb590412b6471fa6cae7f690236",
+  "mention0": "mention:a3a3da103257511ef9c565be30b5cd48",
+  "mention1": "mention:c5abaab6e4490b0561a847df07ca3b1c",
+  "query": "query:aa652261f49f44f983634979648e4adf",
+  "researcherB": "researcher:sc1:7bfab329674d07185579e84ac2dcacbc",
+  "runId": "run:535233386a6df95447b5b963f725c981",
+  "scWork": "work:sc1:4c9452523b6c759a6a5dc5868c70bebe",
+  "scWorkNoYear": "work:sc1:db135a0aa8f30808e3872ecdd11568e1",
+  "topic": "topic:sc1:28a0c0abdfc45afbaf122f770719d9cc"
+}
