@@ -26,6 +26,15 @@ reports, which name `gpt-6.1-terra` medium.
 | P05-M5B evidence, documentation-engineer | 15:14:04 | [report][m5b-review], COMPLETE |
 | P05-T4+T5 repair, entity engineer | 15:19:37 | [addendum][batch-fix], COMPLETE |
 | Review 06, code-reviewer | not reported | [review](review-06-report.md), APPROVE |
+| P05-M5B milestone, documentation-engineer | 15:24:05 | [report][m5b-final], COMPLETE |
+| P05-T6, test-engineer | 15:33:10 | [report][t6], COMPLETE |
+| Review 07, code-reviewer | not reported | [review](review-07-report.md), REQUEST_CHANGES |
+| Review 08, code-reviewer | not reported | [review](review-08-report.md), REQUEST_CHANGES |
+| P05-T6 repair, test-engineer | 15:37:12 | [addendum][t6-fix], COMPLETE |
+| P05-T7 repair, entity-resolution-engineer | 15:43:05 | [report][t7], COMPLETE |
+| Review 09, code-reviewer | not reported | [review](review-09-report.md), REQUEST_CHANGES |
+| P05-T7 isolation, entity-resolution-engineer | 15:49:18 | [addendum][t7-fix], COMPLETE |
+| Review 10, code-reviewer | not reported | [review](review-10-report.md), APPROVE |
 
 The [analysis][analysis] is a recommendation pending runtime proof.
 Read its build invocation with the [correction][spark-fix].
@@ -47,3 +56,8 @@ The repair [addendum][batch-fix] supersedes the original API and publication det
 [batch-fix]: 20261122T151937Z-entity-resolution-engineer-P05-T4+T5-addendum.md
 [m5b]: 20261122T151206Z-documentation-engineer-P05-M5B.md
 [m5b-review]: 20261122T151404Z-documentation-engineer-P05-M5B.md
+[m5b-final]: 20261122T152405Z-documentation-engineer-P05-M5B.md
+[t6]: 20261122T153310Z-test-engineer-P05-T6.md
+[t6-fix]: 20261122T153712Z-test-engineer-P05-T6-addendum.md
+[t7]: 20261122T154305Z-entity-resolution-engineer-P05-T7.md
+[t7-fix]: 20261122T154918Z-entity-resolution-engineer-P05-T7-addendum.md

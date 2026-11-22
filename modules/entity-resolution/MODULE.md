@@ -72,6 +72,11 @@ Enabling adjudication without an adjudicator returns an error.
 ordered candidate inputs; `reviewQueue` selects unresolved and conflict decisions.
 Conflicts take precedence over merges, and unresolved exact claims over scored results.
 Only identifiers embedded in bound author mentions are used for researcher matching.
+`SubjectEvidence.identifiers` accepts work assertions only.
+Embedded author identifiers remain supported on validated author slots.
+Both CLI readers reconcile complete J06 candidate directories against run counters.
+Explicit part files and completed zero-row candidate inputs remain supported.
+Bare J06 job directories are rejected under P05-B7 isolation.
 `ResolutionBatchMain` publishes outcome partitions, predictions, review queue, run
 manifest and summary independently of gold cohort selection.
 `GoldCandidatesMain` separately selects a cohort of 100 pairs per entity kind and
@@ -112,7 +117,7 @@ Hadoop-local J04 envelopes lack a shared core contract for direct batch consumpt
 
 ## Known issues
 
-P05-B1 and P05-B3 are recorded in [Track 1 status](../../STATUS.md#parked).
+P05-B1, P05-B3 and P05-B7 are recorded in [Track 1 status](../../STATUS.md#parked).
 Unapproved profile and mention exact evidence remains parked under P04-B6 to P04-B8.
 
 ## Dependencies

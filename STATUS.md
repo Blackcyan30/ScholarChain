@@ -48,18 +48,19 @@
     Test exact n*(n-1)/2 counts for teams of 1, 2, 3, larger, and above threshold.
     Phase 6 Spark preserves exact jointPublicationCount and separately adds and
     documents per-paper 1/(n-1) fractional weight for communities and bridges.
+    Phase 6 verifies hand-checked counts and weights.
     P04-T12's supported repair was approved at `12b40d4`.
   - D4: Repair only blocker or major spec-gate, graded-requirement, correctness,
     provenance, idempotency, or security findings.
-    Report minor findings and nits for phase 11; re-review the repair scope for
-    regressions and park a second occurrence.
+    Report minor findings and nits for phase 11; re-review open blocker and major
+    findings and repair-scope regressions only, and park a second occurrence.
   - D5: From the next task, merge coherent remaining group tasks by owner, with
     around four jobs or components at most per order, preserving every task ID.
     Each merged order gets its own `sbt check`, fresh code-reviewer and commit.
     Keep repairs in the same task and owner, without new lettered repair tasks.
     Allow one addendum per report; put later evidence in the next task report.
     Work orders cite earlier reports by path without restating them.
-    Committed work remains and dispatched P04-T7 finishes as-is.
+    Committed work remains and already dispatched work finishes as-is.
 - Phase 4:
   - 4B (done): T4 test-engineer, normalizer agreement; T5 J01; T5a dataset-engineer,
     Q-DBLP-4; T6 J07 and J08; T6a domain-engineer, v2 records; T6b hadoop-engineer,
@@ -86,9 +87,10 @@
     Spark's analysis is a recommendation pending runtime proof.
   - 5B supported scope is done at `56be269`, approved in
     [review 06](docs/agent-runs/phase-05/review-06-report.md).
-  - 5C next: P05-T6 test-engineer, black-box tests; P05-T7 code-reviewer, review, gate.
-  - P05-M5B notes and evidence are uncommitted pending checkpoint review.
-    Previously parked Hadoop and core files remain uncommitted; see `git status --short`.
+  - 5C supported scope is approved in [review 10](docs/agent-runs/phase-05/review-10-report.md)
+    and committed at `1ef9eda`.
+    Human ratification is pending and the full gates remain incomplete.
+  - Previously parked Hadoop and core files remain uncommitted; see `git status --short`.
 - Carried items it owns:
   - Nine dataset questions stay unresolved in the manifest.
   - Spark Scala 2.12 vs 2.13 for EMR 7.x: analysis in P05-T1, settled in phase 6,
@@ -124,6 +126,19 @@
 
 ### Parked
 
+- P05-B7, entity-resolution-engineer: bare J06 job-directory input is set aside.
+  The repeated CLI data-drop risk is in
+  [review 09](docs/agent-runs/phase-05/review-09-report.md).
+  Validated `/candidates` directories and explicit files remain supported.
+  Isolation rejects bare directories in both CLIs, as [review 10](docs/agent-runs/phase-05/review-10-report.md)
+  records.
+  Unpark after implementing complete job-directory input and independent review.
+- P05-B6, factory-engineer: the historical report edit was denied and remains untouched.
+  Source and checkpoint evidence are separate; unpark through authorized guard review.
+  Verbatim denial:
+  ```text
+  docs/agent-runs/inbox/20261122T152405Z-documentation-engineer-P05-M5B.md is append-only for documentation-engineer: write a new file, never edit or delete an existing one.
+  ```
 - P05-B4, entity-resolution-engineer: live model adapter and validation are pending.
   Local batch made zero model calls; unpark after live-model authorization and setup.
   Evidence: [review 06](docs/agent-runs/phase-05/review-06-report.md).
@@ -234,6 +249,9 @@
   This repeated finding is parked under D4.
   Raw uncompressed XML remains in scope; compressed bytes under aliases and the full
   phase gate are parked pending content validation and a real reader regression.
+
+[Phase 4 and 5 gate packet](docs/agent-runs/phase-05/gate-packet.md)
+GATE: WAITING FOR HUMAN
 
 ## Track 2
 
