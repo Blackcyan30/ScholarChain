@@ -55,13 +55,21 @@
     provenance, idempotency, or security findings.
     Report minor findings and nits for phase 11; re-review the repair scope for
     regressions and park a second occurrence.
+  - D5: From the next task, merge coherent remaining group tasks by owner, with
+    around four jobs or components at most per order, preserving every task ID.
+    Each merged order gets its own `sbt check`, fresh code-reviewer and commit.
+    Keep repairs in the same task and owner, without new lettered repair tasks.
+    Allow one addendum per report; put later evidence in the next task report.
+    Work orders cite earlier reports by path without restating them.
+    Committed work remains and dispatched P04-T7 finishes as-is.
 - Phase 4:
   - 4B (done): T4 test-engineer, normalizer agreement; T5 J01; T5a dataset-engineer,
     Q-DBLP-4; T6 J07 and J08; T6a domain-engineer, v2 records; T6b hadoop-engineer,
     J07 and J08 to v2; T6c test-engineer, version-aware contracts; T6d hadoop-engineer,
     flaky test.
-  - 4C: all hadoop-engineer: T7 J02 source normalize; T8 J03 and J04 exact IDs;
-    T9 J05 and J06 blocking; T10 J09 export and local driver.
+  - 4C: all hadoop-engineer: T7 J02 source normalize is dispatched;
+    next P04-T8+T9 covers J03 and J04 exact IDs and J05 and J06 blocking;
+    T10 J09 export and local driver.
   - 4D: T11 test-engineer, adversarial tests; T12 code-reviewer, review.
 - Phase 5:
   - 5A: P05-T1 spark-engineer, Spark and Scala analysis; P05-T2 and P05-T3
