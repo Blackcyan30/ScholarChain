@@ -84,9 +84,11 @@
   - 5A supported scope is done: P05-T1 `e3b8cbd`, P05-T2+T3 `ac0c387`.
     See the [run log](docs/agent-runs/phase-05/run-log.md) and parks below.
     Spark's analysis is a recommendation pending runtime proof.
-  - 5B next: merged P05-T4+T5 entity-resolution-engineer, adjudication, batch
-    outputs and evaluation harness.
-  - 5C: P05-T6 test-engineer, black-box tests; P05-T7 code-reviewer, review, gate.
+  - 5B supported scope is done at `56be269`, approved in
+    [review 06](docs/agent-runs/phase-05/review-06-report.md).
+  - 5C next: P05-T6 test-engineer, black-box tests; P05-T7 code-reviewer, review, gate.
+  - P05-M5B notes and evidence are uncommitted pending checkpoint review.
+    Previously parked Hadoop and core files remain uncommitted; see `git status --short`.
 - Carried items it owns:
   - Nine dataset questions stay unresolved in the manifest.
   - Spark Scala 2.12 vs 2.13 for EMR 7.x: analysis in P05-T1, settled in phase 6,
@@ -122,6 +124,13 @@
 
 ### Parked
 
+- P05-B4, entity-resolution-engineer: live model adapter and validation are pending.
+  Local batch made zero model calls; unpark after live-model authorization and setup.
+  Evidence: [review 06](docs/agent-runs/phase-05/review-06-report.md).
+- P05-B5, human: label the 200 genuine gold pairs, all currently null.
+  Actual quality metrics are unavailable until labeling; fixture metrics are test-only.
+  Unpark with human labels, then run independent evaluation.
+  Evidence: [review 06](docs/agent-runs/phase-05/review-06-report.md).
 - P05-B1, domain-engineer: J04's `SubjectIndexEntry` and `ExactPairConflict`
   envelopes are Hadoop-local and lack a shared core contract.
   Direct batch consumption and conflict-only pair enumeration are set aside.
