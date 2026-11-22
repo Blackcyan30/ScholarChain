@@ -14,8 +14,8 @@ Pipeline stages exchange data only through these versioned contracts on S3.
 - Base config: `modules/core/src/main/resources/scholarchain/scholarchain-v1.conf`.
 - `modules/core/src/main/java/.gitkeep` is the only placeholder left.
 - Unit-test root: `tests/module-unit/core/` (never `src/test`).
-- Frozen wire examples: `tests/module-unit/core/resources/wire/<RecordType>.v1.json`,
-  24 files.
+- Frozen wire examples: `tests/module-unit/core/resources/wire/<RecordType>.v<N>.json`,
+  26 files (24 at v1, plus `PublicationTeam.v2.json` and `CoauthorPairCandidate.v2.json`).
 
 ## Public API
 
@@ -94,9 +94,13 @@ T8 (work order P03-T8b) changed the HOCON parser, `loadFromProcess`, the DBLP ke
   - `AuthorshipRecord(researcherId, workId, mentionId, position: Int,
     year: Option[Int], matchConfidence: Double, provenance)`
   - `PublicationTeam(workId, year: Option[Int], researcherIds: Vector[String],
-    teamSize: Int, provenance)`
+    mentionIds: Vector[String], positions: Vector[Int], teamSize: Int, provenance)`
+    (schema v2, P04-T6a; `mentionIds` and `positions` are parallel to `researcherIds`
+    and name each researcher's first mention; positions ascend in author order)
   - `CoauthorPairCandidate(researcherA, researcherB, workId, year: Option[Int],
-    provenance)`
+    mentionIdA, positionA: Int, mentionIdB, positionB: Int, provenance)`
+    (schema v2, P04-T6a; the mention and position of each endpoint follow that
+    endpoint after `canonicalPair`)
   - `CoauthorEdge(edgeId, researcherA, researcherB, jointPublicationCount: Long,
     firstCollaborationYear: Int, lastCollaborationYear: Int,
     representativeWorkIds: Vector[String], windowStartYear: Int,
@@ -269,7 +273,7 @@ Files: `PipelineEnums.scala`, `PipelineRecords.scala`.
 - `final case class RecordCodec[T](recordType: String, schemaVersion: Int,
   supportedVersions: Set[Int])(using val rw: ReadWriter[T])`.
   - Its companion object holds the 21 givens, found without imports.
-  - `RecordCodec.V1 = Set(1)`.
+  - `RecordCodec.V1 = Set(1)`, `RecordCodec.V2 = Set(2)`.
 - `enum WireError`, with `message`:
   - `MalformedJson(detail)`
   - `NotAnObject`
@@ -530,7 +534,21 @@ This is `RunManifest.configDigest`.
 
 ### Schema versions
 
-- All 24 record types are at schema version 1, and readers accept {1}.
+- 22 record types are at schema version 1, and readers accept {1}.
+- `PublicationTeam` and `CoauthorPairCandidate` are at schema version 2 (P04-T6a),
+  and their readers accept only {2}: a v1 line fails with
+  `UnsupportedSchemaVersion(recordType, 1, Set(2))`.
+  A v1 pair carries no mention or position, so none can be derived.
+- v2 wire order: `PublicationTeam` recordType, schemaVersion, workId, year,
+  researcherIds, mentionIds, positions, teamSize, provenance;
+  `CoauthorPairCandidate` recordType, schemaVersion, researcherA, researcherB, workId,
+  year, mentionIdA, positionA, mentionIdB, positionB, provenance.
+- The validator checks, for a team, that `mentionIds` are mention IDs and distinct,
+  that both vectors have the size of `researcherIds`, and that positions are
+  non-negative and strictly ascending.
+- The v1 frozen examples stay (`PublicationTeam.v1.json`,
+  `CoauthorPairCandidate.v1.json`) next to the v2 ones; `tests/contracts` reads the
+  fixture of the version the codec declares (`wireTextAt`, `historyFixtures`).
 - The top-level JSON is one flat object.
   It starts with `"recordType"` (string) and `"schemaVersion"` (integer), followed by
   the fields in declaration order.
@@ -559,6 +577,13 @@ This is `RunManifest.configDigest`.
   `sbt check` was green with 90 core tests (after repair round 3) and 314 contract tests.
 - P04-T1 added `MatchCandidate`, `ExactIdentifierKey` and `RejectRecord` at schema v1
   (24 frozen wire files); `sbt check` is green with 99 core tests and 314 contract tests.
+
+- P04-T6a moved `CoauthorPairCandidate` and `PublicationTeam` to schema v2 (typed
+  mention IDs and positions; the spec wants the author position on every pair).
+  P04-T6c made the contract fixtures version-aware.
+  At P04-T6d `sbt check` was green with 103 core tests and 708 contract tests.
+- `PublicationTeam` no longer needs positions packed into provenance
+  (`<position>:<mentionId>`); J07 and J08 switched to v2 in P04-T6b.
 
 ## Not done
 

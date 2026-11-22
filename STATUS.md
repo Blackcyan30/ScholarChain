@@ -31,16 +31,19 @@
 - Done means and checks of every task live in
   [phase 4](docs/agent-runs/phase-04/prompt.md) (section 3) and
   [phase 5](docs/agent-runs/phase-05/prompt.md) (section 2).
-- Group 4A is done: plan 4670fae, P04-T1 79ccb65, P04-T3 1b9ba71, P04-T2 a73f4a2
-  ([run log](docs/agent-runs/phase-04/run-log.md)).
-  `sbt check` passed at P04-T1: core 99 tests, contracts 314.
-- Next group: 4B, with P04-T4 (test-engineer) running.
+- Groups 4A and 4B are done ([run log](docs/agent-runs/phase-04/run-log.md)).
+  4A: plan 4670fae, T1 79ccb65, T3 1b9ba71, T2 a73f4a2.
+  4B: T4 974d810, T5 ab8ccda, T5a 86d055a, T6 5343202, T6a-T6c be44900, T6d 507ef84.
+  Last `sbt check` (T6d): hadoop 55 tests, core 103, contracts 708.
+- Next group: 4C, with P04-T7 (hadoop-engineer) running.
 - Phase 4:
-  - 4B: P04-T4 test-engineer, normalizer agreement test; P04-T5 hadoop-engineer, J01
-    DBLP extract; P04-T6 hadoop-engineer, J07 and J08 team and pairs.
-  - 4C: all hadoop-engineer: P04-T7 J02 source normalize; P04-T8 J03 and J04 exact
-    IDs; P04-T9 J05 and J06 blocking; P04-T10 J09 export and local driver.
-  - 4D: P04-T11 test-engineer, adversarial tests; P04-T12 code-reviewer, review.
+  - 4B (done): T4 test-engineer, normalizer agreement; T5 J01; T5a dataset-engineer,
+    Q-DBLP-4; T6 J07 and J08; T6a domain-engineer, v2 records; T6b hadoop-engineer,
+    J07 and J08 to v2; T6c test-engineer, version-aware contracts; T6d hadoop-engineer,
+    flaky test.
+  - 4C: all hadoop-engineer: T7 J02 source normalize; T8 J03 and J04 exact IDs;
+    T9 J05 and J06 blocking; T10 J09 export and local driver.
+  - 4D: T11 test-engineer, adversarial tests; T12 code-reviewer, review.
 - Phase 5:
   - 5A: P05-T1 spark-engineer, Spark and Scala analysis; P05-T2 and P05-T3
     entity-resolution-engineer, exact rules, features and scoring.
@@ -48,24 +51,30 @@
     and evaluation harness.
   - 5C: P05-T6 test-engineer, black-box tests; P05-T7 code-reviewer, review, gate.
 - Carried items it owns:
-  - Cross-language test that the core and Python normalizers agree: P04-T4.
-  - Nine dataset questions stay unresolved in the manifest; Q-DBLP-4: P04-T5.
+  - Nine dataset questions stay unresolved in the manifest.
   - Spark Scala 2.12 vs 2.13 for EMR 7.x: analysis in P05-T1, settled in phase 6,
     cheapest correct first, with cost sign-off.
 - Open items:
-  - build-engineer wrote `tests/module-unit/hadoop/LocalMapReduceSmokeSuite.scala`
-    outside its territory; it is left uncommitted for hadoop-engineer to adopt or
-    replace in P04-T5.
+  - Full DBLP input must be decompressed before J01, as `.gz` is refused
+    (infra-engineer, phase 12 or 13).
+  - J01 does not read `www` person records, so `dblp_person_key` needs a reader later
+    (Q-DBLP-2).
+  - The J01 job-level split test uses 1500 and 301 byte splits; split sizes 1-600 are
+    covered by the record reader suite.
+  - Phase 5: DBLP's disambiguated author names (homonym suffix such as " 0001") are a
+    candidate exact identity rule for P05-T2.
+    Today an author with no ORCID is its own provisional researcher on each paper.
+  - Two hook denials in P04-T4 (an awk count; `rm` of /tmp/p04t4probe, still there)
+    are known guard false positives (factory follow-up).
   - slf4j NOP warning on the hadoop test classpath (minor, build-engineer).
 
 ### Shared changes
 
-- The P04-F1 amendment line in the shared top was updated (committed at 3310852).
-- The manifest carried item moved out of the shared top into this section.
-- P04-T1 (79ccb65): `modules/core` records `MatchCandidate`, `ExactIdentifierKey` and
-  `RejectRecord`; additive edits to Wire, Validation and StableIds plus two new files.
-- P04-T2 (a73f4a2): `build.sbt` adds Test-scope `hadoop-client-runtime` to `hadoop`.
-- P04-T3 (1b9ba71): `datasets/` manifest wording and `linkage_keys.py` ASCII-only fold.
+- Earlier groups: see [status history](docs/agent-runs/phase-04/status-history.md).
+- P04-T5a (86d055a): `datasets/` manifest, Q-DBLP-4 moved to resolved.
+- P04-T6a (be44900): `modules/core` records `CoauthorPairCandidate` and
+  `PublicationTeam` at schema v2, plus a version-aware fixture lookup in
+  `tests/contracts`.
 
 ### Parked
 
