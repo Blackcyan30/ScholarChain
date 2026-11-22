@@ -69,8 +69,9 @@
     flaky test.
   - 4C: hadoop-engineer: P04-T7 J02 is paused, with uncommitted files named in
     [its report](docs/agent-runs/inbox/20261122T114831Z-hadoop-engineer-P04-T7.md).
-    P04-T10a H1 is in progress; its core prerequisite is commit `2a7e626`.
-    Independent J03-J06 and J09/local driver implementation remains open.
+    P04-T10a H1 is complete at `e9344bc`: 501 authors yielded 125,250 pairs.
+    P04-T8+T9 is in progress on independent v1 work/mention and MatchCandidate paths.
+    Independent J09/local driver implementation remains open.
     Only the J02-dependent full pipeline run is parked, and J02 is excluded from
     independent evidence until reviewed.
   - 4D: T11 test-engineer, adversarial tests; T12 code-reviewer, review.
@@ -145,6 +146,17 @@
   [review 05](docs/agent-runs/phase-04/review-05-report.md).
   The denied diagnostic is set aside with no retry.
   Unpark through human review or an authorized read-only invocation.
+- P04-B6, domain-engineer: inconsistent provenance can bypass ORCID relationship
+  validation, as shown in [review 07](docs/agent-runs/phase-04/review-07-report.md).
+  The finding repeated under D4.
+- P04-B7, domain-engineer: an assertion can retain its ID under another profile key,
+  as shown in [review 07](docs/agent-runs/phase-04/review-07-report.md).
+  The finding repeated under D4.
+  P04-B6 and P04-B7 set aside the unapproved exact-evidence contract for profile
+  and assertion subjects and its advanced integration.
+  The untouched draft paths are in
+  [domain report](docs/agent-runs/inbox/20261122T120952Z-domain-engineer-P04-T8-T9.md).
+  Unpark after correcting source binding and obtaining a fresh review.
 
 ## Track 2
 
