@@ -5,8 +5,8 @@
 - Phase 03 is ratified at 542da44; the gate is recorded in f5733a7
   ([gate](docs/agent-runs/phase-03/human-gate.md),
   [report](docs/agent-runs/phase-03/phase-report.md)).
-- The P04-F1 two-track amendment (`AGENTS.md`, "Two-track mode") is uncommitted and
-  pending the human's ratification on 2026-11-22.
+- The P04-F1 two-track amendment (`AGENTS.md`, "Two-track mode") is committed at
+  3310852.
 - Two tracks run until phase 10, then one orchestrator again; `main` is the merge point
   and only the human changes it.
 - Constraints:
@@ -22,25 +22,43 @@
   - Factory follow-ups: guard-dangerous false positives, the `(^|/)secrets/`
     pre-commit block, stale lines in `docs/agents.md`, the Opus floor for `.gitkeep`
     tasks.
-  - Manifest lines 307-309 overstate the OpenAlex line-count check (dataset-engineer,
-    first dataset task of either track).
 - BLOCKED-ON: none.
 
 ## Track 1
 
 - Claude Code, `~/dev/ScholarChain-t1`, branch `track-1`.
-- Phases 4 and 5 tonight with one gate at the end of phase 5, then 6 and 12.
-- Next task: its documentation-engineer writes the phase 4 and 5 task lists here.
-- Phase 5 includes a spark-engineer analysis of the Spark and Scala combination (see
-  PROJECT_MEMORY.md, Track 1).
+- Phases 4 and 5 run with one gate at the end of phase 5, then phases 6 and 12.
+- Done means and checks of every task live in
+  [phase 4](docs/agent-runs/phase-04/prompt.md) (section 3) and
+  [phase 5](docs/agent-runs/phase-05/prompt.md) (section 2).
+- Next task: P04-T1 (domain-engineer).
+- Phase 4:
+  - 4A: P04-T1 domain-engineer, `MatchCandidate` record; P04-T2 build-engineer,
+    Hadoop test runtime; P04-T3 dataset-engineer, carried fixes.
+  - 4B: P04-T4 test-engineer, normalizer agreement test; P04-T5 hadoop-engineer, J01
+    DBLP extract; P04-T6 hadoop-engineer, J07 and J08 team and pairs.
+  - 4C: all hadoop-engineer: P04-T7 J02 source normalize; P04-T8 J03 and J04 exact
+    IDs; P04-T9 J05 and J06 blocking; P04-T10 J09 export and local driver.
+  - 4D: P04-T11 test-engineer, adversarial tests; P04-T12 code-reviewer, review.
+- Phase 5:
+  - 5A: P05-T1 spark-engineer, Spark and Scala analysis; P05-T2 and P05-T3
+    entity-resolution-engineer, exact rules, features and scoring.
+  - 5B: P05-T4 and P05-T5 entity-resolution-engineer, adjudication, batch outputs
+    and evaluation harness.
+  - 5C: P05-T6 test-engineer, black-box tests; P05-T7 code-reviewer, review, gate.
 - Carried items it owns:
-  - `linkage_keys.py` prefix fold uses `str.lower()` and `upper()` (minor).
-  - Early in phase 4, test-engineer adds a cross-language test that the core and
-    Python `linkage_keys.py` normalizers agree (none exists).
-  - Nine dataset questions stay unresolved in the manifest; Q-DBLP-4 is for
-    hadoop-engineer.
-  - Spark Scala 2.12 vs 2.13 for EMR 7.x: settle in phase 6, cheapest correct first,
-    with cost sign-off.
+  - `linkage_keys.py` prefix fold uses `str.lower()` and `upper()`: P04-T3.
+  - Cross-language test that the core and Python normalizers agree: P04-T4.
+  - Manifest lines 307-309 overstate the OpenAlex line-count check: P04-T3.
+  - Nine dataset questions stay unresolved in the manifest; Q-DBLP-4: P04-T5.
+  - Spark Scala 2.12 vs 2.13 for EMR 7.x: analysis in P05-T1, settled in phase 6,
+    cheapest correct first, with cost sign-off.
+
+### Shared changes
+
+- The P04-F1 amendment line in the shared top was updated (committed at 3310852).
+- The manifest carried item moved out of the shared top into this section.
+- P04-T1 will add the `MatchCandidate` record to `modules/core`.
 
 ### Parked
 

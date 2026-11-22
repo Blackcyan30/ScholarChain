@@ -114,7 +114,7 @@ Each decision names its evidence.
 
 ## Decisions, two-track mode (human, 2026-11-22)
 
-Pending ratification of the P04-F1 amendment (`AGENTS.md`, "Two-track mode").
+The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
 - Two tracks run until phase 10, then one orchestrator again.
 - Gates are batched for phases 4 and 5 and for phases 7 and 8 only; one gate a phase
   after that.
