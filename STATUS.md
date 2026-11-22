@@ -112,6 +112,16 @@
   ```text
   Command blocked by PreToolUse hook: Blocked by guard-dangerous hook: the command matches forbidden pattern 'core.hooksPath'. Agents never run this. If it is really needed, a human runs it manually; the approved paths are in docs/agents.md section 6..
   ```
+- P04-B2, hadoop-engineer: compressed ORCID input is parked under D4.
+  Plain one-file-per-profile XML remains usable.
+  Unpark after a verified versioned reject regression for a corrupt CRC and a check
+  that distinguishes storage I/O failures.
+  Verbatim evidence from [review 02](docs/agent-runs/phase-04/review-02-report.md):
+  "Flip one bit in an ORCID gzip trailer CRC.
+  Hadoop 3.4.1’s built-in decoder throws plain `IOException`
+  (`gzip stream CRC failure`).
+  That exception escapes reader initialization and can fail the batch before a
+  versioned reject is written."
 
 ## Track 2
 
