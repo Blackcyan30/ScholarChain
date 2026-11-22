@@ -157,6 +157,12 @@
   The untouched draft paths are in
   [domain report](docs/agent-runs/inbox/20261122T120952Z-domain-engineer-P04-T8-T9.md).
   Unpark after correcting source binding and obtaining a fresh review.
+- P04-B8, hadoop-engineer: J04 can attribute a mention to the wrong publication.
+  The repeated finding and concrete input are in
+  [review 09](docs/agent-runs/phase-04/review-09-report.md).
+  Author-mention exact linking is set aside under D4.
+  Supported work exact links and bounded probabilistic candidates continue.
+  Unpark after verifying source-work and mention binding and obtaining a fresh review.
 
 ## Track 2
 
