@@ -28,9 +28,9 @@ human; documentation-engineer saves that report unchanged as `review-NN-report.m
 the orchestrator asks.
 
 At each milestone (the end of a task group, the end of the phase, before a cut-off)
-documentation-engineer moves each inbox file with `mv` (the files are untracked),
-unchanged, to its name below and leaves the inbox empty; it is the only agent that moves
-inbox files.
+documentation-engineer moves each inbox file with `mv` (untracked, or committed by a
+two-track checkpoint), unchanged, to its name below and leaves the inbox empty; it is
+the only agent that moves inbox files.
 The orchestrator never writes or re-types a report.
 
 ## Files in every phase folder
@@ -48,6 +48,7 @@ The orchestrator never writes or re-types a report.
 | `status-history.md` | documentation-engineer | content pruned from `STATUS.md` |
 | `phase-report.md` | documentation-engineer | index of every report, with its file |
 | `handoff.md` | orchestrator | only when a cut-off left no time for `/handoff` |
+| `gate-packet.md` | documentation-engineer | two-track gate: reports, parked, decisions |
 | `human-gate.md` | human only | the decision (format below) |
 | `commit.txt` | human | the accepted commit hash |
 
@@ -73,7 +74,8 @@ The finding or failing test that started the round, the owner it was routed to, 
 repair brief (for test-engineer failures: code-reviewer's fairness verdict, likely
 cause, what else could break, which tests must stay green), links to the fix's report
 and the rerun evidence.
-A loop stops after 3 rounds and goes to the human; the third repair file says so.
+A loop stops after 3 rounds (5 in two-track mode) and goes to the human; the last
+repair file says so, and in two-track mode the item is parked into the gate packet.
 
 ## versions.md
 
@@ -91,6 +93,8 @@ short summary.
 ## human-gate.md
 
 Written only by the human; a deny rule blocks every agent tool from writing it.
+A batched two-track gate (phases 4 and 5, or 7 and 8) still leaves one in each phase
+folder; the later phase folder holds the gate packet.
 It states:
 - what was reviewed;
 - what was accepted or rejected;

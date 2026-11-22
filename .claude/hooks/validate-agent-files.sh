@@ -181,8 +181,12 @@ for name, reg in (("claude", settings), ("codex", chooks)):
     for ev in ("PreToolUse", "PostToolUse", "Stop", "SubagentStop"):
         if ev not in reg.get("hooks", {}): err(f"{name}: no {ev} hooks registered")
 deny_rules = set(settings.get("permissions", {}).get("deny", []))
-if "Edit(./docs/agent-runs/inbox/**)" not in deny_rules:
-    err("settings.json deny list lacks Edit(./docs/agent-runs/inbox/**) (inbox is create-only)")
+# Inbox create-only is enforced by guard-ownership from the territory append rows (repair
+# P04-F1-R1), so it no longer depends on Edit(./docs/agent-runs/inbox/**): Claude Code
+# applies that Edit deny to Write and shell writes too, which stops every role from
+# creating its own report. Removing that deny is the human's step.
+if "append_only" not in P(".claude/hooks/guard-ownership.sh").read_text():
+    err("guard-ownership.sh lost its append-only (inbox create-only) check")
 for must in ("Read(./.env)", "Read(./.env.*)", "Read(./secrets/**)", "Bash(terraform apply*)",
              "Bash(terraform destroy*)", "Bash(terraform * apply*)", "Bash(terraform * destroy*)",
              "Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push * --force*)",

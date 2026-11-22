@@ -11,8 +11,12 @@
 #    A Write rule protects a path from every write, move and delete.
 #    An Edit rule without a Write rule makes a path create-only: an existing file is
 #    never overwritten, appended to or deleted, and a new file needs a territory row of
-#    the caller; moving a file out stays allowed (documentation-engineer files the
-#    inbox with mv).
+#    the caller; moving a file out stays allowed.
+#    Append-only paths (repair P04-F1-R1): a path inside the area of a territory append
+#    row (the inbox, releases/, experiments/*/raw/, load-tests/*/raw/) that no actor may
+#    allow-write is create-only from the territory block alone: an existing file is
+#    never overwritten, appended to, moved or deleted, except that documentation-engineer
+#    moves inbox files out at milestones, and a new file needs a row of the caller.
 #    Shell writes recognized: redirections (> >> >| &> <>), tee, cp, mv, install, ln,
 #    rsync, sed -i, perl -i, dd of=, truncate, touch, rm, unlink, shred, and git mv, rm,
 #    checkout and restore; also inside sh -c, bash -c, eval, command substitutions,
@@ -20,6 +24,16 @@
 #    Not recognized: files written by a program the command runs (python, a build tool,
 #    patch, git apply) or through a path computed at run time; AGENTS.md hard rule 9
 #    (a denied action is a stop) covers those by instruction.
+# 3. Git (two-track amendment, 2026-11-22; repair P04-F1-R1): git push is blocked for
+#    every caller. In this repository and its worktrees git add, commit, merge,
+#    cherry-pick, revert, am, pull and rebase are blocked for every caller but the
+#    orchestrator; rebase, commit --amend, pull and cherry-pick always; commit-making
+#    commands outside the worktree the session started in (CLAUDE_PROJECT_DIR, else the
+#    payload cwd) or off its own track-1 or track-2 branch; and a merge of anything but
+#    main. Aliases (git -c alias.x=..., repository config) are resolved. It fails closed:
+#    an unresolvable directory, GIT_DIR or --git-dir redirection, a computed subcommand,
+#    a shell alias, xargs or unparsable quoting is blocked. Single-quoted text is data.
+#    Git run by a script or program is not recognized (instruction-only).
 # Caller identity: the payload field agent_type (sent by Claude Code and by Codex for
 # subagents, probed 2026-11-19); without it, the SCHOLARCHAIN_ROLE environment variable
 # the human set when launching a role session; without that, the orchestrator.
@@ -177,6 +191,21 @@ WRAP = {"command", "exec", "env", "nohup", "time", "nice", "timeout", "stdbuf", 
         "builtin", "then", "do", "else", "elif", "if", "while", "until", "!", "{", "}",
         "sudo", "doas"}
 GIT_VAL = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+GIT_HISTORY = {"add", "commit", "merge", "cherry-pick", "revert", "am", "pull", "rebase",
+               "push", "commit-tree", "update-ref", "fast-import", "replace",
+               "filter-branch", "checkout", "switch", "branch", "symbolic-ref", "fetch",
+               "worktree"}
+GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+           "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"}
+git_ops = []                                   # one dict per git invocation
+git_env = []                                   # GIT_* set by a separate assignment
+
+def git_env_name(e):
+    return e in GIT_ENV or e.startswith("GIT_CONFIG")
+
+def unknown_op(here):
+    return {"sub": None, "rest": [], "base": here, "cvals": [], "redirect": False,
+            "xargs": False}
 COPY_VAL = {"cp": "St", "mv": "St", "ln": "St", "install": "Stmog", "rsync": "efBTM"}
 LONG_VAL = {"--target-directory", "--suffix", "--mode", "--owner", "--group", "--rsh",
             "--filter", "--exclude", "--include", "--exclude-from", "--include-from",
@@ -236,8 +265,38 @@ def tokenize(s):
     return out
 
 def substitutions(t):
-    inner = re.findall(r"\$\(((?:[^()]|\([^()]*\))*)\)", t) + re.findall(r"`([^`]*)`", t)
-    return [x for x in inner if not x.startswith("(")]
+    """Command substitutions bash runs: unquoted or double-quoted, never single-quoted."""
+    out, i, q = [], 0, None
+    while i < len(t):
+        c = t[i]
+        if q == "\x27":
+            q = None if c == "\x27" else q
+            i += 1
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if c == "\x27" and q is None:
+            q = c
+        elif c == "\"":
+            q = None if q == c else c
+        elif t.startswith("$(", i) and not t.startswith("$((", i):
+            depth, j = 1, i + 2
+            while j < len(t) and depth:
+                depth += {"(": 1, ")": -1}.get(t[j], 0)
+                j += 1
+            out.append(t[i + 2:j - 1])
+            i = j
+            continue
+        elif c == "`":
+            j = t.find("`", i + 1)
+            if j < 0:
+                break
+            out.append(t[i + 1:j])
+            i = j + 1
+            continue
+        i += 1
+    return out
 
 def resolve(base, p):
     return os.path.normpath(os.path.join(base, os.path.expanduser(p)))
@@ -287,6 +346,7 @@ def short_flag(args, ch):
     return any(a.startswith("-") and not a.startswith("--") and ch in a[1:] for a in args)
 
 def analyze(argv, here, depth, out):
+    envs, via_xargs = [], False
     while argv:
         a = argv[0]
         if a == "eval":
@@ -294,12 +354,23 @@ def analyze(argv, here, depth, out):
             return here
         if (a in WRAP or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", a)
                 or re.fullmatch(r"-\S*|\d+[smhd]?", a)):
+            if a == "xargs":
+                via_xargs = True
+            elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", a):
+                envs.append(a.split("=", 1)[0])
             argv = argv[1:]
             continue
         break
     if not argv:
+        git_env.extend(e for e in envs if git_env_name(e))   # X=1 alone: shell state
+        return here
+    if re.search(r"[$`]", argv[0]):
+        git_ops.append(unknown_op(here))       # a command word from an expansion
         return here
     name, args = os.path.basename(argv[0]), argv[1:]
+    if name in ("export", "declare", "typeset", "readonly", "local"):
+        git_env.extend(a.split("=", 1)[0] for a in args
+                       if git_env_name(a.split("=", 1)[0]))
 
     def add(p, kind, tree=False, base=None):
         push(out, base or here, p, kind, tree)
@@ -354,12 +425,20 @@ def analyze(argv, here, depth, out):
                 i = j
             i += 1
     elif name == "git":
-        i, base = 0, here
+        i, base, cvals = 0, here, []
+        redirect = any(git_env_name(e) for e in envs)
         while i < len(args) and args[i].startswith("-"):
             if args[i] == "-C" and i + 1 < len(args):
                 base = resolve(base, args[i + 1])
+            elif args[i] == "-c" and i + 1 < len(args):
+                cvals.append(args[i + 1])
+            elif args[i].split("=")[0] in ("--git-dir", "--work-tree", "--namespace",
+                                           "--config-env"):
+                redirect = True
             i += 2 if args[i] in GIT_VAL else 1
         sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
+        git_ops.append({"sub": sub, "rest": rest, "base": base, "cvals": cvals,
+                        "redirect": redirect, "xargs": via_xargs})
         if sub == "mv":
             copy_like(rest, base, True, "")
         elif sub == "rm" and "--cached" not in rest:
@@ -469,16 +548,331 @@ def run(s, here, depth, out):
     return here
 
 shell_targets = []
+start = cwd
+if isinstance(ti.get("workdir"), str) and ti.get("workdir"):
+    start = os.path.realpath(os.path.join(cwd, os.path.expanduser(ti["workdir"])))
 if shell:
-    cmd = presub(raw, cwd)
+    cmd = presub(raw, start)
     try:
-        run(cmd, cwd, 0, shell_targets)
+        run(cmd, start, 0, shell_targets)
     except (ValueError, RecursionError):
         # Unparsable quoting: every path-like word of a write-shaped command is a target.
         if re.search(r">|\b(tee|cp|mv|install|ln|rsync|sed|perl|dd|truncate|touch|rm|"
                      r"unlink|shred|git)\b", cmd):
             for w in re.findall(r"[^\s\x27\"<>|;&()`]+", cmd):
-                shell_targets.append((resolve(cwd, w), "write", False))
+                shell_targets.append((resolve(start, w), "write", False))
+        if re.search(r"\bgit\b|\$", cmd):    # cannot tell which git command: unknown
+            git_ops.append(unknown_op(start))
+
+# Git check (two-track amendment, 2026-11-22; repair P04-F1-R1). See header item 3.
+def git_out(base, *a):
+    try:
+        out = subprocess.run(["git", "-C", base] + list(a), capture_output=True,
+                             text=True, check=True).stdout.strip()
+        return out or None
+    except Exception:
+        return None
+
+TRACKS = ("track-1", "track-2")
+# Every git subcommand the hook knows, sorted by what it can write (repair P04-F1-R4).
+# A subcommand outside these sets is blocked in this repository, so a missed built-in
+# fails closed instead of open.
+GIT_READ = {"status", "diff", "log", "show", "blame", "annotate", "ls-files", "ls-tree",
+            "ls-remote", "rev-parse", "rev-list", "grep", "describe", "shortlog",
+            "cat-file", "for-each-ref", "merge-base", "show-ref", "show-branch", "cherry",
+            "check-ignore", "check-attr", "check-ref-format", "check-mailmap", "name-rev",
+            "count-objects", "var", "whatchanged", "range-diff", "diff-files",
+            "diff-index", "diff-tree", "patch-id", "verify-commit", "verify-tag",
+            "interpret-trailers", "column", "get-tar-commit-id", "help", "version",
+            "difftool", "init", "clone", ""}
+# Writes the worktree, the index, objects, tags, notes or the stash, never a branch:
+# allowed only in the worktree the session started in.
+GIT_LOCAL = {"mv", "rm", "restore", "apply", "clean", "update-index", "hash-object",
+             "mergetool", "rerere", "sparse-checkout", "stash", "format-patch",
+             "archive", "bundle", "notes", "tag", "gc", "fsck", "maintenance", "reflog",
+             "bisect", "submodule", "read-tree", "write-tree", "checkout-index", "mktree",
+             "mktag", "prune", "repack", "pack-refs", "merge-file", "merge-tree",
+             "checkout", "switch", "reset"}
+GIT_KNOWN = GIT_READ | GIT_LOCAL | GIT_HISTORY | {"config", "remote", "stage"}
+# Long options of the subcommands checked below: git accepts any unique prefix, so a
+# prefix is read as the full option before any check.
+LONG = {
+    "checkout": ["--ignore-other-worktrees", "--orphan", "--force", "--detach", "--track",
+                 "--no-track", "--merge", "--conflict", "--patch", "--quiet",
+                 "--progress", "--no-progress", "--overlay", "--no-overlay", "--ours",
+                 "--theirs", "--recurse-submodules", "--no-recurse-submodules",
+                 "--guess", "--no-guess", "--pathspec-from-file", "--pathspec-file-nul",
+                 "--ignore-skip-worktree-bits"],
+    "switch": ["--create", "--force-create", "--orphan", "--ignore-other-worktrees",
+               "--detach", "--guess", "--no-guess", "--force", "--discard-changes",
+               "--merge", "--conflict", "--quiet", "--progress", "--no-progress",
+               "--track", "--no-track", "--recurse-submodules",
+               "--no-recurse-submodules"],
+    "branch": ["--force", "--move", "--copy", "--delete", "--create-reflog",
+               "--set-upstream-to", "--unset-upstream", "--track", "--no-track",
+               "--list", "--show-current", "--all", "--remotes", "--verbose", "--quiet",
+               "--abbrev", "--no-abbrev", "--column", "--no-column", "--sort",
+               "--merged", "--no-merged", "--contains", "--no-contains", "--points-at",
+               "--format", "--color", "--no-color", "--ignore-case",
+               "--edit-description", "--recurse-submodules", "--omit-empty"],
+    "fetch": ["--update-head-ok", "--refmap", "--all", "--append", "--atomic", "--depth",
+              "--deepen", "--shallow-since", "--shallow-exclude", "--unshallow",
+              "--update-shallow", "--negotiation-tip", "--negotiate-only", "--dry-run",
+              "--porcelain", "--write-fetch-head", "--no-write-fetch-head", "--force",
+              "--keep", "--multiple", "--auto-maintenance", "--no-auto-maintenance",
+              "--auto-gc", "--no-auto-gc", "--write-commit-graph",
+              "--no-write-commit-graph", "--prefetch", "--prune", "--no-prune",
+              "--prune-tags", "--no-tags", "--tags", "--refetch",
+              "--recurse-submodules", "--no-recurse-submodules", "--jobs",
+              "--set-upstream", "--submodule-prefix", "--upload-pack", "--quiet",
+              "--verbose", "--progress", "--server-option", "--show-forced-updates",
+              "--no-show-forced-updates", "--ipv4", "--ipv6", "--filter"],
+    "reset": ["--soft", "--mixed", "--hard", "--merge", "--keep", "--quiet", "--no-quiet",
+              "--recurse-submodules", "--no-recurse-submodules", "--patch",
+              "--intent-to-add", "--pathspec-from-file", "--pathspec-file-nul",
+              "--refresh", "--no-refresh"],
+    "symbolic-ref": ["--delete", "--quiet", "--short", "--recurse", "--no-recurse"],
+    "update-ref": ["--stdin", "--no-deref", "--create-reflog", "--batch-updates"],
+    "config": ["--add", "--replace-all", "--unset", "--unset-all", "--rename-section",
+               "--remove-section", "--edit", "--get", "--get-all", "--get-regexp",
+               "--get-urlmatch", "--list", "--global", "--system", "--local",
+               "--worktree", "--file", "--blob", "--type", "--bool", "--int", "--null",
+               "--name-only", "--show-origin", "--show-scope", "--default",
+               "--includes", "--no-includes", "--fixed-value", "--comment"],
+    "merge": ["--abort", "--continue", "--quit", "--no-edit", "--edit", "--no-ff", "--ff",
+              "--ff-only", "--message", "--file", "--strategy", "--strategy-option",
+              "--into-name", "--cleanup", "--quiet", "--verbose", "--stat", "--no-stat",
+              "--log", "--no-log", "--squash", "--no-squash", "--commit", "--no-commit",
+              "--signoff", "--no-signoff", "--autostash", "--no-autostash"],
+}
+CONFIG_WRITE = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section",
+                "--remove-section", "--edit"}
+GIT_RULE = (" (AGENTS.md, hard rule 8 and Two-track mode; docs/agents.md section 4,"
+            " two-track amendment).")
+
+def git_block(msg):
+    say(msg + GIT_RULE + STOP)
+    sys.exit(2)
+
+def git_dir_of(base):
+    """(nearest existing directory, common dir, top level), None if unresolvable."""
+    if re.search(r"[$`]", base):
+        return None
+    p = base
+    while p and not os.path.isdir(p):
+        p = os.path.dirname(p)
+    common = git_out(p, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    top = git_out(p, "rev-parse", "--show-toplevel")
+    return (p, os.path.realpath(common) if common else None,
+            os.path.realpath(top) if top else None)
+
+def effective(op):
+    """The git subcommand that really runs, after aliases; None when unknowable."""
+    sub, rest = op["sub"], list(op["rest"])
+    if sub is None or op["xargs"]:
+        return None, rest
+    for _ in range(5):
+        if sub in GIT_KNOWN:
+            return ("add" if sub == "stage" else sub), rest
+        if re.search(r"[$`]", sub) or sub.startswith("-"):
+            return None, rest
+        key = "alias." + sub.lower()
+        inline = [v.split("=", 1)[1] for v in op["cvals"]
+                  if "=" in v and v.split("=", 1)[0].lower() == key]
+        d = git_dir_of(op["base"])
+        if inline:
+            alias = inline[-1]
+        elif d is None:
+            return None, rest
+        else:
+            alias = git_out(d[0], "config", "--get", key)
+        if not alias:
+            return sub, rest                   # not an alias: checked as unknown below
+        if alias.startswith("!") or not alias.split():
+            return None, rest
+        words = alias.split()
+        sub, rest = words[0], words[1:] + rest
+    return None, rest
+
+def normalize(sub, rest):
+    opts = LONG.get(sub)
+    if not opts:
+        return rest
+    out, done = [], False
+    for a in rest:
+        if done or a == "--" or not a.startswith("--"):
+            done = done or a == "--"
+            out.append(a)
+            continue
+        name, eq, val = a.partition("=")
+        if name not in opts:
+            cands = [o for o in opts if o.startswith(name)]
+            if len(cands) == 1:
+                name = cands[0]
+        out.append(name + eq + val)
+    return out
+
+home_common = git_out(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+home_common = os.path.realpath(home_common) if home_common else None
+pdir = os.environ.get("CLAUDE_PROJECT_DIR") or ""
+home_top = git_out(pdir, "rev-parse", "--show-toplevel") if os.path.isdir(pdir) else None
+home_top = os.path.realpath(home_top or root)
+# The session own track branch comes from its worktree path, never from the live HEAD
+# (repair P04-F1-R2): ~/dev/ScholarChain-t1 is track-1, ~/dev/ScholarChain-t2 is
+# track-2, and any other worktree (the main folder) has none, so it never commits.
+TRACK_DIRS = (("-t1", "track-1"), ("-t2", "track-2"))
+home_track = next((b for s, b in TRACK_DIRS if home_top.endswith(s)), None)
+BRANCHES = {"main", "master"} | set(TRACKS)
+NEVER = {"fast-import", "replace", "filter-branch"}
+BRANCH_WRITE = {"-f", "--force", "-m", "-M", "--move", "-c", "-C", "--copy", "-d", "-D",
+                "--delete"}
+VALUED = {"-m", "-F", "-s", "-X", "-b", "-B", "-c", "-C", "--orphan", "--create",
+          "--force-create", "--strategy", "--strategy-option", "--file", "--message",
+          "--into-name", "--cleanup"}
+
+def opt_values(rest, opts):
+    vals = []
+    for i, a in enumerate(rest):
+        if a == "--":
+            break
+        for o in opts:
+            if a == o and i + 1 < len(rest):
+                vals.append(rest[i + 1])
+            elif o.startswith("--") and a.startswith(o + "="):
+                vals.append(a[len(o) + 1:])
+            elif not o.startswith("--") and a.startswith(o) and len(a) > len(o):
+                vals.append(a[len(o):])
+    return vals
+
+def foreign(ref):
+    name = ref.lstrip("+")
+    name = name[len("refs/heads/"):] if name.startswith("refs/heads/") else name
+    return name in BRANCHES and name != home_track
+
+def short_has(rest, ch):
+    return any(a.startswith("-") and not a.startswith("--") and ch in a[1:] for a in rest)
+
+def positionals(rest):
+    pos, i = [], 0
+    while i < len(rest):
+        if rest[i] == "--":
+            break
+        if rest[i] in VALUED:
+            i += 2
+            continue
+        if not rest[i].startswith("-"):
+            pos.append(rest[i])
+        i += 1
+    return pos
+
+for op in git_ops:
+    sub, rest = effective(op)
+    d = git_dir_of(op["base"])
+    if sub == "push":
+        git_block("agents never push; only the human pushes")
+    if op["redirect"] or git_env:
+        git_block("git run with GIT_DIR, --git-dir, --config-env or a GIT_CONFIG*"
+                  " variable cannot be checked; run plain git in your own worktree")
+    if d is not None and d[1] is not None and d[1] != home_common:
+        continue                               # another repository: not governed here
+    if sub is None:
+        git_block("this command cannot be checked (a command word from a variable or"
+                  " substitution, a shell alias, xargs or unparsable quoting); run the plain"
+                  " command in your own worktree")
+    rest = normalize(sub, rest)
+    pos = positionals(rest)
+    if sub in GIT_READ:
+        continue
+    if sub not in GIT_KNOWN:
+        git_block(f"git {sub} is not a subcommand this hook knows, so it cannot be"
+                  " checked; use a common one (docs/agents.md section 4)")
+    if sub == "config":
+        if (any(a.partition("=")[0] in CONFIG_WRITE or a == "-e" for a in rest)
+                or pos[:1] in (["set"], ["unset"], ["rename-section"],
+                               ["remove-section"], ["edit"])
+                or (len(pos) >= 2 and pos[0] not in ("get", "list"))):
+            git_block("agents only read git config; a config write could change what"
+                      " later git commands do")
+        continue
+    if sub == "remote":
+        if pos and pos[0] not in ("show", "get-url"):
+            git_block("agents only read git remotes (git remote, -v, show, get-url)")
+        continue
+    if sub == "fetch":
+        if ("--update-head-ok" in rest or short_has(rest, "u")
+                or any(a.partition("=")[0] == "--refmap" for a in rest)
+                or any(v.lower().startswith("remote.") for v in op["cvals"])
+                or any(foreign(p.rsplit(":", 1)[1]) for p in pos if ":" in p)):
+            git_block("git fetch never writes main, master or another track branch (no"
+                      " --update-head-ok, --refmap, refspec or remote config into them)")
+        continue
+    if sub == "worktree":
+        if pos[:1] != ["list"]:
+            git_block("only the human adds, moves or removes worktrees; agents run git"
+                      " worktree list only")
+        continue
+    if sub == "branch":
+        if any(a.partition("=")[0] in BRANCH_WRITE
+               or (a.startswith("-") and not a.startswith("--")
+                   and set(a[1:]) & set("fmMcCdD")) for a in rest):
+            git_block("agents never force, move, copy or delete a branch")
+        continue
+    if sub == "symbolic-ref":
+        if len(pos) >= 2 or "-d" in rest or "--delete" in rest:
+            git_block("agents never repoint HEAD with git symbolic-ref")
+        continue
+    if sub in NEVER:
+        git_block(f"agents never run git {sub} (it rewrites history or refs)")
+    if d is None or d[1] is None or d[2] != home_top:
+        where = (d[2] or d[0]) if d else op["base"]
+        git_block(f"git {sub} runs only in the worktree the session started in"
+                  f" ({home_top}), not in {where}")
+    if sub in ("checkout", "switch"):
+        made = opt_values(rest, ("-b", "-B", "-c", "-C", "--orphan", "--create",
+                                 "--force-create"))
+        target = made + (pos[:1] if "--" not in rest and not made else [])
+        if "--ignore-other-worktrees" in rest or any(foreign(t) for t in target):
+            git_block(f"never create, reset or switch to main, master or another track"
+                      f" branch, and never use --ignore-other-worktrees (git {sub})")
+        continue
+    if sub == "reset":
+        if pos and pos[:1] != ["HEAD"]:
+            git_block("git reset only unstages (git reset, git reset -- <paths>, git reset"
+                      " HEAD -- <paths>); it never moves a branch")
+        continue
+    if sub == "stash" and pos[:1] == ["branch"]:
+        git_block("agents never create a branch with git stash branch")
+    if sub == "reflog" and pos[:1] in (["delete"], ["expire"], ["drop"]):
+        git_block("agents never delete reflog entries")
+    if sub in GIT_LOCAL:
+        continue
+    # What is left makes commits or moves the own branch: add, commit, merge,
+    # cherry-pick, revert, am, pull, rebase, commit-tree and update-ref.
+    if agent != "orchestrator":
+        git_block(f"{agent} may not run git {sub}: only the track orchestrator stages and"
+                  " commits")
+    if sub == "rebase" or (sub == "commit" and any(
+            len(a) >= 4 and "--amend".startswith(a.split("=")[0]) for a in rest)):
+        git_block("agents never rewrite history (rebase, commit --amend); make a new"
+                  " commit")
+    if sub in ("pull", "cherry-pick"):
+        git_block(f"the orchestrator never runs git {sub}; it merges only main into its"
+                  " own track branch")
+    branch = git_out(d[0], "symbolic-ref", "--short", "-q", "HEAD")
+    if home_track is None or branch != home_track:
+        on = branch or "a detached HEAD"
+        own = home_track or "no track branch"
+        git_block(f"agents stage and commit only on their own track branch, in the"
+                  f" worktree the session started in ({home_top}, {own}); it is on {on};"
+                  " main changes only through the human")
+    if sub == "update-ref" and ("--stdin" in rest or not pos
+                                or pos[0] not in ("HEAD", "refs/heads/" + home_track)):
+        git_block(f"git update-ref may move only the session own branch ({home_track})")
+    if sub == "merge":
+        ctrl = any(x in ("--abort", "--continue", "--quit") for x in rest)
+        if not (pos == ["main"] or (ctrl and not pos)):
+            git_block("the orchestrator merges only main into its own track branch (git"
+                      " merge main, or git merge --abort, --continue or --quit)")
 
 # 3. Deny-path check (file tools and shell writes).
 deny_targets = [(f, "write" if k != "delete" else "delete", False) for f, k in targets]
@@ -486,7 +880,7 @@ deny_targets += shell_targets
 if deny_targets and wdeny is None:
     print("guard-ownership: cannot parse .claude/settings.json; its Write and Edit deny"
           " paths are not enforced for this call", file=sys.stderr)
-    sys.exit(0)
+    wdeny, edeny = [], []
 
 def pmatch(p, rel):
     p = p[2:] if p.startswith("./") else p
@@ -511,6 +905,48 @@ def under(x, top):
 ADDENDUM = (" To add to or correct a report, write a new file"
             " <UTC timestamp>-<role>-<task id>-addendum.md that names the original"
             " (AGENTS.md, Reports).")
+
+AREAS = sorted({os.path.dirname(g) + "/**" for a, m, g in rules if m == "append"}) \
+    if rules else []
+INBOX_DIR = "docs/agent-runs/inbox/"
+
+def append_only(rel):
+    """Inside an append row area, and no actor may allow-write or value-edit it."""
+    if not any(glob_re(g).match(rel) for g in AREAS):
+        return False
+    modes = set()
+    for a in actors:
+        modes |= grants(a, rel)
+    return not (modes & {"allow", "values"})
+
+def append_check(rel, real, kind, exists, isdir, hint):
+    if isdir:
+        files = [x for g in AREAS for x in existing(g)
+                 if os.path.isfile(x) and under(x, real)
+                 and append_only(os.path.relpath(x, root))]
+        if not files:
+            return None
+        rels = [os.path.relpath(x, root) for x in files]
+        if (kind == "move_out" and agent == "documentation-engineer"
+                and all(r.startswith(INBOX_DIR) for r in rels)):
+            return None
+        return (f"{rel} holds the append-only file {rels[0]} (docs/agents.md section 2):"
+                " never overwrite, move or delete it." + hint)
+    if not append_only(rel):
+        return None
+    if exists:
+        if (kind == "move_out" and agent == "documentation-engineer"
+                and rel.startswith(INBOX_DIR)):
+            return None
+        return (f"{rel} already exists and is append-only (docs/agents.md section 2):"
+                " never overwrite, append to, move or delete it; only"
+                " documentation-engineer moves inbox files out." + hint)
+    names = {rel} | {re.sub(r"\$\((?:[^()]|\([^()]*\))*\)", v, rel) for v in ("", "Z")}
+    if kind == "create" and not any(grants(agent, n) for n in names):
+        who = ", ".join(owners_of(rel)) or "no role"
+        return (f"{agent} may not create {rel}: it is append-only, and only its territory"
+                f" owner ({who}) creates it." + hint)
+    return None
 
 def deny_check(full, kind, tree):
     if any(c in full for c in "*?["):
@@ -558,6 +994,8 @@ def deny_check(full, kind, tree):
                 return (f"{rel} holds the existing file {os.path.relpath(hit, root)}, which"
                         f" the deny rule Edit({p}) in .claude/settings.json makes"
                         " create-only." + ADDENDUM)
+    if rules is not None:
+        return append_check(rel, real, kind, exists, isdir, hint)
     return None
 
 for full, kind, tree in deny_targets:

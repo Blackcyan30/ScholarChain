@@ -21,6 +21,8 @@
   "permissions": {
     "allow": [
       "Bash(sbt *)",
+      "Bash(source toolchain/env.sh)",
+      "Bash(source toolchain/env.sh && sbt *)",
       "Bash(git status*)",
       "Bash(git diff*)",
       "Bash(git log*)",
@@ -29,6 +31,9 @@
       "Bash(git ls-files*)",
       "Bash(git rev-parse*)",
       "Bash(git branch --show-current)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git merge *)",
       "Bash(terraform fmt*)",
       "Bash(terraform validate*)",
       "Bash(terraform plan*)",
@@ -60,7 +65,6 @@
       "Read(~/.netrc)",
       "Edit(./docs/agent-runs/**/human-gate.md)",
       "Write(./docs/agent-runs/**/human-gate.md)",
-      "Edit(./docs/agent-runs/inbox/**)",
       "Edit(./LICENSE)",
       "Write(./LICENSE)",
       "Edit(./docs/spec/**)",

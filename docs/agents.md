@@ -270,7 +270,8 @@ instructions, the pre-commit gate and the code-reviewer ownership axis on every 
 | Handoff note in `STATUS.md` | documentation-engineer | `/handoff`; before a cut-off |
 | Incidents | incident-responder | alarms, failed smoke test, `/incident` |
 | Cleanup | human | `scripts/cleanup.sh` |
-| Ratify, approve, commit | human | every gate |
+| Ratify, approve, commit on `main`, merge | human | every gate |
+| Track-branch commits | track orchestrator | two-track mode; each COMPLETE task |
 
 Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
 1. At the start of a phase the orchestrator splits the phase work order into small
@@ -311,6 +312,7 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
    It stops early only for what belongs to the human: cost sign-off, a Terraform plan,
    a spec question the spec cannot answer, a loop that failed 3 times, or an act only
    the human can do (root installs, the AWS login, ratification).
+   In two-track mode it parks these instead (item 11).
 8. At the end, documentation-engineer assembles `docs/agent-runs/phase-NN/phase-report.md`
    (every report listed with its file); the orchestrator gives the human its path and a
    short summary, never re-typed reports.
@@ -326,6 +328,33 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
     which harness to continue in and gives the exact command, for example
     `cd ~/dev/ScholarChain && codex "Read STATUS.md and continue with its next step."`.
     Switching is manual; automatic harness switching is out of scope.
+11. Two-track mode (AGENTS.md, Two-track mode; human decision of 2026-11-22): on the
+    branches `track-1` (Claude Code) and `track-2` (Codex) each track orchestrator runs
+    its own phases in its own worktree, with these differences from items 1 to 10:
+    - the retry and loop cap is 5, and anything that would stop the run (items 7 and
+      10, section 6) is parked under "Parked" in the track's `STATUS.md` section with
+      an ID, owner, verbatim evidence, what was set aside and how to unpark it, while
+      every task that does not depend on it continues;
+    - after each task whose digest is COMPLETE and whose `sbt check` passed, the
+      orchestrator commits that task's files and report on its track branch, and after
+      each phase-end milestone it makes a checkpoint commit;
+    - phases 4 and 5, and 7 and 8, share one gate; otherwise one gate a phase;
+    - the run is unattended: a usage-limit stop is resumed by a loop the human runs
+      outside the repository, and on every start or resume the orchestrator re-reads its
+      track section and `git log` of its branch before it routes anything;
+    - at its gate, or when nothing unparked remains, documentation-engineer writes the
+      gate packet `docs/agent-runs/phase-NN/gate-packet.md` (in the later phase of a
+      batched gate) and ends the track section with the exact line
+      `GATE: WAITING FOR HUMAN`; the orchestrator then commits and stops;
+    - `/handoff` writes into the track's own section, and the harness never switches
+      inside a track;
+    - unattended launch, set in the human's launch script and never in
+      `.codex/config.toml`: Claude Code runs `claude -p` with `--permission-mode auto`
+      (the settings allow `source toolchain/env.sh && sbt <task>` and the git commands
+      the orchestrator needs); Codex runs `codex exec` with approval policy `never`,
+      sandbox `workspace-write` with network access on, and writable roots for the sbt
+      caches (`~/.sbt`, `~/.ivy2`, `~/.cache`, `~/Library/Caches/Coursier`) and
+      `~/dev/ScholarChain/.git`, where Track 2's gitdir and objects live.
 
 Telling the three version and tool owners apart:
 - toolchain-engineer installs and pins machine tools (JDK, sbt launcher, scalafmt CLI,
@@ -414,8 +443,80 @@ Denied-action amendment (human decision of 2026-11-21, in force on ratification)
   writes (redirects, tee, cp, mv, install, sed -i, dd of=, truncate and similar) to the
   Write and Edit deny paths read from `.claude/settings.json`; Edit-only paths are
   create-only.
+  Append-only territory paths (the inbox, `releases/`, raw experiment results) are
+  create-only from the section 2 block alone, for file tools and shell writes, so the
+  inbox needs no deny rule (repair P04-F1-R1); only documentation-engineer moves inbox
+  files out.
   Codex: same hook and matcher; commands typed into an interactive session after it
   starts, and files written by a program the command runs, are instruction-only.
+
+Two-track amendment (human decision of 2026-11-22, in force on ratification):
+- Change: phases 4, 5, 6 and 12 (Track 1, Claude Code) and 7, 8, 9 and 10 (Track 2,
+  Codex) run in parallel, each under its own orchestrator in its own worktree and branch
+  (AGENTS.md, Two-track mode; section 3 item 11).
+  The track orchestrator, never a subagent, may commit on its own track branch after
+  each COMPLETE task with a green `sbt check` and at each phase end, and may merge
+  `main` into its own branch at a group boundary after a human gate.
+  The retry and loop cap rises from 3 to 5; blocks are parked, not stopped on; phases
+  4 and 5, and 7 and 8, share one gate.
+- Reason (the human's intent, relayed in work order P04-F1): run the independent phases
+  overnight, unattended and in parallel, with every unit of work checkpointed in git so
+  a usage-limit stop resumes cleanly, while the human still reviews and merges every
+  branch at a gate.
+- Limits: no commit on `main`, no push, no merge into `main` or the other track, no
+  history rewrite, no `--no-verify`; the pre-commit gate runs on every commit; rule 9
+  holds (a denied action is parked, never reached another way).
+- Mechanical (hook guard-ownership, Bash, both harnesses; tested in
+  `.claude/hooks/test_guard_ownership.py`), for commands typed into the shell tool:
+  - anywhere: `git push`; any git command run with `GIT_DIR`, `GIT_WORK_TREE`,
+    `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_NAMESPACE` or a
+    `GIT_CONFIG*` variable set in the same command (prefix, assignment or export), or
+    with `--git-dir`, `--work-tree`, `--namespace` or `--config-env`;
+  - in this repository and its worktrees: a command word that comes from a variable
+    or substitution, a git subcommand that is computed, a shell alias, git after
+    xargs, and any command with unparsable quoting that mentions git or `$`;
+  - in this repository, every git subcommand is in one class (repair P04-F1-R4), and
+    one outside every class is blocked:
+    - read-only, allowed anywhere: status, diff, log, show, blame, grep, ls-files,
+      rev-parse, describe, for-each-ref, merge-base, ls-remote and similar reads,
+      plus init and clone;
+    - config and remote: reads only (no write option, no second positional, no
+      add, set-url or other remote change);
+    - local writes (worktree, index, objects, tags, notes, stash; never a branch):
+      mv, rm, restore, apply, clean, stash, tag, notes, bisect, gc and similar, plus
+      checkout, switch and reset, only in the worktree the session started in;
+    - commit-making: add (and its synonym stage), commit, merge, cherry-pick,
+      revert, am, pull, rebase, commit-tree and update-ref, by the orchestrator only;
+  - for every caller: rebase, `commit --amend`, pull, cherry-pick, fast-import,
+    replace, filter-branch, `git branch` with a force, move, copy or delete flag,
+    `git symbolic-ref` that writes or deletes; checkout or switch whose target branch
+    (the positional, or the value of `-b`, `-B`, `-c`, `-C`, `--create`,
+    `--force-create` or `--orphan`) is `main`, `master` or another track branch, or
+    with `--ignore-other-worktrees`; `git reset` with any commit but `HEAD` (allowed:
+    `git reset`, `git reset -- <paths>`, `git reset HEAD -- <paths>`); `git stash
+    branch`; reflog delete or expire; `git fetch` with `--update-head-ok`, `-u`,
+    `--refmap`, `-c remote.*` or a refspec into those branches; and every
+    `git worktree` subcommand but `list`;
+  - for the orchestrator: add, commit, merge, revert, am, commit-tree and update-ref
+    only in the worktree the session started in (`CLAUDE_PROJECT_DIR`, else the
+    payload cwd), only when that worktree's path ends in `-t1` (branch `track-1`) or
+    `-t2` (branch `track-2`) and its HEAD is that branch; update-ref only on `HEAD` or
+    that branch; merge only `main` (or `--abort`, `--continue`, `--quit`).
+  The hook resolves git aliases (`-c alias.x=` and repository config), reads a unique
+  prefix of a long option as the full option for checkout, switch, branch, fetch,
+  reset, symbolic-ref, update-ref, config and merge, follows `cd`, `git -C` and a Codex
+  `workdir`, and treats single-quoted text as data.
+  guard-dangerous blocks `--no-verify`, `-n` on commit, force pushes, `reset --hard`,
+  `update-ref -d` and `core.hooksPath`, with quoted commit and merge messages read as
+  data; the pre-commit gate runs on every commit; `.claude/settings.json` allows
+  `git add`, `git commit`, `git merge` and `source toolchain/env.sh && sbt` so an
+  unattended Claude Code run is not stopped by a prompt.
+- Instruction-only: git run by a script or program (a script file, python, sbt, make);
+  git environment or configuration set before the session (the hook trusts the
+  repository config the human keeps); tag, notes and stash refs (never a branch);
+  staging or committing the wrong files inside the own worktree; what a merge of
+  `main` brings in.
+  The human reviews each branch's history at the gate.
 
 ### Human architect
 - May: write work orders; ratify; sign off plans, plan SHA-256 and cost; approve deploys
@@ -434,19 +535,26 @@ Denied-action amendment (human decision of 2026-11-21, in force on ratification)
   the same agent to write it when it is not; decide the routing of code-reviewer
   findings or escalate them to the human, and ask documentation-engineer to save the
   review report; run a whole phase in one session; choose a role's model per
-  task within the tier rule above, stating it in the work order.
+  task within the tier rule above, stating it in the work order; in two-track mode,
+  commit on its own track branch, merge `main` into it after a gate, and park blocked
+  items (two-track amendment above).
 - Must never: do a specialist's work inline; write an owned artifact; spawn
   code-reviewer (review, re-review or fairness ruling) without pinning the high-tier
   model (Claude Code Agent tool `model: opus`; Codex `spawn_agent` `model: gpt-6.2-sol`
   and `reasoning_effort: high`); write or re-type an agent report (a work order cites
-  it by path and at most five summary lines); write `human-gate.md`; treat its own judgment as ratification; commit; route anything after
-  a compaction before it re-read `STATUS.md` and the current group's open items.
+  it by path and at most five summary lines); write `human-gate.md`; treat its own
+  judgment as ratification; commit outside two-track mode, on `main` or on another
+  branch than its own track; push, rewrite history or skip the pre-commit gate; route
+  anything after a compaction or a resume before it re-read `STATUS.md` (its track
+  section) and the current group's open items.
 - Must escalate: routing ambiguity, matrix gaps, a second BLOCKED-ON on one stage, any
-  loop at round 3, to the human with the reports.
+  loop at round 3, to the human with the reports; in two-track mode at round 5, and
+  every escalation is parked and goes to the gate packet instead of a mid-run question.
 - Enforced by (Claude Code): hook guard-ownership (main session limited to its
-  territory); deny on `human-gate.md`; reviewer.
-- Enforced by (Codex): hook guard-ownership (same identity rule); instruction-only for
-  the rest.
+  territory; git commit rules of the two-track amendment); deny on `human-gate.md`;
+  pre-commit gate; reviewer.
+- Enforced by (Codex): hook guard-ownership (same identity and git rules); pre-commit
+  gate; instruction-only for the rest.
 
 ### factory-engineer
 - Tier: high, because it writes the constitution and a weak model widens a fence
@@ -642,8 +750,8 @@ Denied-action amendment (human decision of 2026-11-21, in force on ratification)
   `docs/incidents/**`.
 - Must escalate: documented commands that fail on replay (to the owner).
 - Enforced by (Claude Code): fence; hook guard-ownership (the inbox is create-only and
-  named per role); deny on Edit of `docs/agent-runs/inbox/**` (inbox files are moved
-  with `mv`, never edited).
+  named per role, from the section 2 append rows; only documentation-engineer moves
+  inbox files out, with `mv`, never editing them).
 - Enforced by (Codex): hook guard-ownership; tool and MCP fence instruction-only.
 
 ### incident-responder
@@ -747,10 +855,13 @@ Every path ends at the human.
 - Major upgrade: dependency-updater sends written analysis; the human decides.
 - BLOCKED-ON: the orchestrator routes the evidence to the named owner, gates the fix,
   and reruns the blocked agent fresh; a second block on one stage goes to the human.
-- Retries: a failing check is retried at most 3 times, then the agent reports
-  BLOCKED-ON.
+- Retries: a failing check is retried at most 3 times (5 in two-track mode), then the
+  agent reports BLOCKED-ON.
 - Denied action: a stop; never reach the same result through another tool; report
   BLOCKED-ON with the verbatim denial (AGENTS.md hard rule 9).
+- Two-track mode: every path above that goes to the human mid-run is parked instead
+  (section 3 item 11) and reaches the human through the gate packet; the human gates,
+  sign-offs and ratification themselves are unchanged.
 
 ## 7. Loops (orchestrator procedure)
 
@@ -773,7 +884,7 @@ When a test-engineer test fails:
 4. Fair: code-reviewer writes a repair brief (likely cause, what else could break, which
    tests must stay green); the orchestrator sends it to the owner; the owner fixes and
    runs `sbt check`; test-engineer reruns.
-Both loops stop after 3 rounds and go to the human.
+Both loops stop after 3 rounds (5 in two-track mode, then parked) and go to the human.
 
 Fresh review: code-reviewer and test-engineer run in the same harness that did the
 work, always as a freshly spawned agent with fresh context, never a continued agent and
@@ -806,5 +917,10 @@ paths, a short summary and, when it asks for one to be saved, the code-reviewer 
 verbatim; documentation-engineer files the reports and attachments unchanged, then
 updates and prunes `STATUS.md`, `PROJECT_MEMORY.md` and the affected `MODULE.md`.
 A digest whose report file is missing or empty goes back to the same agent, resumed to
-write it; after 3 failed attempts the task is BLOCKED-ON; nobody re-types a report.
+write it; after 3 failed attempts (5 in two-track mode) the task is BLOCKED-ON; nobody
+re-types a report.
 Every work order names the notes files to read first.
+In two-track mode each track's documentation-engineer writes only its own
+`## Track 1` or `## Track 2` section of `STATUS.md` (about 2.5K characters, with its
+"Parked" and "shared change" lists) and its own subsection of `PROJECT_MEMORY.md`; the
+short shared top of `STATUS.md` changes only as a shared change.

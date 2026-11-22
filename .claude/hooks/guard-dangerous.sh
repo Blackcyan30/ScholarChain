@@ -8,8 +8,8 @@
 # never run from an agent context, however the model was prompted, and shell reads of
 # secret files (Codex has no per-file read deny rule).
 # Owner: factory-engineer. Floor invariant: patterns may be added, never removed.
-# Known false positive: patterns also match prose inside heredocs or messages; reword
-# the prose, never weaken the list. Fails open if the payload cannot be parsed.
+# Known false positive: patterns also match prose inside heredocs; reword the prose,
+# never weaken the list. Fails open if the payload cannot be parsed.
 set -uo pipefail
 
 payload=$(cat)
@@ -21,6 +21,93 @@ c = ti.get("command") or ti.get("cmd") or ti.get("cli_command") or ""
 print(" ".join(map(str, c)) if isinstance(c, list) else c)
 ' 2>/dev/null || true)
 [ -z "$cmd" ] && exit 0
+# Commit and merge messages are data (repair P04-F1-R2): every quoted -m or --message
+# value of a git commit or git merge that is one single-quoted string, or one
+# double-quoted string with no $( or backtick, is replaced by MSG before every check
+# below. Such a value never runs, so no pattern is lost; flags outside it still match.
+# Anything else (unquoted, concatenated, a substitution) is kept and checked as before.
+# R3: quoted search patterns of grep, egrep, fgrep and rg (never rg --pre) are data too.
+# Only a git or grep word in command position is read this way, and nothing is masked
+# when the text could run as code (a pipe into a shell, eval or source, $( or a
+# backtick, xargs into a shell, or a shell -c).
+cmd=$(printf '%s' "$cmd" | python3 -c '
+import re, sys
+raw = sys.stdin.read()
+n, Q, STOP = len(raw), "\x27\"", " \t;&|\n()<>"
+def words(i):
+    out = []
+    while i < n:
+        if raw[i] in " \t":
+            i += 1; continue
+        if raw[i] in STOP:
+            break
+        s = i
+        while i < n and raw[i] not in STOP:
+            ch = raw[i]
+            if ch == "\\":
+                i += 2; continue
+            if ch in Q:
+                i += 1
+                while i < n and raw[i] != ch:
+                    i += 2 if ch == "\"" and raw[i] == "\\" else 1
+                i += 1; continue
+            i += 1
+        out.append((s, min(i, n)))
+    return out
+def quoted(v):
+    if re.fullmatch(r"\x27[^\x27]*\x27", v):
+        return True
+    return (re.fullmatch(r"\"(?:\\.|[^\"\\])*\"", v) is not None
+            and "$(" not in v and "`" not in v)
+WRAPS = ("env", "command", "exec", "time", "nohup", "nice", "timeout", "xargs")
+def at_command(i):
+    # The word at i starts a command: after a separator or a wrapper, never after
+    # another word such as echo, whose output a shell could run.
+    before = raw[:i].rstrip(" \t")
+    while True:
+        w = re.search(r"(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*=\S*|[a-z]+)$", before)
+        if not w or not (w.group(1) in WRAPS or "=" in w.group(1)):
+            break
+        before = before[:w.start(1)].rstrip(" \t")
+    return before == "" or before[-1] in ";&|(\n"
+spans = []
+SHELL = r"(?:\S+/)?(?:sh|bash|zsh|dash|ksh)"
+if re.search(r"\|\s*(?:" + SHELL + r"|eval|source|\.)(?:\s|$)|\beval\b|\$\(|`|"
+             r"\bxargs\s+(?:-\S+\s+)*" + SHELL + r"\b|"
+             r"\b" + SHELL + r"\s+(?:-\S+\s+)*-[a-zA-Z]*c\b", raw):
+    sys.stdout.write(raw); sys.exit(0)    # text may run as code: mask nothing
+for m in re.finditer(r"(?:^|(?<=[\s;&|(]))(?:grep|egrep|fgrep|rg)(?=[ \t])", raw):
+    ws = words(m.end())
+    if at_command(m.start()) and not any(raw[s:e].startswith("--pre") for s, e in ws):
+        spans += [w for w in ws if quoted(raw[w[0]:w[1]])]   # search patterns are data
+for m in re.finditer(r"(?:^|(?<=[\s;&|(]))git(?=[ \t])", raw):
+    if not at_command(m.start()):
+        continue
+    ws = words(m.end())
+    tx = [raw[s:e] for s, e in ws]
+    j = 0
+    while j < len(tx) and tx[j].startswith("-"):
+        j += 2 if tx[j] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                            "--config-env") else 1
+    if j >= len(tx) or tx[j] not in ("commit", "merge"):
+        continue
+    k = j + 1
+    while k < len(tx):
+        t, (s, e) = tx[k], ws[k]
+        if (t == "--message" or re.fullmatch(r"-[a-zA-Z]*m", t)) and k + 1 < len(tx):
+            if quoted(tx[k + 1]):
+                spans.append(ws[k + 1])
+            k += 2; continue
+        a = re.fullmatch(r"(--message=|-[a-zA-Z]*m)([\x27\"].*)", t)
+        if a and quoted(a.group(2)):
+            spans.append((s + len(a.group(1)), e))
+        k += 1
+out, last = [], 0
+for s, e in sorted(set(spans)):
+    if s >= last:
+        out.append(raw[last:s] + "MSG"); last = e
+sys.stdout.write("".join(out) + raw[last:])
+' 2>/dev/null || printf '%s' "$cmd")
 # A normalized copy closes spelling bypasses: backslash-newline joined, quotes removed,
 # runs of spaces and tabs collapsed. Every check below matches the raw command OR this
 # copy, so normalization only ever adds matches.
@@ -92,13 +179,19 @@ def tokens(s):
     for word in shlex.split(s[start:]):
         yield False, word
 
+HG = "human-gate.md"
+HG_WRITERS = {"tee", "cp", "mv", "rm", "truncate", "dd", "install", "ln", "touch",
+              "rsync", "unlink", "shred"}
+
 def segments(s):
     segs, cur, skip = [], [], False
     for operator, tok in tokens(s):
         if skip:
+            if skip == ">" and tok.endswith(HG):
+                blocks.append("a shell write to human-gate.md (written only by the human)")
             skip = False; continue
         if operator and set(tok) <= set("<>&") and ("<" in tok or ">" in tok):
-            skip = True; continue
+            skip = ">" if ">" in tok else True; continue
         if operator and set(tok) <= SEP:
             segs.append(cur); cur = []; continue
         cur.append(tok)
@@ -146,6 +239,20 @@ def analyze(argv, depth):
         for j, a in enumerate(args):
             if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", a) and j + 1 < len(args):
                 run(args[j + 1], depth + 1); break
+    # A real write to human-gate.md: a writer command, sed -i or perl -i, or git mv, rm,
+    # checkout or restore naming that file (a read or a mention elsewhere is data).
+    hg = any(a.endswith(HG) for a in args)
+    inplace = any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)
+    gitw = name == "git" and any(a in ("mv", "rm", "checkout", "restore") for a in args)
+    ops = [a for a in args if not a.startswith("-")]
+    if name in ("cp", "install", "ln", "rsync"):
+        # Copying from the file is a read; the write is a destination named for it, or
+        # a source named for it copied into a directory.
+        hg = bool(ops) and (ops[-1].endswith(HG) or (
+            any(a.endswith(HG) for a in ops[:-1])
+            and (ops[-1].endswith("/") or "-t" in args or os.path.isdir(ops[-1]))))
+    if hg and (name in HG_WRITERS or (name in ("sed", "gsed", "perl") and inplace) or gitw):
+        blocks.append("a shell write to human-gate.md (written only by the human)")
     if name in ("terraform", "tofu") and any(a in ("apply", "destroy") for a in args):
         blocks.append("raw terraform apply or destroy (the only apply path is scripts/deploy.sh)")
     if name == "git":
@@ -229,9 +336,12 @@ s='[[:space:]]'
 [[ "$cmd" =~ s3$s+sync$s.*--delete ]] && block "S3 sync with --delete"
 [[ "$cmd" =~ git$s(.*$s)?push$s(.*$s)?\+[^[:space:]] ]] && block "a force push (+refspec)"
 [[ "$cmd" =~ git$s+clean$s+-[a-zA-Z]*f ]] && block "git clean -f"
-[[ "$cmd" =~ git$s+commit$s(.*$s)?-n($s|$) ]] && block "a commit that skips the gate"
+# Per command segment (repair P04-F1-R3): -n after the commit, up to the next ; & | or
+# newline, so a later `git log -n 3` or `grep -n` is not read as a gate skip.
+seg="[^;&|"$'\n'"]"
+[[ "$cmd" =~ git$s+commit$s($seg*$s)?-n($s|$) ]] && block "a commit that skips the gate"
 # The same shapes on the normalized copy, with flags anywhere after the subcommand.
-w='[^;&|]'                               # stays inside one command segment
+w="[^;&|"$'\n'"]"                        # stays inside one command segment
 g="git($s-[^[:space:]]+($s[^-[:space:]][^[:space:]]*)?)*$s"   # git plus global options
 [[ "$norm" =~ (^|[^[:alnum:]_-])(terraform|tofu)$s($w*$s)?(apply|destroy)($s|$) ]] \
   && block "raw terraform apply or destroy (the only apply path is scripts/deploy.sh)"
@@ -294,8 +404,11 @@ if [[ "$cmd" == *cleanup.sh* ]]; then
   [ "$ok" -eq 1 ] || block "running scripts/cleanup.sh (human only)"
 fi
 
-# Shell writes to human-gate.md (human only).
-if [[ "$cmd" == *human-gate.md* ]] && [[ "$cmd" =~ ([>]|tee|sed$s+-i|perl$s+-i|mv$s|cp$s|rm$s|truncate|dd$s|install$s|ln$s) ]]; then
+# Shell writes to human-gate.md (human only). The structural pass above blocks real
+# writes (a redirect to it, or a writer command naming it) and treats mentions as data
+# (repair P04-F1-R1); this text match stays only as the fallback when that pass could
+# not parse the command.
+if [[ "$verdict" != "OK" ]] && [[ "$cmd" == *human-gate.md* ]] && [[ "$cmd" =~ ([>]|tee|sed$s+-i|perl$s+-i|mv$s|cp$s|rm$s|truncate|dd$s|install$s|ln$s) ]]; then
   block "a shell write to human-gate.md (written only by the human)"
 fi
 

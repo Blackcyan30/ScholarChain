@@ -33,10 +33,14 @@ and the milestone update at each group end is already the checkpoint.
    - <argument>, if given.
    An agent cut off by a usage limit wrote nothing after the limit, so the note relies
    only on `STATUS.md`, inbox reports and `git status`, never on a last-moment save.
+   In two-track mode (AGENTS.md) the note goes in the track's own `STATUS.md` section,
+   names the track branch and worktree, keeps the track's fixed harness, and the resume
+   is the human's outside loop, not a harness switch.
 3. Too close to the cut-off to delegate: write the same note to
    `docs/agent-runs/phase-NN/handoff.md` (orchestrator territory) instead; the next
    session's first task routes it to documentation-engineer for `STATUS.md`.
-4. Stop. Never commit; end with the resume command so the human can continue in the
+4. Stop. Never commit (in two-track mode the orchestrator's normal track commits still
+   apply); end with the resume command so the human can continue in the
    harness named.
 
 Report: the `STATUS.md` (or `handoff.md`) path, the next step it names, the harness to

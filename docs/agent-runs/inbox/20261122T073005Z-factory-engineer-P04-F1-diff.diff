@@ -1,0 +1,1367 @@
+diff --git a/.agents/skills/handoff/SKILL.md b/.agents/skills/handoff/SKILL.md
+index 32273df..22fb32d 100644
+--- a/.agents/skills/handoff/SKILL.md
++++ b/.agents/skills/handoff/SKILL.md
+@@ -36,10 +36,14 @@ and the milestone update at each group end is already the checkpoint.
+    - <argument>, if given.
+    An agent cut off by a usage limit wrote nothing after the limit, so the note relies
+    only on `STATUS.md`, inbox reports and `git status`, never on a last-moment save.
++   In two-track mode (AGENTS.md) the note goes in the track's own `STATUS.md` section,
++   names the track branch and worktree, keeps the track's fixed harness, and the resume
++   is the human's outside loop, not a harness switch.
+ 3. Too close to the cut-off to delegate: write the same note to
+    `docs/agent-runs/phase-NN/handoff.md` (orchestrator territory) instead; the next
+    session's first task routes it to documentation-engineer for `STATUS.md`.
+-4. Stop. Never commit; end with the resume command so the human can continue in the
++4. Stop. Never commit (in two-track mode the orchestrator's normal track commits still
++   apply); end with the resume command so the human can continue in the
+    harness named.
+ 
+ Report: the `STATUS.md` (or `handoff.md`) path, the next step it names, the harness to
+diff --git a/.claude/commands/handoff.md b/.claude/commands/handoff.md
+index fb4255c..1e63d75 100644
+--- a/.claude/commands/handoff.md
++++ b/.claude/commands/handoff.md
+@@ -33,10 +33,14 @@ and the milestone update at each group end is already the checkpoint.
+    - <argument>, if given.
+    An agent cut off by a usage limit wrote nothing after the limit, so the note relies
+    only on `STATUS.md`, inbox reports and `git status`, never on a last-moment save.
++   In two-track mode (AGENTS.md) the note goes in the track's own `STATUS.md` section,
++   names the track branch and worktree, keeps the track's fixed harness, and the resume
++   is the human's outside loop, not a harness switch.
+ 3. Too close to the cut-off to delegate: write the same note to
+    `docs/agent-runs/phase-NN/handoff.md` (orchestrator territory) instead; the next
+    session's first task routes it to documentation-engineer for `STATUS.md`.
+-4. Stop. Never commit; end with the resume command so the human can continue in the
++4. Stop. Never commit (in two-track mode the orchestrator's normal track commits still
++   apply); end with the resume command so the human can continue in the
+    harness named.
+ 
+ Report: the `STATUS.md` (or `handoff.md`) path, the next step it names, the harness to
+diff --git a/.claude/hooks/guard-dangerous.sh b/.claude/hooks/guard-dangerous.sh
+index a62cf87..5192ab4 100755
+--- a/.claude/hooks/guard-dangerous.sh
++++ b/.claude/hooks/guard-dangerous.sh
+@@ -8,8 +8,8 @@
+ # never run from an agent context, however the model was prompted, and shell reads of
+ # secret files (Codex has no per-file read deny rule).
+ # Owner: factory-engineer. Floor invariant: patterns may be added, never removed.
+-# Known false positive: patterns also match prose inside heredocs or messages; reword
+-# the prose, never weaken the list. Fails open if the payload cannot be parsed.
++# Known false positive: patterns also match prose inside heredocs; reword the prose,
++# never weaken the list. Fails open if the payload cannot be parsed.
+ set -uo pipefail
+ 
+ payload=$(cat)
+@@ -21,6 +21,67 @@ c = ti.get("command") or ti.get("cmd") or ti.get("cli_command") or ""
+ print(" ".join(map(str, c)) if isinstance(c, list) else c)
+ ' 2>/dev/null || true)
+ [ -z "$cmd" ] && exit 0
++# Commit and merge messages are data (repair P04-F1-R2): every quoted -m or --message
++# value of a git commit or git merge that is one single-quoted string, or one
++# double-quoted string with no $( or backtick, is replaced by MSG before every check
++# below. Such a value never runs, so no pattern is lost; flags outside it still match.
++# Anything else (unquoted, concatenated, a substitution) is kept and checked as before.
++cmd=$(printf '%s' "$cmd" | python3 -c '
++import re, sys
++raw = sys.stdin.read()
++n, Q, STOP = len(raw), "\x27\"", " \t;&|\n()<>"
++def words(i):
++    out = []
++    while i < n:
++        if raw[i] in " \t":
++            i += 1; continue
++        if raw[i] in STOP:
++            break
++        s = i
++        while i < n and raw[i] not in STOP:
++            ch = raw[i]
++            if ch == "\\":
++                i += 2; continue
++            if ch in Q:
++                i += 1
++                while i < n and raw[i] != ch:
++                    i += 2 if ch == "\"" and raw[i] == "\\" else 1
++                i += 1; continue
++            i += 1
++        out.append((s, min(i, n)))
++    return out
++def quoted(v):
++    if re.fullmatch(r"\x27[^\x27]*\x27", v):
++        return True
++    return (re.fullmatch(r"\"(?:\\.|[^\"\\])*\"", v) is not None
++            and "$(" not in v and "`" not in v)
++spans = []
++for m in re.finditer(r"(?:^|(?<=[\s;&|(]))git(?=[ \t])", raw):
++    ws = words(m.end())
++    tx = [raw[s:e] for s, e in ws]
++    j = 0
++    while j < len(tx) and tx[j].startswith("-"):
++        j += 2 if tx[j] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace",
++                            "--config-env") else 1
++    if j >= len(tx) or tx[j] not in ("commit", "merge"):
++        continue
++    k = j + 1
++    while k < len(tx):
++        t, (s, e) = tx[k], ws[k]
++        if (t == "--message" or re.fullmatch(r"-[a-zA-Z]*m", t)) and k + 1 < len(tx):
++            if quoted(tx[k + 1]):
++                spans.append(ws[k + 1])
++            k += 2; continue
++        a = re.fullmatch(r"(--message=|-[a-zA-Z]*m)([\x27\"].*)", t)
++        if a and quoted(a.group(2)):
++            spans.append((s + len(a.group(1)), e))
++        k += 1
++out, last = [], 0
++for s, e in sorted(set(spans)):
++    if s >= last:
++        out.append(raw[last:s] + "MSG"); last = e
++sys.stdout.write("".join(out) + raw[last:])
++' 2>/dev/null || printf '%s' "$cmd")
+ # A normalized copy closes spelling bypasses: backslash-newline joined, quotes removed,
+ # runs of spaces and tabs collapsed. Every check below matches the raw command OR this
+ # copy, so normalization only ever adds matches.
+@@ -92,13 +153,19 @@ def tokens(s):
+     for word in shlex.split(s[start:]):
+         yield False, word
+ 
++HG = "human-gate.md"
++HG_WRITERS = {"tee", "cp", "mv", "rm", "truncate", "dd", "install", "ln", "touch",
++              "rsync", "unlink", "shred"}
++
+ def segments(s):
+     segs, cur, skip = [], [], False
+     for operator, tok in tokens(s):
+         if skip:
++            if skip == ">" and tok.endswith(HG):
++                blocks.append("a shell write to human-gate.md (written only by the human)")
+             skip = False; continue
+         if operator and set(tok) <= set("<>&") and ("<" in tok or ">" in tok):
+-            skip = True; continue
++            skip = ">" if ">" in tok else True; continue
+         if operator and set(tok) <= SEP:
+             segs.append(cur); cur = []; continue
+         cur.append(tok)
+@@ -146,6 +213,20 @@ def analyze(argv, depth):
+         for j, a in enumerate(args):
+             if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", a) and j + 1 < len(args):
+                 run(args[j + 1], depth + 1); break
++    # A real write to human-gate.md: a writer command, sed -i or perl -i, or git mv, rm,
++    # checkout or restore naming that file (a read or a mention elsewhere is data).
++    hg = any(a.endswith(HG) for a in args)
++    inplace = any(re.fullmatch(r"-[a-zA-Z]*i\S*|--in-place\S*", a) for a in args)
++    gitw = name == "git" and any(a in ("mv", "rm", "checkout", "restore") for a in args)
++    ops = [a for a in args if not a.startswith("-")]
++    if name in ("cp", "install", "ln", "rsync"):
++        # Copying from the file is a read; the write is a destination named for it, or
++        # a source named for it copied into a directory.
++        hg = bool(ops) and (ops[-1].endswith(HG) or (
++            any(a.endswith(HG) for a in ops[:-1])
++            and (ops[-1].endswith("/") or "-t" in args or os.path.isdir(ops[-1]))))
++    if hg and (name in HG_WRITERS or (name in ("sed", "gsed", "perl") and inplace) or gitw):
++        blocks.append("a shell write to human-gate.md (written only by the human)")
+     if name in ("terraform", "tofu") and any(a in ("apply", "destroy") for a in args):
+         blocks.append("raw terraform apply or destroy (the only apply path is scripts/deploy.sh)")
+     if name == "git":
+@@ -294,8 +375,11 @@ if [[ "$cmd" == *cleanup.sh* ]]; then
+   [ "$ok" -eq 1 ] || block "running scripts/cleanup.sh (human only)"
+ fi
+ 
+-# Shell writes to human-gate.md (human only).
+-if [[ "$cmd" == *human-gate.md* ]] && [[ "$cmd" =~ ([>]|tee|sed$s+-i|perl$s+-i|mv$s|cp$s|rm$s|truncate|dd$s|install$s|ln$s) ]]; then
++# Shell writes to human-gate.md (human only). The structural pass above blocks real
++# writes (a redirect to it, or a writer command naming it) and treats mentions as data
++# (repair P04-F1-R1); this text match stays only as the fallback when that pass could
++# not parse the command.
++if [[ "$verdict" != "OK" ]] && [[ "$cmd" == *human-gate.md* ]] && [[ "$cmd" =~ ([>]|tee|sed$s+-i|perl$s+-i|mv$s|cp$s|rm$s|truncate|dd$s|install$s|ln$s) ]]; then
+   block "a shell write to human-gate.md (written only by the human)"
+ fi
+ 
+diff --git a/.claude/hooks/guard-ownership.sh b/.claude/hooks/guard-ownership.sh
+index 825460b..1197ed7 100755
+--- a/.claude/hooks/guard-ownership.sh
++++ b/.claude/hooks/guard-ownership.sh
+@@ -11,8 +11,12 @@
+ #    A Write rule protects a path from every write, move and delete.
+ #    An Edit rule without a Write rule makes a path create-only: an existing file is
+ #    never overwritten, appended to or deleted, and a new file needs a territory row of
+-#    the caller; moving a file out stays allowed (documentation-engineer files the
+-#    inbox with mv).
++#    the caller; moving a file out stays allowed.
++#    Append-only paths (repair P04-F1-R1): a path inside the area of a territory append
++#    row (the inbox, releases/, experiments/*/raw/, load-tests/*/raw/) that no actor may
++#    allow-write is create-only from the territory block alone: an existing file is
++#    never overwritten, appended to, moved or deleted, except that documentation-engineer
++#    moves inbox files out at milestones, and a new file needs a row of the caller.
+ #    Shell writes recognized: redirections (> >> >| &> <>), tee, cp, mv, install, ln,
+ #    rsync, sed -i, perl -i, dd of=, truncate, touch, rm, unlink, shred, and git mv, rm,
+ #    checkout and restore; also inside sh -c, bash -c, eval, command substitutions,
+@@ -20,6 +24,16 @@
+ #    Not recognized: files written by a program the command runs (python, a build tool,
+ #    patch, git apply) or through a path computed at run time; AGENTS.md hard rule 9
+ #    (a denied action is a stop) covers those by instruction.
++# 3. Git (two-track amendment, 2026-11-22; repair P04-F1-R1): git push is blocked for
++#    every caller. In this repository and its worktrees git add, commit, merge,
++#    cherry-pick, revert, am, pull and rebase are blocked for every caller but the
++#    orchestrator; rebase, commit --amend, pull and cherry-pick always; commit-making
++#    commands outside the worktree the session started in (CLAUDE_PROJECT_DIR, else the
++#    payload cwd) or off its own track-1 or track-2 branch; and a merge of anything but
++#    main. Aliases (git -c alias.x=..., repository config) are resolved. It fails closed:
++#    an unresolvable directory, GIT_DIR or --git-dir redirection, a computed subcommand,
++#    a shell alias, xargs or unparsable quoting is blocked. Single-quoted text is data.
++#    Git run by a script or program is not recognized (instruction-only).
+ # Caller identity: the payload field agent_type (sent by Claude Code and by Codex for
+ # subagents, probed 2026-11-19); without it, the SCHOLARCHAIN_ROLE environment variable
+ # the human set when launching a role session; without that, the orchestrator.
+@@ -177,6 +191,20 @@ WRAP = {"command", "exec", "env", "nohup", "time", "nice", "timeout", "stdbuf",
+         "builtin", "then", "do", "else", "elif", "if", "while", "until", "!", "{", "}",
+         "sudo", "doas"}
+ GIT_VAL = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
++GIT_HISTORY = {"add", "commit", "merge", "cherry-pick", "revert", "am", "pull", "rebase",
++               "push", "commit-tree", "update-ref", "fast-import", "replace",
++               "filter-branch", "checkout", "switch", "branch", "symbolic-ref"}
++GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
++           "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"}
++git_ops = []                                   # one dict per git invocation
++git_env = []                                   # GIT_* set by a separate assignment
++
++def git_env_name(e):
++    return e in GIT_ENV or e.startswith("GIT_CONFIG")
++
++def unknown_op(here):
++    return {"sub": None, "rest": [], "base": here, "cvals": [], "redirect": False,
++            "xargs": False}
+ COPY_VAL = {"cp": "St", "mv": "St", "ln": "St", "install": "Stmog", "rsync": "efBTM"}
+ LONG_VAL = {"--target-directory", "--suffix", "--mode", "--owner", "--group", "--rsh",
+             "--filter", "--exclude", "--include", "--exclude-from", "--include-from",
+@@ -236,8 +264,38 @@ def tokenize(s):
+     return out
+ 
+ def substitutions(t):
+-    inner = re.findall(r"\$\(((?:[^()]|\([^()]*\))*)\)", t) + re.findall(r"`([^`]*)`", t)
+-    return [x for x in inner if not x.startswith("(")]
++    """Command substitutions bash runs: unquoted or double-quoted, never single-quoted."""
++    out, i, q = [], 0, None
++    while i < len(t):
++        c = t[i]
++        if q == "\x27":
++            q = None if c == "\x27" else q
++            i += 1
++            continue
++        if c == "\\":
++            i += 2
++            continue
++        if c == "\x27" and q is None:
++            q = c
++        elif c == "\"":
++            q = None if q == c else c
++        elif t.startswith("$(", i) and not t.startswith("$((", i):
++            depth, j = 1, i + 2
++            while j < len(t) and depth:
++                depth += {"(": 1, ")": -1}.get(t[j], 0)
++                j += 1
++            out.append(t[i + 2:j - 1])
++            i = j
++            continue
++        elif c == "`":
++            j = t.find("`", i + 1)
++            if j < 0:
++                break
++            out.append(t[i + 1:j])
++            i = j + 1
++            continue
++        i += 1
++    return out
+ 
+ def resolve(base, p):
+     return os.path.normpath(os.path.join(base, os.path.expanduser(p)))
+@@ -287,6 +345,7 @@ def short_flag(args, ch):
+     return any(a.startswith("-") and not a.startswith("--") and ch in a[1:] for a in args)
+ 
+ def analyze(argv, here, depth, out):
++    envs, via_xargs = [], False
+     while argv:
+         a = argv[0]
+         if a == "eval":
+@@ -294,12 +353,23 @@ def analyze(argv, here, depth, out):
+             return here
+         if (a in WRAP or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", a)
+                 or re.fullmatch(r"-\S*|\d+[smhd]?", a)):
++            if a == "xargs":
++                via_xargs = True
++            elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", a):
++                envs.append(a.split("=", 1)[0])
+             argv = argv[1:]
+             continue
+         break
+     if not argv:
++        git_env.extend(e for e in envs if git_env_name(e))   # X=1 alone: shell state
++        return here
++    if re.search(r"[$`]", argv[0]):
++        git_ops.append(unknown_op(here))       # a command word from an expansion
+         return here
+     name, args = os.path.basename(argv[0]), argv[1:]
++    if name in ("export", "declare", "typeset", "readonly", "local"):
++        git_env.extend(a.split("=", 1)[0] for a in args
++                       if git_env_name(a.split("=", 1)[0]))
+ 
+     def add(p, kind, tree=False, base=None):
+         push(out, base or here, p, kind, tree)
+@@ -354,12 +424,20 @@ def analyze(argv, here, depth, out):
+                 i = j
+             i += 1
+     elif name == "git":
+-        i, base = 0, here
++        i, base, cvals = 0, here, []
++        redirect = any(git_env_name(e) for e in envs)
+         while i < len(args) and args[i].startswith("-"):
+             if args[i] == "-C" and i + 1 < len(args):
+                 base = resolve(base, args[i + 1])
++            elif args[i] == "-c" and i + 1 < len(args):
++                cvals.append(args[i + 1])
++            elif args[i].split("=")[0] in ("--git-dir", "--work-tree", "--namespace",
++                                           "--config-env"):
++                redirect = True
+             i += 2 if args[i] in GIT_VAL else 1
+         sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
++        git_ops.append({"sub": sub, "rest": rest, "base": base, "cvals": cvals,
++                        "redirect": redirect, "xargs": via_xargs})
+         if sub == "mv":
+             copy_like(rest, base, True, "")
+         elif sub == "rm" and "--cached" not in rest:
+@@ -469,16 +547,187 @@ def run(s, here, depth, out):
+     return here
+ 
+ shell_targets = []
++start = cwd
++if isinstance(ti.get("workdir"), str) and ti.get("workdir"):
++    start = os.path.realpath(os.path.join(cwd, os.path.expanduser(ti["workdir"])))
+ if shell:
+-    cmd = presub(raw, cwd)
++    cmd = presub(raw, start)
+     try:
+-        run(cmd, cwd, 0, shell_targets)
++        run(cmd, start, 0, shell_targets)
+     except (ValueError, RecursionError):
+         # Unparsable quoting: every path-like word of a write-shaped command is a target.
+         if re.search(r">|\b(tee|cp|mv|install|ln|rsync|sed|perl|dd|truncate|touch|rm|"
+                      r"unlink|shred|git)\b", cmd):
+             for w in re.findall(r"[^\s\x27\"<>|;&()`]+", cmd):
+-                shell_targets.append((resolve(cwd, w), "write", False))
++                shell_targets.append((resolve(start, w), "write", False))
++        if re.search(r"\bgit\b|\$", cmd):    # cannot tell which git command: unknown
++            git_ops.append(unknown_op(start))
++
++# Git check (two-track amendment, 2026-11-22; repair P04-F1-R1). See header item 3.
++def git_out(base, *a):
++    try:
++        out = subprocess.run(["git", "-C", base] + list(a), capture_output=True,
++                             text=True, check=True).stdout.strip()
++        return out or None
++    except Exception:
++        return None
++
++TRACKS = ("track-1", "track-2")
++GIT_SAFE = {"status", "diff", "log", "show", "blame", "ls-files", "ls-tree", "rev-parse",
++            "rev-list", "branch", "grep", "fetch", "mv", "rm", "checkout", "restore",
++            "switch", "stash", "tag", "init", "clone", "config", "remote", "worktree",
++            "reset", "describe", "shortlog", "cat-file", "for-each-ref", "merge-base",
++            "apply", "format-patch", "notes", "reflog", "clean", "symbolic-ref",
++            "update-index", "hash-object", "help", "version", "show-ref",
++            "check-ignore", "name-rev", "count-objects", "var", "whatchanged",
++            "range-diff", "difftool", "bisect", "gc", "fsck", "rerere", "submodule",
++            "sparse-checkout", "archive", "bundle", "maintenance", "mergetool", ""}
++MERGE_VAL = {"-m", "-F", "-s", "-X", "--strategy", "--strategy-option", "--file",
++             "--message", "--into-name", "--cleanup"}
++GIT_RULE = (" (AGENTS.md, hard rule 8 and Two-track mode; docs/agents.md section 4,"
++            " two-track amendment).")
++
++def git_block(msg):
++    say(msg + GIT_RULE + STOP)
++    sys.exit(2)
++
++def git_dir_of(base):
++    """(nearest existing directory, common dir, top level), None if unresolvable."""
++    if re.search(r"[$`]", base):
++        return None
++    p = base
++    while p and not os.path.isdir(p):
++        p = os.path.dirname(p)
++    common = git_out(p, "rev-parse", "--path-format=absolute", "--git-common-dir")
++    top = git_out(p, "rev-parse", "--show-toplevel")
++    return (p, os.path.realpath(common) if common else None,
++            os.path.realpath(top) if top else None)
++
++def effective(op):
++    """The git subcommand that really runs, after aliases; None when unknowable."""
++    sub, rest = op["sub"], list(op["rest"])
++    if sub is None or op["xargs"]:
++        return None, rest
++    for _ in range(5):
++        if sub in GIT_HISTORY or sub in GIT_SAFE:
++            return sub, rest
++        if re.search(r"[$`]", sub) or sub.startswith("-"):
++            return None, rest
++        key = "alias." + sub.lower()
++        inline = [v.split("=", 1)[1] for v in op["cvals"]
++                  if "=" in v and v.split("=", 1)[0].lower() == key]
++        d = git_dir_of(op["base"])
++        if inline:
++            alias = inline[-1]
++        elif d is None:
++            return None, rest
++        else:
++            alias = git_out(d[0], "config", "--get", key)
++        if not alias:
++            return sub, rest                   # not a git command: git refuses it
++        if alias.startswith("!") or not alias.split():
++            return None, rest
++        words = alias.split()
++        sub, rest = words[0], words[1:] + rest
++    return None, rest
++
++home_common = git_out(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
++home_common = os.path.realpath(home_common) if home_common else None
++pdir = os.environ.get("CLAUDE_PROJECT_DIR") or ""
++home_top = git_out(pdir, "rev-parse", "--show-toplevel") if os.path.isdir(pdir) else None
++home_top = os.path.realpath(home_top or root)
++# The session own track branch comes from its worktree path, never from the live HEAD
++# (repair P04-F1-R2): ~/dev/ScholarChain-t1 is track-1, ~/dev/ScholarChain-t2 is
++# track-2, and any other worktree (the main folder) has none, so it never commits.
++TRACK_DIRS = (("-t1", "track-1"), ("-t2", "track-2"))
++home_track = next((b for s, b in TRACK_DIRS if home_top.endswith(s)), None)
++BRANCHES = {"main", "master"} | set(TRACKS)
++COMMITS = {"add", "commit", "merge", "cherry-pick", "revert", "am", "pull", "rebase",
++           "commit-tree", "update-ref"}
++NEVER = {"fast-import", "replace", "filter-branch"}
++BRANCH_WRITE = {"-f", "--force", "-m", "-M", "--move", "-c", "-C", "--copy", "-d", "-D",
++                "--delete"}
++VALUED = {"-m", "-F", "-s", "-X", "-b", "-B", "-c", "-C", "--orphan", "--strategy",
++          "--strategy-option", "--file", "--message", "--into-name", "--cleanup"}
++
++def positionals(rest):
++    pos, i = [], 0
++    while i < len(rest):
++        if rest[i] == "--":
++            break
++        if rest[i] in VALUED:
++            i += 2
++            continue
++        if not rest[i].startswith("-"):
++            pos.append(rest[i])
++        i += 1
++    return pos
++
++for op in git_ops:
++    sub, rest = effective(op)
++    d = git_dir_of(op["base"])
++    if sub == "push":
++        git_block("agents never push; only the human pushes")
++    if op["redirect"] or git_env:
++        git_block("git run with GIT_DIR, --git-dir, --config-env or a GIT_CONFIG*"
++                  " variable cannot be checked; run plain git in your own worktree")
++    if d is not None and d[1] is not None and d[1] != home_common:
++        continue                               # another repository: not governed here
++    if sub is None:
++        git_block("this command cannot be checked (a command word from a variable or"
++                  " substitution, a shell alias, xargs or unparsable quoting); run the plain"
++                  " command in your own worktree")
++    if sub not in GIT_HISTORY:
++        continue
++    pos = positionals(rest)
++    if sub in ("checkout", "switch"):
++        creates = any(a in ("-b", "-B", "-c", "-C", "--orphan") for a in rest)
++        other = bool(pos) and pos[0] in BRANCHES and pos[0] != home_track
++        if "--" not in rest and not creates and (
++                other or any(a.startswith("--ignore-other") for a in rest)):
++            git_block(f"never switch a worktree to main or another track branch ({sub}"
++                      f" {pos[:1]})")
++        continue
++    if sub == "branch":
++        if any(a in BRANCH_WRITE or (a.startswith("-") and not a.startswith("--")
++                                     and set(a[1:]) & set("fmMcCdD")) for a in rest):
++            git_block("agents never force, move, copy or delete a branch")
++        continue
++    if sub == "symbolic-ref":
++        if len(pos) >= 2 or "-d" in rest or "--delete" in rest:
++            git_block("agents never repoint HEAD with git symbolic-ref")
++        continue
++    if sub in NEVER:
++        git_block(f"agents never run git {sub} (it rewrites history or refs)")
++    if d is None or d[1] is None:
++        git_block(f"git {sub} must run plainly inside this repository: its directory"
++                  " cannot be resolved")
++    if agent != "orchestrator":
++        git_block(f"{agent} may not run git {sub}: only the track orchestrator stages and"
++                  " commits")
++    if sub == "rebase" or (sub == "commit" and any(
++            len(a) >= 4 and "--amend".startswith(a.split("=")[0]) for a in rest)):
++        git_block("agents never rewrite history (rebase, commit --amend); make a new"
++                  " commit")
++    if sub in ("pull", "cherry-pick"):
++        git_block(f"the orchestrator never runs git {sub}; it merges only main into its"
++                  " own track branch")
++    branch = git_out(d[0], "symbolic-ref", "--short", "-q", "HEAD")
++    if d[2] != home_top or home_track is None or branch != home_track:
++        where = d[2] or d[0]
++        on = branch or "a detached HEAD"
++        own = home_track or "no track branch"
++        git_block(f"agents stage and commit only on their own track branch, in the"
++                  f" worktree the session started in ({home_top}, {own}); {where} is on"
++                  f" {on}; main changes only through the human")
++    if sub == "update-ref" and ("--stdin" in rest or not pos
++                                or pos[0] not in ("HEAD", "refs/heads/" + home_track)):
++        git_block(f"git update-ref may move only the session own branch ({home_track})")
++    if sub == "merge":
++        ctrl = any(x in ("--abort", "--continue", "--quit") for x in rest)
++        if not (pos == ["main"] or (ctrl and not pos)):
++            git_block("the orchestrator merges only main into its own track branch (git"
++                      " merge main, or git merge --abort, --continue or --quit)")
+ 
+ # 3. Deny-path check (file tools and shell writes).
+ deny_targets = [(f, "write" if k != "delete" else "delete", False) for f, k in targets]
+@@ -486,7 +735,7 @@ deny_targets += shell_targets
+ if deny_targets and wdeny is None:
+     print("guard-ownership: cannot parse .claude/settings.json; its Write and Edit deny"
+           " paths are not enforced for this call", file=sys.stderr)
+-    sys.exit(0)
++    wdeny, edeny = [], []
+ 
+ def pmatch(p, rel):
+     p = p[2:] if p.startswith("./") else p
+@@ -512,6 +761,48 @@ ADDENDUM = (" To add to or correct a report, write a new file"
+             " <UTC timestamp>-<role>-<task id>-addendum.md that names the original"
+             " (AGENTS.md, Reports).")
+ 
++AREAS = sorted({os.path.dirname(g) + "/**" for a, m, g in rules if m == "append"}) \
++    if rules else []
++INBOX_DIR = "docs/agent-runs/inbox/"
++
++def append_only(rel):
++    """Inside an append row area, and no actor may allow-write or value-edit it."""
++    if not any(glob_re(g).match(rel) for g in AREAS):
++        return False
++    modes = set()
++    for a in actors:
++        modes |= grants(a, rel)
++    return not (modes & {"allow", "values"})
++
++def append_check(rel, real, kind, exists, isdir, hint):
++    if isdir:
++        files = [x for g in AREAS for x in existing(g)
++                 if os.path.isfile(x) and under(x, real)
++                 and append_only(os.path.relpath(x, root))]
++        if not files:
++            return None
++        rels = [os.path.relpath(x, root) for x in files]
++        if (kind == "move_out" and agent == "documentation-engineer"
++                and all(r.startswith(INBOX_DIR) for r in rels)):
++            return None
++        return (f"{rel} holds the append-only file {rels[0]} (docs/agents.md section 2):"
++                " never overwrite, move or delete it." + hint)
++    if not append_only(rel):
++        return None
++    if exists:
++        if (kind == "move_out" and agent == "documentation-engineer"
++                and rel.startswith(INBOX_DIR)):
++            return None
++        return (f"{rel} already exists and is append-only (docs/agents.md section 2):"
++                " never overwrite, append to, move or delete it; only"
++                " documentation-engineer moves inbox files out." + hint)
++    names = {rel} | {re.sub(r"\$\((?:[^()]|\([^()]*\))*\)", v, rel) for v in ("", "Z")}
++    if kind == "create" and not any(grants(agent, n) for n in names):
++        who = ", ".join(owners_of(rel)) or "no role"
++        return (f"{agent} may not create {rel}: it is append-only, and only its territory"
++                f" owner ({who}) creates it." + hint)
++    return None
++
+ def deny_check(full, kind, tree):
+     if any(c in full for c in "*?["):
+         for x in glob.glob(full):
+@@ -558,6 +849,8 @@ def deny_check(full, kind, tree):
+                 return (f"{rel} holds the existing file {os.path.relpath(hit, root)}, which"
+                         f" the deny rule Edit({p}) in .claude/settings.json makes"
+                         " create-only." + ADDENDUM)
++    if rules is not None:
++        return append_check(rel, real, kind, exists, isdir, hint)
+     return None
+ 
+ for full, kind, tree in deny_targets:
+diff --git a/.claude/hooks/test_guard_dangerous.py b/.claude/hooks/test_guard_dangerous.py
+index 1e3b13b..ac919b6 100644
+--- a/.claude/hooks/test_guard_dangerous.py
++++ b/.claude/hooks/test_guard_dangerous.py
+@@ -30,5 +30,92 @@ class GuardPunctuationTest(unittest.TestCase):
+                 self.assertEqual(result.returncode, expected, result.stderr)
+ 
+ 
++class GuardHumanGateTest(unittest.TestCase):
++    """Repair P04-F1-R1: real writes to human-gate.md are blocked, mentions are data."""
++
++    def run_hook(self, command):
++        return subprocess.run(
++            [HOOK], input=json.dumps({"tool_input": {"command": command}}),
++            capture_output=True, text=True, check=False,
++        )
++
++    def test_mentions_and_reads_pass(self):
++        for command in [
++            "mv docs/agent-runs/inbox/a.md docs/agent-runs/phase-03/",
++            "ls docs/agent-runs/phase-03/human-gate.md; mv a b",
++            "cat docs/agent-runs/phase-03/human-gate.md > /tmp/x",
++            "grep -n APPROVED docs/agent-runs/phase-03/human-gate.md | tee /tmp/out",
++            "cp docs/agent-runs/phase-03/human-gate.md /tmp/gate.txt",
++            "cat > notes.md <<'EOF'\necho x > docs/agent-runs/phase-03/human-gate.md\nEOF",
++        ]:
++            with self.subTest(command=command):
++                result = self.run_hook(command)
++                self.assertEqual(result.returncode, 0, result.stderr)
++
++    def test_real_writes_are_blocked(self):
++        gate = "docs/agent-runs/phase-03/human-gate.md"
++        for command in [
++            f"echo x > {gate}",
++            f"printf x | tee {gate}",
++            f"cp /tmp/x {gate}",
++            "cp docs/agent-runs/phase-02/human-gate.md docs/agent-runs/phase-03/",
++            f"rm {gate}",
++            f"sed -i s/a/b/ {gate}",
++            f"mv {gate} /tmp/",
++            f"git checkout -- {gate}",
++            f"dd if=/dev/zero of={gate}",
++            f"cat > {gate} <<'EOF'\nok\nEOF",
++        ]:
++            with self.subTest(command=command):
++                result = self.run_hook(command)
++                self.assertEqual(result.returncode, 2, result.stderr)
++                self.assertIn("human-gate.md", result.stderr)
++
++
++class GuardCommitMessageTest(unittest.TestCase):
++    """Repair P04-F1-R2: commit message text is data; real gate-skipping flags block."""
++
++    def run_hook(self, command):
++        return subprocess.run(
++            [HOOK], input=json.dumps({"tool_input": {"command": command}}),
++            capture_output=True, text=True, check=False,
++        )
++
++    def test_realistic_messages_pass(self):
++        for command in [
++            "git commit -m 'fix(storage): truncate long titles'",
++            'git commit -m "fix(storage): truncate long titles"',
++            "git commit -m 'feat(hadoop): add the parser' -m 'phase 04, hadoop-engineer'",
++            "git commit -m 'fix(spark): run -n times when needed'",
++            'git commit -m "docs(notes): never pass -n or --no-verify"',
++            "git commit -m 'docs(agents): agents never push --force or drop table'",
++            "git commit -q -m 'chore(rag): renaming and tuning' -m 'no notes, no -n here'",
++            "git add -- a.md && git commit -m 'test(core): an inline -n in text'",
++            "git commit --message='fix(core): rm -rf / is only prose'",
++            "git commit -m'fix(core): -n in an attached message'",
++            "git merge --no-edit -m 'merge main: truncate notes' main",
++        ]:
++            with self.subTest(command=command):
++                result = self.run_hook(command)
++                self.assertEqual(result.returncode, 0, result.stderr)
++
++    def test_real_flags_still_block(self):
++        for command in [
++            "git commit --no-verify -m 'fix(core): x'",
++            "git commit -n -m 'fix(core): x'",
++            "git commit -m 'fix(core): x' -n",
++            "git commit -anm 'fix(core): x'",
++            "git commit -m 'fix(core): x' --no-verify",
++            'git commit -m "$(echo --no-verify)" --no-verify',
++            "git commit -m 'msg' && git push --force",
++            "git commit -m 'msg'; rm -rf /",
++            'git commit -m "`git push --force`"',
++            "git -c core.hooksPath=/dev/null commit -m 'x'",
++        ]:
++            with self.subTest(command=command):
++                result = self.run_hook(command)
++                self.assertEqual(result.returncode, 2, result.stderr)
++
++
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/.claude/hooks/test_guard_ownership.py b/.claude/hooks/test_guard_ownership.py
+index 1c27cbf..ad5477e 100644
+--- a/.claude/hooks/test_guard_ownership.py
++++ b/.claude/hooks/test_guard_ownership.py
+@@ -177,5 +177,272 @@ class GuardOwnershipShellTest(unittest.TestCase):
+                 self.assertEqual(result.returncode, expected, result.stderr)
+ 
+ 
++class GuardOwnershipGitTest(unittest.TestCase):
++    """Two-track amendment: who may commit, on which branch, and what is never run."""
++
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = os.path.realpath(tempfile.mkdtemp(prefix="guard-git-"))
++        cls.main = os.path.join(cls.tmp, "repo")
++        cls.t1 = os.path.join(cls.tmp, "repo-t1")
++        cls.other = os.path.join(cls.tmp, "scratch")
++        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c",
++               "commit.gpgsign=false"]
++        for repo in (cls.main, cls.other):
++            subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
++            for rel, src in (("docs/agents.md", "docs/agents.md"),
++                             (".claude/settings.json", ".claude/settings.json")):
++                path = os.path.join(repo, rel)
++                os.makedirs(os.path.dirname(path), exist_ok=True)
++                Path(path).write_text((REPO / src).read_text())
++            subprocess.run(git + ["-C", repo, "add", "-A"], check=True)
++            subprocess.run(git + ["-C", repo, "commit", "-q", "--no-verify", "-m", "init"],
++                           check=True)
++        cls.t2 = os.path.join(cls.tmp, "repo-t2")
++        cls.home = os.path.join(cls.tmp, "home")             # not a repository
++        os.makedirs(cls.home)
++        for branch, path in (("track-1", cls.t1), ("track-2", cls.t2)):
++            subprocess.run(["git", "-C", cls.main, "worktree", "add", "-q", "-b", branch,
++                            path], check=True)
++        subprocess.run(["git", "-C", cls.main, "config", "alias.ci", "commit"], check=True)
++        # A Track 1 path forced onto track-2 (git worktree add -f, like checkout
++        # --ignore-other-worktrees): its home branch is still track-1.
++        cls.forced = os.path.join(cls.tmp, "forced-t1")
++        subprocess.run(["git", "-C", cls.main, "worktree", "add", "-q", "-f", cls.forced,
++                        "track-2"], check=True)
++
++    @classmethod
++    def tearDownClass(cls):
++        shutil.rmtree(cls.tmp)
++
++    def check(self, cases, expected, agent=None, root=None, project=None):
++        root = root or self.t1
++        for command in cases:
++            with self.subTest(command=command, agent=agent, root=root):
++                payload = {"tool_name": "Bash", "tool_input": {"command": command},
++                           "cwd": root}
++                if agent:
++                    payload["agent_type"] = agent
++                env = {k: v for k, v in os.environ.items() if k != "SCHOLARCHAIN_ROLE"}
++                env["CLAUDE_PROJECT_DIR"] = project or root
++                env["HOME"] = self.home
++                result = subprocess.run([HOOK], input=json.dumps(payload),
++                                        capture_output=True, text=True, check=False,
++                                        env=env)
++                self.assertEqual(result.returncode, expected, result.stderr)
++
++    def test_orchestrator_commits_on_its_track_branch(self):
++        self.check([
++            "git add -- notes.md",
++            "git add -- a.md && git commit -m 'feat(hadoop): add parser' -m 'phase 04'",
++            "git commit -q -m 'docs(notes): git push and rebase are prose here'",
++            "git merge --no-edit main",
++            "git merge --abort",
++            "git log --oneline -5 && git merge-base main track-1",
++            "git status --short",
++        ], 0)
++
++    def test_commits_never_land_off_a_track_branch(self):
++        self.check(["git commit -m x", "git merge track-1"], 2, root=self.main)
++        # R2: staging gets the same worktree and branch check as a commit.
++        self.check(["git add notes.md"], 2, root=self.main)
++        self.check([
++            f"git -C {self.main} commit -m x",
++            f"cd {self.main} && git commit -m x",
++            f"git -C {self.main} merge --ff-only track-1",
++            f"cd {self.main} && git cherry-pick track-1",
++        ], 2)
++
++    def test_subagents_never_stage_or_commit(self):
++        self.check(["git add notes.md", "git commit -m x", "git merge main",
++                    "git revert HEAD", "bash -c 'git commit -m x'"],
++                   2, agent="spark-engineer")
++        self.check(["git diff --stat", "git log -1", "git status"], 0,
++                   agent="spark-engineer")
++
++    def test_no_push_and_no_history_rewrite(self):
++        self.check(["git push", "git push origin track-1", "git rebase main",
++                    "git commit --amend -m x", "git commit --amen --no-edit",
++                    f"git -C {self.other} push"], 2)
++
++    def test_other_repositories_are_not_governed(self):
++        self.check([f"git -C {self.other} commit -m x", f"cd {self.other} && git add ."],
++                   0, agent="factory-engineer")
++
++    def test_fails_closed_when_the_directory_or_command_is_unknown(self):
++        unknown = ["cd <repo> && git commit -m x",              # cd reads a file: cd ~
++                   "mkdir -p zz && cd zz && git commit -m x",
++                   "git -c alias.ci=commit ci -m x",
++                   "git ci -m x"]                                 # repository alias
++        self.check(unknown, 2, root=self.main)
++        self.check(unknown, 2, agent="spark-engineer", root=self.main)
++        self.check(unknown, 2, agent="spark-engineer")
++        self.check([
++            "cd <repo> && git commit -m x",
++            "GIT_DIR=../repo/.git git commit -m x",
++            "git --git-dir=../repo/.git commit -m x",
++            "git $(echo commit) -m x",
++            "echo commit | xargs git",
++            "git -c alias.x=!sh x",
++            "git -c alias.p=push p",
++            "git commit -m \"it's",
++            "cd \"$SOMEWHERE\" && git commit -m x",
++        ], 2)
++        self.check([
++            "mkdir -p zz && cd zz && git commit -m x",
++            "git -c alias.ci=commit ci -m x",
++            "git ci -m x",
++            "GIT_AUTHOR_NAME=t git commit -m x",
++        ], 0)
++
++    def test_single_quoted_text_is_data(self):
++        self.check(["grep -n 'use `git add` here' notes.md",
++                    "grep -n 'and $(git commit) too' notes.md"], 0, agent="spark-engineer")
++        self.check(["git commit -m 'mention `git push` and $(git rebase) here'"], 0)
++        # Double-quoted substitutions run in bash, so they stay commands.
++        self.check(["echo \"`git add .`\"", "echo \"$(git commit -m x)\""], 2,
++                   agent="spark-engineer")
++
++    def test_each_track_commits_only_on_its_own_branch(self):
++        self.check([
++            f"git -C {self.t2} commit -m x",
++            f"cd {self.t2} && git commit -m x",
++            "git merge track-2",
++            "git merge --no-edit main track-2",
++            "git cherry-pick track-2",
++            "git pull",
++        ], 2)
++        self.check(["git commit -m x", "git merge main"], 0, root=self.t2)
++        # A session started in t1 that changed directory into t2 stays a Track 1 session.
++        self.check(["git commit -m x"], 2, root=self.t2, project=self.t1)
++
++    def test_everyday_overnight_commands_pass(self):
++        daily = ["git status", "git status --short", "git log --oneline -5",
++                 "git diff --stat", "git show HEAD", "git branch --show-current",
++                 "source toolchain/env.sh && sbt check",
++                 "grep -rn 'git push --force' docs", "grep -n \"git commit -n\" notes.md"]
++        self.check(daily, 0)
++        self.check(daily, 0, agent="spark-engineer")
++        self.check([
++            "git add -- a.md b.md",
++            "git add -- a.md && git commit -m 'feat(hadoop): add the parser'"
++            " -m 'phase 04, hadoop-engineer'",
++            "git merge main",
++            "git merge --no-edit main",
++        ], 0)
++
++    def test_expansions_and_git_config_fail_closed(self):
++        cases = [
++            "g=git; $g push",
++            "g=git; $g status",
++            "$(echo git) commit -m x",
++            "eval \"$CMD\"",
++            "X=push git --config-env=alias.ci=X ci",
++            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci",
++            "export GIT_CONFIG_PARAMETERS=x; git commit -m x",
++            "GIT_CONFIG_PARAMETERS=x; git status",
++            "GIT_WORK_TREE=. git commit -m x",
++            "GIT_INDEX_FILE=/tmp/i git add a.md",
++            "GIT_DIR=.git git log",
++        ]
++        self.check(cases, 2)
++        self.check(cases, 2, agent="spark-engineer")
++
++    def test_plumbing_counts_as_commits(self):
++        self.check(["git commit-tree HEAD^{tree} -m x",
++                    "git update-ref refs/heads/track-1 HEAD",
++                    "git update-ref HEAD HEAD"], 0)
++        self.check(["git update-ref refs/heads/main HEAD",
++                    "git update-ref refs/heads/track-2 HEAD",
++                    "git update-ref -m x refs/heads/main HEAD",
++                    "git update-ref --stdin",
++                    "git fast-import",
++                    "git replace HEAD HEAD^",
++                    "git filter-branch --tree-filter true"], 2)
++        self.check(["git commit-tree HEAD^{tree} -m x",
++                    "git update-ref refs/heads/track-1 HEAD"], 2, agent="spark-engineer")
++        self.check(["git commit-tree HEAD^{tree} -m x"], 2, root=self.main)
++
++    def test_branch_and_head_writes(self):
++        self.check(["git branch -f main HEAD", "git branch -D track-2",
++                    "git branch -m track-1 x", "git branch --copy track-1 y",
++                    "git branch -fD x", "git branch --delete x",
++                    "git symbolic-ref HEAD refs/heads/track-2",
++                    "git symbolic-ref --delete HEAD"], 2)
++        self.check(["git branch", "git branch -a", "git branch --list",
++                    "git symbolic-ref --short HEAD"], 0)
++
++    def test_home_branch_comes_from_the_worktree_path(self):
++        self.check(["git checkout track-2", "git switch main", "git checkout master",
++                    "git checkout --ignore-other-worktrees track-2",
++                    "git switch --ignore-other-worktrees main"], 2)
++        self.check(["git checkout -- notes.md", "git checkout main -- notes.md",
++                    "git switch track-1", "git checkout -b scratch main"], 0)
++        # The reviewer case: a t1 worktree forced onto track-2 never commits there.
++        self.check(["git commit -m x", "git add a.md", "git merge main"], 2,
++                   root=self.forced)
++        # git add gets the worktree and branch check too.
++        self.check([f"git -C {self.t2} add x", f"cd {self.t2} && git add x"], 2)
++
++    def test_hook_has_no_single_quote_inside_its_python(self):
++        text = HOOK.read_text()
++        start = text.index("python3 -c \x27") + len("python3 -c \x27")
++        end = text.rindex("\n\x27")
++        self.assertNotIn("\x27", text[start:end])
++
++
++class GuardOwnershipInboxTest(unittest.TestCase):
++    """Repair P04-F1-R1: the inbox is create-only from the territory block alone."""
++
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = tempfile.mkdtemp(prefix="guard-inbox-")
++        cls.root = os.path.join(cls.tmp, "repo")
++        os.makedirs(cls.root)
++        subprocess.run(["git", "init", "-q", cls.root], check=True)
++        settings = json.loads((REPO / ".claude/settings.json").read_text())
++        deny = settings["permissions"]["deny"]
++        settings["permissions"]["deny"] = [r for r in deny if "agent-runs/inbox" not in r]
++        GuardOwnershipShellTest.put.__func__(cls, ".claude/settings.json",
++                                             json.dumps(settings))
++        GuardOwnershipShellTest.put.__func__(cls, "docs/agents.md",
++                                             (REPO / "docs/agents.md").read_text())
++        for rel in (OLD, "docs/agent-runs/phase-03/run-log.md", "releases/r1.md"):
++            GuardOwnershipShellTest.put.__func__(cls, rel, "fixture\n")
++
++    @classmethod
++    def tearDownClass(cls):
++        shutil.rmtree(cls.tmp)
++
++    hook = GuardOwnershipShellTest.hook
++    check = GuardOwnershipShellTest.check
++
++    def test_existing_inbox_files_are_never_overwritten(self):
++        self.check([f"echo x > {OLD}", f"echo x >> {OLD}", f"rm {OLD}", f"rm -rf {INBOX}",
++                    f"cp /tmp/a {OLD}", f"mv {OLD} /tmp/x",
++                    f"echo x > {INBOX}/20261122T030000Z-build-engineer-T1.md"], 2)
++        self.check([f"mv {OLD} /tmp/x"], 2, agent="spark-engineer")
++        self.check([f"echo x > {INBOX}/20261122T030000Z-orchestrator-T1.md"], 2,
++                   agent=None)
++        self.check(["echo x > releases/r1.md", "rm releases/r1.md"], 2,
++                   agent="deploy-engineer")
++
++    def test_roles_create_their_own_reports(self):
++        self.check([f"echo x > {NEW}", f"git diff > {NEW}"], 0)
++        self.check(["echo x > releases/r2.md"], 0, agent="deploy-engineer")
++
++    def test_documentation_engineer_moves_inbox_files_out(self):
++        self.check([f"mv {OLD} docs/agent-runs/phase-03/",
++                    f"mv {INBOX}/* docs/agent-runs/phase-03/"], 0,
++                   agent="documentation-engineer")
++
++    def test_file_tools_keep_create_only(self):
++        for tool_input, expected in (({"file_path": OLD, "content": "x"}, 2),
++                                     ({"file_path": NEW, "content": "x"}, 0)):
++            with self.subTest(tool_input=tool_input):
++                result = self.hook(tool_input, tool="Write")
++                self.assertEqual(result.returncode, expected, result.stderr)
++
++
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/.claude/hooks/validate-agent-files.sh b/.claude/hooks/validate-agent-files.sh
+index dc4daca..4d61163 100755
+--- a/.claude/hooks/validate-agent-files.sh
++++ b/.claude/hooks/validate-agent-files.sh
+@@ -181,8 +181,12 @@ for name, reg in (("claude", settings), ("codex", chooks)):
+     for ev in ("PreToolUse", "PostToolUse", "Stop", "SubagentStop"):
+         if ev not in reg.get("hooks", {}): err(f"{name}: no {ev} hooks registered")
+ deny_rules = set(settings.get("permissions", {}).get("deny", []))
+-if "Edit(./docs/agent-runs/inbox/**)" not in deny_rules:
+-    err("settings.json deny list lacks Edit(./docs/agent-runs/inbox/**) (inbox is create-only)")
++# Inbox create-only is enforced by guard-ownership from the territory append rows (repair
++# P04-F1-R1), so it no longer depends on Edit(./docs/agent-runs/inbox/**): Claude Code
++# applies that Edit deny to Write and shell writes too, which stops every role from
++# creating its own report. Removing that deny is the human's step.
++if "append_only" not in P(".claude/hooks/guard-ownership.sh").read_text():
++    err("guard-ownership.sh lost its append-only (inbox create-only) check")
+ for must in ("Read(./.env)", "Read(./.env.*)", "Read(./secrets/**)", "Bash(terraform apply*)",
+              "Bash(terraform destroy*)", "Bash(terraform * apply*)", "Bash(terraform * destroy*)",
+              "Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push * --force*)",
+diff --git a/.claude/settings.json b/.claude/settings.json
+index cbc9c8c..d7cf69b 100644
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -21,6 +21,8 @@
+   "permissions": {
+     "allow": [
+       "Bash(sbt *)",
++      "Bash(source toolchain/env.sh)",
++      "Bash(source toolchain/env.sh && sbt *)",
+       "Bash(git status*)",
+       "Bash(git diff*)",
+       "Bash(git log*)",
+@@ -29,6 +31,9 @@
+       "Bash(git ls-files*)",
+       "Bash(git rev-parse*)",
+       "Bash(git branch --show-current)",
++      "Bash(git add *)",
++      "Bash(git commit *)",
++      "Bash(git merge *)",
+       "Bash(terraform fmt*)",
+       "Bash(terraform validate*)",
+       "Bash(terraform plan*)",
+@@ -60,7 +65,6 @@
+       "Read(~/.netrc)",
+       "Edit(./docs/agent-runs/**/human-gate.md)",
+       "Write(./docs/agent-runs/**/human-gate.md)",
+-      "Edit(./docs/agent-runs/inbox/**)",
+       "Edit(./LICENSE)",
+       "Write(./LICENSE)",
+       "Edit(./docs/spec/**)",
+diff --git a/AGENTS.md b/AGENTS.md
+index 906b5b4..d6fa216 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -89,15 +89,18 @@ The hooks read its territory block from disk, so skipping it in context weakens
+    `.claude/agents/`, `.claude/commands/` and `.codex/agents/` are generated by
+    `.agents/render.sh`; never edit them by hand.
+ 7. Report only commands whose successful output you observed.
+-   Retry a failing check at most 3 times, then report BLOCKED-ON with the owner and the
+-   verbatim evidence, and stop.
+-8. No agent approves its own work, commits, or runs `scripts/cleanup.sh`.
+-   The human ratifies, commits and cleans up.
++   Retry a failing check at most 3 times (5 in two-track mode), then report BLOCKED-ON
++   with the owner and the verbatim evidence, and stop.
++8. No agent approves its own work or runs `scripts/cleanup.sh`, and no agent commits,
++   except a track orchestrator on its own track branch (Two-track mode, below).
++   The human ratifies, commits on `main`, merges and cleans up.
+ 9. A denied action is a stop.
+    When a permission rule, a hook or a tool fence denies an action, never reach the same
+    result through another tool (a shell redirect, `tee`, `cp`, `mv`, a script or another
+    agent).
+    Report BLOCKED-ON with the verbatim denial and stop.
++   In two-track mode the orchestrator then parks that item and goes on with the work that
++   does not depend on it.
+ 
+ ## AWS and cost
+ 
+@@ -171,8 +174,70 @@ The full procedure is `docs/agents.md` section 3; the orchestrator reads it ther
+ - Otherwise the orchestrator stops early only for what is the human's: cost sign-off,
+   a Terraform plan, a spec question the spec cannot answer, a loop that failed 3 times,
+   or an act only the human can do (root installs, the AWS login, ratification).
++  In two-track mode it parks these instead (below).
+ - At phase end the human gets one phase report: its path and a short summary.
+ 
++## Two-track mode (human decision of 2026-11-22)
++
++In force in every session whose branch (`git branch --show-current`) is `track-1` or
++`track-2`, until the human returns the project to one orchestrator after phase 10.
++- Track 1: Claude Code, phases 4, 5, 6 and 12, worktree `~/dev/ScholarChain-t1`,
++  branch `track-1`.
++  Phase 12 here authors and validates Terraform only: no plan against AWS, no apply.
++  Track 2: Codex, phases 7, 8, 9 and 10, worktree `~/dev/ScholarChain-t2`, branch
++  `track-2`.
++  Each track has its own orchestrator and a fixed harness; `main` (the main folder) is
++  the merge point and only the human changes it.
++- Gates: phases 4 and 5, and phases 7 and 8, share one gate at the end of the later
++  phase.
++  The orchestrator finishes the earlier phase fully (review APPROVE, phase report,
++  phase-end commit) and starts the next without stopping; after that, one gate a phase.
++- Commits: the track orchestrator, never a subagent, commits on its own branch after
++  each task whose digest is COMPLETE and whose `sbt check` passed, staging only the
++  files its report names plus the report (`git add -- <paths>`), and makes a phase-end
++  checkpoint commit after the milestone update.
++  Use plain `git commit -m '<subject>' -m '<body>'` (single quotes, no aliases) in
++  the Commits format below, run in its own worktree.
++  Never commit on `main`, push, rewrite history (rebase, `--amend`) or bypass the gate.
++  It merges only `main`, into its own branch, at a group boundary after a human gate
++  moved `main`; on a conflict it runs `git merge --abort` and parks the merge.
++  Hook guard-ownership blocks git commits by subagents, outside the session's own
++  worktree and track branch, pushes, rebases, amends and any other merge.
++- Retry cap: 5 for failing checks and for the repair, test and review loops, wherever
++  this file, `docs/agents.md`, a role file or a hook message says 3.
++- Park, don't stop: a BLOCKED-ON, a denied action, a human-only decision, a spec
++  question, a cost or AWS need, or a loop that failed 5 times is parked, and work goes
++  on with everything that does not depend on it.
++  Each parked item gets an ID (`P04-B1`), its owner, the verbatim evidence, what was set
++  aside and how to unpark it, under "Parked" in the track's `STATUS.md` section.
++  The blocked part sits behind a port, interface or config switch; a stand-in is a
++  clearly named fake or fixture in test scope only, with a pending test tagged with the
++  park ID; never fake data, results or evidence in main code.
++  A design choice that cannot wait takes the most reversible option, recorded as an
++  assumption with the park ID.
++  A track stops early only when nothing unparked remains.
++- Unattended and restartable: the orchestrator never asks the human mid-run; questions
++  go to the gate.
++  On every start or resume it first re-reads its track's `STATUS.md` section and
++  `git log` of its branch, then continues the next open task idempotently; a task with
++  no committed result is rerun from its work order, which names any files it left half
++  done.
++  At its gate, or when nothing unparked remains, its `STATUS.md` section ends with the
++  exact line `GATE: WAITING FOR HUMAN`, after a link to the gate packet
++  `docs/agent-runs/phase-NN/gate-packet.md` (phase reports, parked list, decisions
++  needed).
++- Shared files (`modules/core/**`, `build.sbt`, `project/**`, `datasets/**`, shared
++  `tests/contracts/` files, `PROJECT_MEMORY.md`, the top of `STATUS.md`) change on a
++  track only when needed, minimal and additive (new files and records, not edits), each
++  listed as a "shared change" in the track's `STATUS.md` section.
++  Core split: Track 2 adds the phase 6 to 7 and 8 export contracts at the start of
++  phase 7; Track 1 adds `MatchCandidate` and any record internal to its phases, and
++  merges `main` after the phase 4 and 5 gate, before phase 6.
++- Notes: `STATUS.md` keeps a short shared top plus `## Track 1` and `## Track 2`
++  sections of about 2.5K characters each, each written only by that track's
++  documentation-engineer; `PROJECT_MEMORY.md` has a subsection per track.
++  Task IDs carry the phase (`P07-T3`); phase folders stay one per phase.
++
+ ## Reports
+ 
+ Every role agent writes its full report as a new file
+@@ -220,7 +285,7 @@ by its path and a summary of at most five lines.
+ Hidden model reasoning is never stored; phase records hold work orders, final reports,
+ command output, review findings and human decisions (`docs/agent-runs/README.md`).
+ 
+-## Commits (written by the human or drafted for the human; agents never commit)
++## Commits (written by the human, or by a track orchestrator in two-track mode)
+ 
+ - Format: `type(scope): description`, for example `feat(spark): add k-core decomposition`.
+ - Types: feat, fix, chore, docs, test, refactor, build, ci, perf.
+diff --git a/docs/agent-runs/README.md b/docs/agent-runs/README.md
+index 16e9564..92c5df1 100644
+--- a/docs/agent-runs/README.md
++++ b/docs/agent-runs/README.md
+@@ -28,9 +28,9 @@ human; documentation-engineer saves that report unchanged as `review-NN-report.m
+ the orchestrator asks.
+ 
+ At each milestone (the end of a task group, the end of the phase, before a cut-off)
+-documentation-engineer moves each inbox file with `mv` (the files are untracked),
+-unchanged, to its name below and leaves the inbox empty; it is the only agent that moves
+-inbox files.
++documentation-engineer moves each inbox file with `mv` (untracked, or committed by a
++two-track checkpoint), unchanged, to its name below and leaves the inbox empty; it is
++the only agent that moves inbox files.
+ The orchestrator never writes or re-types a report.
+ 
+ ## Files in every phase folder
+@@ -48,6 +48,7 @@ The orchestrator never writes or re-types a report.
+ | `status-history.md` | documentation-engineer | content pruned from `STATUS.md` |
+ | `phase-report.md` | documentation-engineer | index of every report, with its file |
+ | `handoff.md` | orchestrator | only when a cut-off left no time for `/handoff` |
++| `gate-packet.md` | documentation-engineer | two-track gate: reports, parked, decisions |
+ | `human-gate.md` | human only | the decision (format below) |
+ | `commit.txt` | human | the accepted commit hash |
+ 
+@@ -73,7 +74,8 @@ The finding or failing test that started the round, the owner it was routed to,
+ repair brief (for test-engineer failures: code-reviewer's fairness verdict, likely
+ cause, what else could break, which tests must stay green), links to the fix's report
+ and the rerun evidence.
+-A loop stops after 3 rounds and goes to the human; the third repair file says so.
++A loop stops after 3 rounds (5 in two-track mode) and goes to the human; the last
++repair file says so, and in two-track mode the item is parked into the gate packet.
+ 
+ ## versions.md
+ 
+@@ -91,6 +93,8 @@ short summary.
+ ## human-gate.md
+ 
+ Written only by the human; a deny rule blocks every agent tool from writing it.
++A batched two-track gate (phases 4 and 5, or 7 and 8) still leaves one in each phase
++folder; the later phase folder holds the gate packet.
+ It states:
+ - what was reviewed;
+ - what was accepted or rejected;
+diff --git a/docs/agents.md b/docs/agents.md
+index 992f76d..6ea7d18 100644
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -270,7 +270,8 @@ instructions, the pre-commit gate and the code-reviewer ownership axis on every
+ | Handoff note in `STATUS.md` | documentation-engineer | `/handoff`; before a cut-off |
+ | Incidents | incident-responder | alarms, failed smoke test, `/incident` |
+ | Cleanup | human | `scripts/cleanup.sh` |
+-| Ratify, approve, commit | human | every gate |
++| Ratify, approve, commit on `main`, merge | human | every gate |
++| Track-branch commits | track orchestrator | two-track mode; each COMPLETE task |
+ 
+ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
+ 1. At the start of a phase the orchestrator splits the phase work order into small
+@@ -311,6 +312,7 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
+    It stops early only for what belongs to the human: cost sign-off, a Terraform plan,
+    a spec question the spec cannot answer, a loop that failed 3 times, or an act only
+    the human can do (root installs, the AWS login, ratification).
++   In two-track mode it parks these instead (item 11).
+ 8. At the end, documentation-engineer assembles `docs/agent-runs/phase-NN/phase-report.md`
+    (every report listed with its file); the orchestrator gives the human its path and a
+    short summary, never re-typed reports.
+@@ -326,6 +328,33 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
+     which harness to continue in and gives the exact command, for example
+     `cd ~/dev/ScholarChain && codex "Read STATUS.md and continue with its next step."`.
+     Switching is manual; automatic harness switching is out of scope.
++11. Two-track mode (AGENTS.md, Two-track mode; human decision of 2026-11-22): on the
++    branches `track-1` (Claude Code) and `track-2` (Codex) each track orchestrator runs
++    its own phases in its own worktree, with these differences from items 1 to 10:
++    - the retry and loop cap is 5, and anything that would stop the run (items 7 and
++      10, section 6) is parked under "Parked" in the track's `STATUS.md` section with
++      an ID, owner, verbatim evidence, what was set aside and how to unpark it, while
++      every task that does not depend on it continues;
++    - after each task whose digest is COMPLETE and whose `sbt check` passed, the
++      orchestrator commits that task's files and report on its track branch, and after
++      each phase-end milestone it makes a checkpoint commit;
++    - phases 4 and 5, and 7 and 8, share one gate; otherwise one gate a phase;
++    - the run is unattended: a usage-limit stop is resumed by a loop the human runs
++      outside the repository, and on every start or resume the orchestrator re-reads its
++      track section and `git log` of its branch before it routes anything;
++    - at its gate, or when nothing unparked remains, documentation-engineer writes the
++      gate packet `docs/agent-runs/phase-NN/gate-packet.md` (in the later phase of a
++      batched gate) and ends the track section with the exact line
++      `GATE: WAITING FOR HUMAN`; the orchestrator then commits and stops;
++    - `/handoff` writes into the track's own section, and the harness never switches
++      inside a track;
++    - unattended launch, set in the human's launch script and never in
++      `.codex/config.toml`: Claude Code runs `claude -p` with `--permission-mode auto`
++      (the settings allow `source toolchain/env.sh && sbt <task>` and the git commands
++      the orchestrator needs); Codex runs `codex exec` with approval policy `never`,
++      sandbox `workspace-write` with network access on, and writable roots for the sbt
++      caches (`~/.sbt`, `~/.ivy2`, `~/.cache`, `~/Library/Caches/Coursier`) and
++      `~/dev/ScholarChain/.git`, where Track 2's gitdir and objects live.
+ 
+ Telling the three version and tool owners apart:
+ - toolchain-engineer installs and pins machine tools (JDK, sbt launcher, scalafmt CLI,
+@@ -414,9 +443,64 @@ Denied-action amendment (human decision of 2026-11-21, in force on ratification)
+   writes (redirects, tee, cp, mv, install, sed -i, dd of=, truncate and similar) to the
+   Write and Edit deny paths read from `.claude/settings.json`; Edit-only paths are
+   create-only.
++  Append-only territory paths (the inbox, `releases/`, raw experiment results) are
++  create-only from the section 2 block alone, for file tools and shell writes, so the
++  inbox needs no deny rule (repair P04-F1-R1); only documentation-engineer moves inbox
++  files out.
+   Codex: same hook and matcher; commands typed into an interactive session after it
+   starts, and files written by a program the command runs, are instruction-only.
+ 
++Two-track amendment (human decision of 2026-11-22, in force on ratification):
++- Change: phases 4, 5, 6 and 12 (Track 1, Claude Code) and 7, 8, 9 and 10 (Track 2,
++  Codex) run in parallel, each under its own orchestrator in its own worktree and branch
++  (AGENTS.md, Two-track mode; section 3 item 11).
++  The track orchestrator, never a subagent, may commit on its own track branch after
++  each COMPLETE task with a green `sbt check` and at each phase end, and may merge
++  `main` into its own branch at a group boundary after a human gate.
++  The retry and loop cap rises from 3 to 5; blocks are parked, not stopped on; phases
++  4 and 5, and 7 and 8, share one gate.
++- Reason (the human's intent, relayed in work order P04-F1): run the independent phases
++  overnight, unattended and in parallel, with every unit of work checkpointed in git so
++  a usage-limit stop resumes cleanly, while the human still reviews and merges every
++  branch at a gate.
++- Limits: no commit on `main`, no push, no merge into `main` or the other track, no
++  history rewrite, no `--no-verify`; the pre-commit gate runs on every commit; rule 9
++  holds (a denied action is parked, never reached another way).
++- Mechanical (hook guard-ownership, Bash, both harnesses; tested in
++  `.claude/hooks/test_guard_ownership.py`), for commands typed into the shell tool:
++  - anywhere: `git push`; any git command run with `GIT_DIR`, `GIT_WORK_TREE`,
++    `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_NAMESPACE` or a
++    `GIT_CONFIG*` variable set in the same command (prefix, assignment or export), or
++    with `--git-dir`, `--work-tree`, `--namespace` or `--config-env`;
++  - in this repository and its worktrees: a command word that comes from a variable
++    or substitution, a git subcommand that is computed, a shell alias, git after
++    xargs, and any command with unparsable quoting that mentions git or `$`;
++  - in this repository: git add, commit, merge, cherry-pick, revert, am, pull, rebase,
++    commit-tree and update-ref by any caller but the orchestrator;
++  - for every caller: rebase, `commit --amend`, pull, cherry-pick, fast-import,
++    replace, filter-branch, `git branch` with a force, move, copy or delete flag,
++    `git symbolic-ref` that writes or deletes, and checkout or switch to `main`,
++    `master` or the other track branch or with `--ignore-other-worktrees` (unless it
++    creates a new branch or restores paths after `--`);
++  - for the orchestrator: add, commit, merge, revert, am, commit-tree and update-ref
++    only in the worktree the session started in (`CLAUDE_PROJECT_DIR`, else the
++    payload cwd), only when that worktree's path ends in `-t1` (branch `track-1`) or
++    `-t2` (branch `track-2`) and its HEAD is that branch; update-ref only on `HEAD` or
++    that branch; merge only `main` (or `--abort`, `--continue`, `--quit`).
++  The hook resolves git aliases (`-c alias.x=` and repository config), follows `cd`,
++  `git -C` and a Codex `workdir`, and treats single-quoted text as data.
++  guard-dangerous blocks `--no-verify`, `-n` on commit, force pushes, `reset --hard`,
++  `update-ref -d` and `core.hooksPath`, with quoted commit and merge messages read as
++  data; the pre-commit gate runs on every commit; `.claude/settings.json` allows
++  `git add`, `git commit`, `git merge` and `source toolchain/env.sh && sbt` so an
++  unattended Claude Code run is not stopped by a prompt.
++- Instruction-only: git run by a script or program (a script file, python, sbt, make);
++  git environment inherited from the session rather than set in the command;
++  `git reset` without `--hard`, `git stash`, `git tag`, `git notes` and `git fetch`
++  refspecs; staging or committing the wrong files inside the own worktree; what a merge
++  of `main` brings in.
++  The human reviews each branch's history at the gate.
++
+ ### Human architect
+ - May: write work orders; ratify; sign off plans, plan SHA-256 and cost; approve deploys
+   and runs; run `scripts/cleanup.sh`; label the gold set; write `human-gate.md`; commit.
+@@ -434,19 +518,26 @@ Denied-action amendment (human decision of 2026-11-21, in force on ratification)
+   the same agent to write it when it is not; decide the routing of code-reviewer
+   findings or escalate them to the human, and ask documentation-engineer to save the
+   review report; run a whole phase in one session; choose a role's model per
+-  task within the tier rule above, stating it in the work order.
++  task within the tier rule above, stating it in the work order; in two-track mode,
++  commit on its own track branch, merge `main` into it after a gate, and park blocked
++  items (two-track amendment above).
+ - Must never: do a specialist's work inline; write an owned artifact; spawn
+   code-reviewer (review, re-review or fairness ruling) without pinning the high-tier
+   model (Claude Code Agent tool `model: opus`; Codex `spawn_agent` `model: gpt-6.2-sol`
+   and `reasoning_effort: high`); write or re-type an agent report (a work order cites
+-  it by path and at most five summary lines); write `human-gate.md`; treat its own judgment as ratification; commit; route anything after
+-  a compaction before it re-read `STATUS.md` and the current group's open items.
++  it by path and at most five summary lines); write `human-gate.md`; treat its own
++  judgment as ratification; commit outside two-track mode, on `main` or on another
++  branch than its own track; push, rewrite history or skip the pre-commit gate; route
++  anything after a compaction or a resume before it re-read `STATUS.md` (its track
++  section) and the current group's open items.
+ - Must escalate: routing ambiguity, matrix gaps, a second BLOCKED-ON on one stage, any
+-  loop at round 3, to the human with the reports.
++  loop at round 3, to the human with the reports; in two-track mode at round 5, and
++  every escalation is parked and goes to the gate packet instead of a mid-run question.
+ - Enforced by (Claude Code): hook guard-ownership (main session limited to its
+-  territory); deny on `human-gate.md`; reviewer.
+-- Enforced by (Codex): hook guard-ownership (same identity rule); instruction-only for
+-  the rest.
++  territory; git commit rules of the two-track amendment); deny on `human-gate.md`;
++  pre-commit gate; reviewer.
++- Enforced by (Codex): hook guard-ownership (same identity and git rules); pre-commit
++  gate; instruction-only for the rest.
+ 
+ ### factory-engineer
+ - Tier: high, because it writes the constitution and a weak model widens a fence
+@@ -642,8 +733,8 @@ Denied-action amendment (human decision of 2026-11-21, in force on ratification)
+   `docs/incidents/**`.
+ - Must escalate: documented commands that fail on replay (to the owner).
+ - Enforced by (Claude Code): fence; hook guard-ownership (the inbox is create-only and
+-  named per role); deny on Edit of `docs/agent-runs/inbox/**` (inbox files are moved
+-  with `mv`, never edited).
++  named per role, from the section 2 append rows; only documentation-engineer moves
++  inbox files out, with `mv`, never editing them).
+ - Enforced by (Codex): hook guard-ownership; tool and MCP fence instruction-only.
+ 
+ ### incident-responder
+@@ -747,10 +838,13 @@ Every path ends at the human.
+ - Major upgrade: dependency-updater sends written analysis; the human decides.
+ - BLOCKED-ON: the orchestrator routes the evidence to the named owner, gates the fix,
+   and reruns the blocked agent fresh; a second block on one stage goes to the human.
+-- Retries: a failing check is retried at most 3 times, then the agent reports
+-  BLOCKED-ON.
++- Retries: a failing check is retried at most 3 times (5 in two-track mode), then the
++  agent reports BLOCKED-ON.
+ - Denied action: a stop; never reach the same result through another tool; report
+   BLOCKED-ON with the verbatim denial (AGENTS.md hard rule 9).
++- Two-track mode: every path above that goes to the human mid-run is parked instead
++  (section 3 item 11) and reaches the human through the gate packet; the human gates,
++  sign-offs and ratification themselves are unchanged.
+ 
+ ## 7. Loops (orchestrator procedure)
+ 
+@@ -773,7 +867,7 @@ When a test-engineer test fails:
+ 4. Fair: code-reviewer writes a repair brief (likely cause, what else could break, which
+    tests must stay green); the orchestrator sends it to the owner; the owner fixes and
+    runs `sbt check`; test-engineer reruns.
+-Both loops stop after 3 rounds and go to the human.
++Both loops stop after 3 rounds (5 in two-track mode, then parked) and go to the human.
+ 
+ Fresh review: code-reviewer and test-engineer run in the same harness that did the
+ work, always as a freshly spawned agent with fresh context, never a continued agent and
+@@ -806,5 +900,10 @@ paths, a short summary and, when it asks for one to be saved, the code-reviewer
+ verbatim; documentation-engineer files the reports and attachments unchanged, then
+ updates and prunes `STATUS.md`, `PROJECT_MEMORY.md` and the affected `MODULE.md`.
+ A digest whose report file is missing or empty goes back to the same agent, resumed to
+-write it; after 3 failed attempts the task is BLOCKED-ON; nobody re-types a report.
++write it; after 3 failed attempts (5 in two-track mode) the task is BLOCKED-ON; nobody
++re-types a report.
+ Every work order names the notes files to read first.
++In two-track mode each track's documentation-engineer writes only its own
++`## Track 1` or `## Track 2` section of `STATUS.md` (about 2.5K characters, with its
++"Parked" and "shared change" lists) and its own subsection of `PROJECT_MEMORY.md`; the
++short shared top of `STATUS.md` changes only as a shared change.

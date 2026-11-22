@@ -21,7 +21,7 @@ Every statement links to the evidence that backs it.
 |---|---|---|
 | 01 agent factory | done, ratified and committed | `docs/agent-runs/phase-01/` |
 | 02 build | complete, accepted at e243a81 | `docs/agent-runs/phase-02/` |
-| 03 contracts, config, manifests | in progress | `docs/agent-runs/phase-03/` |
+| 03 contracts, config, manifests | done, ratified 542da44 | `docs/agent-runs/phase-03/` |
 
 Phase 02 was accepted by the human gate in `docs/agent-runs/phase-02/`.
 The Sol/Terra/Luna model amendment is approved and in force.
@@ -110,14 +110,42 @@ Each decision names its evidence.
   (`step-07-dependency-updater-report.md`).
 - Large dataset fetches run only in the cloud, to S3, under SCHOLARCHAIN_CLOUD_JOB=1;
   the local cap is 100 MiB (`step-05c-dataset-engineer-report.md`).
-- Pending ratification: the P03-F1 factory amendment
-  (`factory-amendment-followup-report.md`).
+- The P03-F1 factory amendment was approved at the phase 03 gate (f5733a7).
+
+## Decisions, two-track mode (human, 2026-11-22)
+
+Pending ratification of the P04-F1 amendment (`AGENTS.md`, "Two-track mode").
+- Two tracks run until phase 10, then one orchestrator again.
+- Gates are batched for phases 4 and 5 and for phases 7 and 8 only; one gate a phase
+  after that.
+- Track orchestrators commit on their own branch after each complete task and at phase
+  end; `main` stays with the human.
+- Retry cap is 5.
+- Blockers are parked behind local seams, not stopped on.
+- Sessions run unattended with auto-resume.
+- Spark and Scala rule: use whichever Spark and Scala combination is compatible with
+  what we already have (Scala 3.3 LTS core, Hadoop 3.4, EMR 7.x), cheapest correct
+  first.
+  It is settled in phase 6, from a spark-engineer analysis written during phase 5.
+
+### Track 1
+
+- Claude Code, `~/dev/ScholarChain-t1`, branch `track-1`; phases 4 and 5 (one gate),
+  then 6 and 12 (Terraform authored and validated only).
+- Owns the Spark and Scala decision and the Python normalizer carried items.
+
+### Track 2
+
+- Codex, `~/dev/ScholarChain-t2`, branch `track-2`; phases 7 and 8 (one gate),
+  then 9 and 10.
+- Needs the phase 6 to 7/8 export contracts, added by domain-engineer first.
 
 ## Open decisions
 
 - Scala 2.12 vs 2.13 Spark runtime, before phase 6 cloud runs: EMR 7.x Spark 3.5 runs on
   Scala 2.12, Scala 3 needs the 2.13 library.
-  Unresolved, and cannot be proven locally (`step-08-spark-engineer-report.md`).
+  Governed by the Spark and Scala rule above; cannot be proven locally
+  (`step-08-spark-engineer-report.md`).
 - Whether `tests/build/check-contract.sh` becomes an alias or CI step.
 - Acceptance of the environment input surface above.
 - Docker is not installed, so `dockerLocal` and the image are unverified.
