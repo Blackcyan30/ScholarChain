@@ -26,7 +26,7 @@
 
 ## Track 1
 
-- Claude Code, `~/dev/ScholarChain-t1`, branch `track-1`.
+- Codex, `~/dev/ScholarChain-t1`, branch `track-1`.
 - Phases 4 and 5 run with one gate at the end of phase 5, then phases 6 and 12.
 - Done means and checks of every task live in
   [phase 4](docs/agent-runs/phase-04/prompt.md) (section 3) and
@@ -35,7 +35,26 @@
   4A: plan 4670fae, T1 79ccb65, T3 1b9ba71, T2 a73f4a2.
   4B: T4 974d810, T5 ab8ccda, T5a 86d055a, T6 5343202, T6a-T6c be44900, T6d 507ef84.
   Last `sbt check` (T6d): hadoop 55 tests, core 103, contracts 708.
-- Next group: 4C, with P04-T7 (hadoop-engineer) running.
+- At `ca16baa`, group 4C starts with P04-T7 rerunning; the checkpoint was clean,
+  with no half-done work.
+- Human decisions, 2026-11-22, to include in the phase 5 gate packet:
+  - D1: The Claude Code usage cutoff permits this mid-group switch to Codex.
+    The fixed-harness rule is waived for this switch; ratify its wording at the
+    phase 4 and 5 gate.
+    A switch back may occur only at a group boundary.
+  - D2: Unfinished reviews of Claude-authored tasks use a fresh high-effort Codex
+    reviewer as an exception to same-harness review.
+  - D3: P04-T10a (hadoop-engineer), before T11 and T12, fixes priority H1 in J08.
+    Expand all teams of at least two using streaming pairs; the oversize threshold is
+    for reporting and counters only, and each pair retains its team size.
+    Test exact n*(n-1)/2 counts for teams of 1, 2, 3, larger, and above threshold.
+    Phase 6 Spark preserves exact jointPublicationCount and separately adds and
+    documents per-paper 1/(n-1) fractional weight for communities and bridges.
+    P04-T12 is planned in the phase 4 prompt but absent from the run log.
+  - D4: Repair only blocker or major spec-gate, graded-requirement, correctness,
+    provenance, idempotency, or security findings.
+    Report minor findings and nits for phase 11; re-review the repair scope for
+    regressions and park a second occurrence.
 - Phase 4:
   - 4B (done): T4 test-engineer, normalizer agreement; T5 J01; T5a dataset-engineer,
     Q-DBLP-4; T6 J07 and J08; T6a domain-engineer, v2 records; T6b hadoop-engineer,
@@ -78,7 +97,13 @@
 
 ### Parked
 
-none.
+- P04-B1, factory-engineer: the optional read-only active Git hook-path diagnostic
+  was denied; normal checks and commits are not set aside.
+  Unpark if needed by human inspection or ratification of a read-only guard distinction.
+  Verbatim denial:
+  ```text
+  Command blocked by PreToolUse hook: Blocked by guard-dangerous hook: the command matches forbidden pattern 'core.hooksPath'. Agents never run this. If it is really needed, a human runs it manually; the approved paths are in docs/agents.md section 6..
+  ```
 
 ## Track 2
 
