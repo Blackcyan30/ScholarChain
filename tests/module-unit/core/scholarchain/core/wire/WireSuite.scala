@@ -19,8 +19,8 @@ class WireSuite extends FunSuite:
     assertEquals(s.decode(ujson.read(ujson.write(s.json))), Right(s.record), s.recordType)
 
   test("every record type has a codec at schema version 1 and a valid fixture") {
-    assertEquals(Samples.all.size, 21)
-    assertEquals(Samples.all.map(_.recordType).distinct.size, 21)
+    assertEquals(Samples.all.size, 24)
+    assertEquals(Samples.all.map(_.recordType).distinct.size, 24)
     Samples.all.foreach { s =>
       assertEquals(s.codec.schemaVersion, 1, s.recordType)
       assertEquals(s.codec.supportedVersions, Set(1), s.recordType)

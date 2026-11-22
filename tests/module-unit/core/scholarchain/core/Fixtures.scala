@@ -231,6 +231,53 @@ object Fixtures:
     provenance = derived(Vector(mention1.mentionId), "er-v1")
   )
 
+  val matchCandidate: MatchCandidate =
+    val (l, r) = StableIds.canonicalPair(mention0.mentionId, mention1.mentionId)
+    val block = "carberry j"
+    MatchCandidate(
+      candidateId = StableIds.matchCandidateId(CandidateKind.Researcher, l, r, block, "block-v1"),
+      kind = CandidateKind.Researcher,
+      leftId = l,
+      rightId = r,
+      leftSource = SourceType.Dblp,
+      rightSource = SourceType.OpenAlex,
+      leftSourceRecordId = dblpKey,
+      rightSourceRecordId = "W2064053341",
+      blockKey = block,
+      blockSource = BlockSource.NameInitial,
+      features = Vector(
+        MatchFeature("coauthorOverlap", 0.5),
+        MatchFeature("nameSimilarity", 0.91),
+        MatchFeature("yearDistance", 2.0)
+      ),
+      provenance = derived(Vector(l, r), "block-v1")
+    )
+
+  val exactIdentifierKey: ExactIdentifierKey = ExactIdentifierKey(
+    idType = ExactIdType.Doi,
+    idValue = "10.1234/example.2019.001",
+    subjectId = workId,
+    provenance = dblpProvenance
+  )
+
+  val rejectRecord: RejectRecord =
+    val loc = "dblp.xml.gz@byte=1048576"
+    RejectRecord(
+      rejectId = StableIds.rejectId(
+        "dblp-extract",
+        SourceType.Dblp,
+        loc,
+        RejectReason.MissingRequiredField,
+        runId
+      ),
+      stage = "dblp-extract",
+      inputLocation = loc,
+      reason = RejectReason.MissingRequiredField,
+      detail = "record has no title",
+      rawExcerpt = Some("<article key=\"journals/example/NoTitle19\"></article>"),
+      provenance = dblpProvenance.copy(sourceRecordIds = Vector("journals/example/NoTitle19"))
+    )
+
   val researcherNode: GraphNode = GraphNode(
     nodeId = researcherA,
     nodeClass = NodeClass.Researcher,
@@ -368,6 +415,9 @@ object Samples:
     Sample(institution),
     Sample(topic),
     Sample(matchDecision),
+    Sample(matchCandidate),
+    Sample(exactIdentifierKey),
+    Sample(rejectRecord),
     Sample(researcherNode),
     Sample(coauthorGraphEdge),
     Sample(evidence),

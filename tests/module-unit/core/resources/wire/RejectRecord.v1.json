@@ -1,0 +1,20 @@
+{
+  "recordType": "RejectRecord",
+  "schemaVersion": 1,
+  "rejectId": "reject:bd11191f4a56143843e285a460425e89",
+  "stage": "dblp-extract",
+  "inputLocation": "dblp.xml.gz@byte=1048576",
+  "reason": "MISSING_REQUIRED_FIELD",
+  "detail": "record has no title",
+  "rawExcerpt": "<article key=\"journals/example/NoTitle19\"></article>",
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "journals/example/NoTitle19"
+    ],
+    "snapshotId": "snapshot:dblp:2026-11-01",
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "dblp-parse-v1",
+    "promptVersion": null
+  }
+}

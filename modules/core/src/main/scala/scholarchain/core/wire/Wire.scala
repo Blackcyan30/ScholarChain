@@ -176,3 +176,8 @@ object RecordCodec:
   given RecordCodec[AnswerClaim] = RecordCodec("AnswerClaim", 1, V1)
   given RecordCodec[AnswerResponse] = RecordCodec("AnswerResponse", 1, V1)
   given RecordCodec[RunManifest] = RecordCodec("RunManifest", 1, V1)
+
+  // Records internal to phases 4 and 5 (P04-T1), schema version 1.
+  given RecordCodec[MatchCandidate] = RecordCodec("MatchCandidate", 1, V1)
+  given RecordCodec[ExactIdentifierKey] = RecordCodec("ExactIdentifierKey", 1, V1)
+  given RecordCodec[RejectRecord] = RecordCodec("RejectRecord", 1, V1)
