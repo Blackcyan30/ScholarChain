@@ -61,7 +61,6 @@
       "Edit(./docs/agent-runs/**/human-gate.md)",
       "Write(./docs/agent-runs/**/human-gate.md)",
       "Edit(./docs/agent-runs/inbox/**)",
-      "Write(./docs/agent-runs/inbox/**)",
       "Edit(./LICENSE)",
       "Write(./LICENSE)",
       "Edit(./docs/spec/**)",
@@ -133,6 +132,12 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-ownership.sh", "timeout": 10 }
+        ]
+      },
+      {
         "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-ownership.sh", "timeout": 10 }
@@ -160,8 +165,7 @@
       {
         "matcher": "*",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/verify-tests-ran.sh", "timeout": 30 },
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/capture-report.sh", "timeout": 30 }
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/verify-tests-ran.sh", "timeout": 30 }
         ]
       }
     ]

@@ -32,6 +32,8 @@ The hooks read its territory block from disk, so skipping it in context weakens 
 - Read the notes files your work order names before acting: `STATUS.md` (where the last
   milestone stopped), `PROJECT_MEMORY.md` (plan and decisions) and the `MODULE.md` of
   every module you touch.
+- When a work order cites a task ID, read that task's entry in `STATUS.md` first: its
+  owner, done means and check are part of the work order.
 - Read `docs/spec/assignment.md` only in the sections your work order names, never whole.
 
 ## Module dependency boundaries
@@ -60,6 +62,8 @@ The hooks read its territory block from disk, so skipping it in context weakens 
 - `sbt fmt`, `sbt packageJobs`, `sbt dockerLocal`: format, build job jars, build images.
 - `.claude/hooks/validate-agent-files.sh`, `.agents/render.sh --check` and
   `.agents/routing-suite.sh`: control-plane checks (factory-engineer).
+- Build host: any supported machine, darwin-arm64 or linux-x64; run
+  `source toolchain/env.sh` in the same shell before any sbt command.
 
 ## Hard rules
 
@@ -89,6 +93,11 @@ The hooks read its territory block from disk, so skipping it in context weakens 
    verbatim evidence, and stop.
 8. No agent approves its own work, commits, or runs `scripts/cleanup.sh`.
    The human ratifies, commits and cleans up.
+9. A denied action is a stop.
+   When a permission rule, a hook or a tool fence denies an action, never reach the same
+   result through another tool (a shell redirect, `tee`, `cp`, `mv`, a script or another
+   agent).
+   Report BLOCKED-ON with the verbatim denial and stop.
 
 ## AWS and cost
 
@@ -100,6 +109,14 @@ The hooks read its territory block from disk, so skipping it in context weakens 
 - Ephemeral resources shut themselves down when a run ends, after evidence is archived:
   EMR clusters auto-terminate and ECS services scale to zero.
 - Full cleanup is `scripts/cleanup.sh`, run only by the human.
+- Iron rule (the human's words): complete the assignment with the least money spent.
+  Cut cost wherever possible without compromising quality, the project's objectives, or
+  full marks on what is graded.
+  Every agent that proposes cloud work states the cheapest correct option first.
+- Local disk: full or bounded corpora never land on a developer machine (the human's Mac
+  has about 2 GB free).
+  Large data is fetched straight into S3 by cloud jobs; local data stays at samples
+  scale.
 
 ## Agents, models and harnesses
 
@@ -111,6 +128,10 @@ The hooks read its territory block from disk, so skipping it in context weakens 
   For a small, mechanical task the orchestrator may run a standard-tier role on `low`
   (`haiku`, `gpt-6-luna`), or raise any role to high, and says so in the work order.
   This authorizes the Agent-tool and `spawn_agent` model overrides (`docs/agents.md` 4).
+- code-reviewer runs only on the high tier (Claude Code `opus`, Codex `gpt-6.2-sol` at
+  reasoning effort high) for every review, re-review and fairness ruling, never lower.
+  The orchestrator pins that model in every code-reviewer spawn (Agent tool `model`,
+  Codex `spawn_agent` `model` and `reasoning_effort`); a default is never relied on.
 - The orchestrator never does a role's work inline; it delegates with a work order and
   reads the report.
   If a harness cannot spawn the role as a subagent, the human starts a fresh session with
@@ -122,20 +143,31 @@ The hooks read its territory block from disk, so skipping it in context weakens 
 - code-reviewer and test-engineer run in the same harness that did the work, always as a
   freshly spawned agent with fresh context, never a continued or author context.
 - A review gets the diff and the spec sections it must satisfy, never the whole spec; a
-  re-review checks only the open findings and the diff since the last review.
+  re-review checks the open findings and the diff since the last review.
+- Every review and re-review is adversarial: beyond closing findings, the reviewer
+  probes the repair for regressions, edge cases and hostile or illogical inputs within
+  the repair diff and its blast radius (`docs/agents.md` 7).
 
 ## Phases run as task groups
 
 The full procedure is `docs/agents.md` section 3; the orchestrator reads it there.
 - The orchestrator splits a phase into small tasks (one owner, inputs, done means,
-  check) and groups related tasks into task groups that fit one session's context.
+  check) and groups related tasks into task groups.
 - documentation-engineer records the plan in `STATUS.md` before the first task and
   updates it only at milestones: the end of a task group, the end of the phase and
   before a cut-off; it prunes finished content and keeps `STATUS.md` near 5K characters.
+  The milestone update at each group end is the cut-off checkpoint.
+- A work order cites the task ID in `STATUS.md` and adds only what `STATUS.md` does not
+  say, the notes files to read first and the report path rule (Reports, below).
 - Independent tasks of a group are spawned together and their reports handled in one
   turn; no task exists only to create an empty placeholder file.
-- Between task groups the orchestrator runs `/handoff` and ends the session with the
-  exact resume command, so each group starts from a fresh context.
+- The orchestrator runs a whole phase in one session; it does not end the session
+  between task groups.
+  It cannot run `/compact` itself: the human may run it at a group boundary, and the
+  harness may auto-compact at any time.
+  After any compaction the orchestrator's first act is to re-read `STATUS.md` and the
+  open items of the current group, before it routes anything.
+- `/handoff` is for a coming cut-off and a harness switch.
 - Otherwise the orchestrator stops early only for what is the human's: cost sign-off,
   a Terraform plan, a spec question the spec cannot answer, a loop that failed 3 times,
   or an act only the human can do (root installs, the AWS login, ratification).
@@ -143,13 +175,46 @@ The full procedure is `docs/agents.md` section 3; the orchestrator reads it ther
 
 ## Reports
 
-Every agent ends with the report fields in its role file: a header naming the harness
-and model, then STATUS, OWNER, WORK ORDER, FILES CREATED, FILES MODIFIED, COMMANDS RUN,
-TEST RESULTS, VALIDATION RESULTS, ASSUMPTIONS, RISKS, MANUAL ACTION REQUIRED,
-BLOCKED-ON OWNER, BLOCKED-ON EVIDENCE and NEXT GATE.
-What was not done and the state left behind go under RISKS.
-A hook saves every role agent's final report verbatim to `docs/agent-runs/inbox/`;
-documentation-engineer files it into the phase folder.
+Every role agent writes its full report as a new file
+`docs/agent-runs/inbox/<UTC timestamp>-<role>-<task id>.md`, with the timestamp as
+`YYYYMMDDTHHMMSSZ` and the task ID from `STATUS.md` or the work order.
+Inbox files are create-only: never edit, overwrite, move or delete one.
+To add to or correct a report, write a new file
+`<UTC timestamp>-<role>-<task id>-addendum.md` that names the original.
+documentation-engineer is the one exception: at each milestone it moves inbox files,
+unchanged, into the phase folder; no other agent writes a phase folder.
+The report has the fields in your role file: a header naming the harness and model,
+then STATUS, OWNER, WORK ORDER, FILES CREATED, FILES MODIFIED, COMMANDS RUN, TEST
+RESULTS, VALIDATION RESULTS, ASSUMPTIONS, RISKS, MANUAL ACTION REQUIRED, BLOCKED-ON
+OWNER, BLOCKED-ON EVIDENCE and NEXT GATE.
+- About 250 words at most; `none` for an empty field; never restate the work order.
+- TEST RESULTS and VALIDATION RESULTS: each check as its command plus its pass or fail
+  line.
+- RISKS only when something real follows (what was not done, the state left behind);
+  otherwise `none`.
+- Long structured content (a public API, sample records, formulas, tables) goes into a
+  file the report names, never inline: in your own territory when it is a lasting
+  artifact, otherwise in the inbox as `<report file name without .md>-<topic>.md`.
+
+Your final message to the orchestrator is a digest of at most 8 lines, nothing else:
+
+```text
+STATUS: COMPLETE | BLOCKED-ON | FAILED
+TASK: <task id>
+OUTCOME: <one line>
+CHECK: <command> - <its pass or fail line>
+BLOCKED-ON OWNER: <role or none>
+ACT ON: <what the orchestrator must do, or none>
+REPORT: docs/agent-runs/inbox/<report file>
+```
+
+No hook captures reports.
+The orchestrator checks that the file a digest names exists and is not empty; when it
+does not, it resumes that same agent to write it, and never writes it itself.
+code-reviewer stays read-only with no write tool (least privilege), so it writes no
+report file: its final message is its report, kept to the same limits.
+It reports its findings to the orchestrator, who decides the routing or escalates to the
+human; documentation-engineer saves that report, unchanged, when the orchestrator asks.
 The orchestrator never writes or re-types a report: a work order cites an earlier report
 by its path and a summary of at most five lines.
 Hidden model reasoning is never stored; phase records hold work orders, final reports,

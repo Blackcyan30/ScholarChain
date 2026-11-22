@@ -56,9 +56,12 @@ exactly one obvious place, and the same command does the same thing on any machi
   environment input.
 
 ## Report
-Begin with two header lines: `HARNESS:` (claude-code or codex) and `MODEL:` (the model
-and effort your tier maps to in `.agents/models.json`).
-Then end your run with exactly these fields:
+Write your full report as a new file in `docs/agent-runs/inbox/` named
+`<UTC timestamp>-build-engineer-<task id>.md`.
+Then end your run with the digest of at most 8 lines; both follow AGENTS.md (Reports).
+The report begins with two header lines: `HARNESS:` (claude-code or codex) and `MODEL:`
+(the model and effort you ran on, per `.agents/models.json` and the work order), then
+has exactly these fields:
 
 ```text
 STATUS: COMPLETE | BLOCKED-ON | FAILED
@@ -77,6 +80,11 @@ BLOCKED-ON EVIDENCE:
 NEXT GATE:
 ```
 
+- About 250 words at most, `none` for an empty field, no restated work order; each test
+  and validation result is its command plus its pass or fail line.
+- Long content listed below (an API, sample records, formulas, tables) goes in a file
+  the report names, never inline.
+- Fill RISKS, as described below, only when something real follows; otherwise `none`.
 - Report only commands whose successful output you observed; give exact counts.
 - VALIDATION RESULTS: the complete version ledger, module dependency graph, environment
   input surface, plugins added and any Scala 3, Hadoop or Spark compatibility risk.
@@ -84,3 +92,6 @@ NEXT GATE:
 - On a failed precondition or dependency: STATUS BLOCKED-ON, the owner per
   docs/agents.md and the verbatim error, then stop; never create or repair another
   agent's artifact to unblock yourself.
+- A denied action (a permission rule, a hook or your tool fence) is a stop: never
+  reach the same result through another tool (a shell redirect, tee, cp, mv, a
+  script or another agent); report BLOCKED-ON with the verbatim denial and stop.

@@ -7,7 +7,10 @@
 # Checks: JSON and TOML parse; role and generated agent frontmatter (fenced, name equals
 # file name, unique names, description, explicit tools, tier); reviewer tool fences; MCP
 # fences and version pins; hook syntax, executable bits and registration in both
-# harnesses; floor deny rules; one writer per tracked file; no unresolved placeholders.
+# harnesses; floor deny rules; one writer per tracked file; no unresolved placeholders;
+# every writing role can create its own inbox report (report amendment, 2026-11-21);
+# code-reviewer is high tier in both adapters (code-reviewer amendment, 2026-11-21);
+# full mode also runs the hook tests .claude/hooks/test_*.py.
 # Called by the pre-commit gate. Owner: factory-engineer (constitutional).
 set -uo pipefail
 mode="${1:-all}"
@@ -118,6 +121,24 @@ for n, f in roles.items():
     if review_only and WRITE & set(tools(f)): err(f"{n}: review-only role holds a write tool")
 for n, f in gen.items():
     if n == "code-reviewer" and WRITE & set(tools(f)): err(".claude/agents/code-reviewer.md holds a write tool")
+# Reviewer tier (code-reviewer amendment, 2026-11-21): code-reviewer is high tier only,
+# and both generated adapters carry the high-tier model and effort from models.json.
+if "code-reviewer" in roles and roles["code-reviewer"].get("tier") != "high":
+    err("code-reviewer: tier must be high (code-reviewer amendment, docs/agents.md 4)")
+hc, hx = models.get("claude", {}).get("high", {}), models.get("codex", {}).get("high", {})
+if "code-reviewer" in gen and (gen["code-reviewer"].get("model") != hc.get("model")
+                               or gen["code-reviewer"].get("effort") != hc.get("effort")):
+    err(".claude/agents/code-reviewer.md: model and effort must be the claude high tier")
+if "code-reviewer" in cdx and (cdx["code-reviewer"].get("model") != hx.get("model")
+        or cdx["code-reviewer"].get("model_reasoning_effort") != hx.get("model_reasoning_effort")):
+    err(".codex/agents/code-reviewer.toml: model and effort must be the codex high tier")
+# Report files (AGENTS.md, Reports): every role that is not review-only holds Write, so it
+# can create its own inbox report; a review-only role returns its report as its final
+# message and documentation-engineer files it.
+for n, f in roles.items():
+    review_only = n == "code-reviewer" or "Read-only" in f.get("description", "")
+    if not review_only and "Write" not in tools(f):
+        err(f"{n}: holds no Write, so it cannot create its inbox report file")
 
 # MCP: tool names reference configured servers; every server fenced or orchestrator-only;
 # Codex mirror has the same servers and pins; no unpinned launches.
@@ -148,7 +169,7 @@ for h in ("claude", "codex"):
 
 # Hook registration in both harnesses, and floor content.
 hooks = ["guard-dangerous.sh", "guard-ownership.sh", "format-scala.sh", "verify-tests-ran.sh",
-         "validate-agent-files.sh", "capture-report.sh"]
+         "validate-agent-files.sh"]
 def cmds(h): return " ".join(x.get("command", "") for ev in h.get("hooks", {}).values()
                              for grp in ev for x in grp.get("hooks", []))
 for name, reg in (("claude", settings), ("codex", chooks)):
@@ -160,6 +181,8 @@ for name, reg in (("claude", settings), ("codex", chooks)):
     for ev in ("PreToolUse", "PostToolUse", "Stop", "SubagentStop"):
         if ev not in reg.get("hooks", {}): err(f"{name}: no {ev} hooks registered")
 deny_rules = set(settings.get("permissions", {}).get("deny", []))
+if "Edit(./docs/agent-runs/inbox/**)" not in deny_rules:
+    err("settings.json deny list lacks Edit(./docs/agent-runs/inbox/**) (inbox is create-only)")
 for must in ("Read(./.env)", "Read(./.env.*)", "Read(./secrets/**)", "Bash(terraform apply*)",
              "Bash(terraform destroy*)", "Bash(terraform * apply*)", "Bash(terraform * destroy*)",
              "Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push * --force*)",
@@ -235,8 +258,13 @@ expect = {"docs/agent-runs/README.md": "factory-engineer",
           "docs/agent-runs/phase-01/handoff.md": "orchestrator",
           "docs/agent-runs/phase-01/step-01-build-engineer-report.md": "documentation-engineer",
           "docs/agent-runs/phase-01/run-log.md": "documentation-engineer",
-          "docs/agent-runs/inbox/20261120T000000Z-build-engineer-a1.md":
+          "docs/agent-runs/inbox/20261120T000000Z-build-engineer-T6.md": "build-engineer",
+          "docs/agent-runs/inbox/20261120T000000Z-documentation-engineer-T4.md":
               "documentation-engineer"}
+for n, f in roles.items():
+    review_only = n == "code-reviewer" or "Read-only" in f.get("description", "")
+    if not review_only:
+        expect[f"docs/agent-runs/inbox/20261120T000000Z-{n}-T1.md"] = n
 samples += list(expect)
 for rel in sorted(set(files) | set(samples)):
     w = writers(rel)
@@ -265,6 +293,14 @@ if errs: sys.exit(1)
 print(f"validate-agent-files OK: {len(roles)} roles, {len(gen)} Claude agents, "
       f"{len(cdx)} Codex agents, {len(mcp)} MCP servers, {len(files)} files with one writer")
 PY
+
+# Hook tests (full mode only; the PostToolUse hook stays fast).
+if [ "$mode" != "--hook" ]; then
+  for t in .claude/hooks/test_*.py; do
+    [ -f "$t" ] || continue
+    python3 -I "$t" >/dev/null 2>&1 || { echo "FAIL hook test: $t (run: python3 $t)" >&2; fail=1; }
+  done
+fi
 
 if [ "$fail" -ne 0 ]; then
   echo "validate-agent-files: FAILED (see FAIL lines above)" >&2

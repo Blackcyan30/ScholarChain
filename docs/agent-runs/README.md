@@ -3,7 +3,8 @@
 <!-- Owner of this file: factory-engineer (constitutional). Everything else under
 docs/agent-runs/ is the phase evidence record kept by documentation-engineer, except
 each phase folder's human-gate.md (human only) and prompt.md and emergency handoff.md
-(orchestrator). docs/agents.md section 1, list E. -->
+(orchestrator), and each role's own new files in inbox/. docs/agents.md section 1,
+list E. -->
 
 Every phase leaves one folder, `docs/agent-runs/phase-NN/`, with two-digit `NN`.
 The folder lets a grader replay the phase and see who did what, under which harness and
@@ -11,16 +12,26 @@ model, and what the human decided.
 
 ## How reports arrive
 
-`.claude/hooks/capture-report.sh` runs when a role subagent stops, under both harnesses.
-It saves the agent's final message verbatim to
-`docs/agent-runs/inbox/<UTC time>-<agent>-<agent id>.md`, with one comment line naming
-the agent, agent ID, harness and capture time.
-No agent edits a captured report; a deny rule blocks Write and Edit in the inbox.
+Each role agent writes its full report as a new file
+`docs/agent-runs/inbox/<UTC timestamp>-<role>-<task id>.md` (format in `AGENTS.md`,
+Reports), with any long attachment next to it as `<report name>-<topic>.md`, and ends
+with a digest of at most 8 lines whose `REPORT:` line names the report.
+Inbox files are create-only: the ownership guard lets each role create only files named
+for it, and a deny rule blocks Edit in the inbox.
+
+No hook captures reports.
+The orchestrator checks that the file each digest names exists and is not empty, and
+resumes that same agent to write it when it is not.
+code-reviewer stays read-only with no write tool, so its final message is its report.
+It reports its findings to the orchestrator, who decides the routing or escalates to the
+human; documentation-engineer saves that report unchanged as `review-NN-report.md` when
+the orchestrator asks.
+
 At each milestone (the end of a task group, the end of the phase, before a cut-off)
-documentation-engineer moves each inbox file with `mv` (the files are untracked) to its
-name below and leaves the inbox empty.
-The orchestrator never writes or re-types a report; when a report is missing from the
-inbox, it pastes that one report into the documentation-engineer work order and says so.
+documentation-engineer moves each inbox file with `mv` (the files are untracked),
+unchanged, to its name below and leaves the inbox empty; it is the only agent that moves
+inbox files.
+The orchestrator never writes or re-types a report.
 
 ## Files in every phase folder
 
@@ -28,9 +39,10 @@ inbox, it pastes that one report into the documentation-engineer work order and 
 |---|---|---|
 | `prompt.md` | orchestrator | the exact work order, verbatim |
 | `run-log.md` | documentation-engineer | one row per step (format below) |
-| `step-NN-<agent>-report.md` | capture hook | each agent's final report, verbatim |
-| `review-NN-report.md` | capture hook | code-reviewer report, one per round |
-| `test-report.md` | capture hook | test-engineer report, when tests ran |
+| `step-NN-<agent>-report.md` | the agent | each agent's report file, as written |
+| `step-NN-<agent>-<topic>.md` | the agent | a long attachment the report names |
+| `review-NN-report.md` | documentation-engineer | code-reviewer report, verbatim |
+| `test-report.md` | the agent | test-engineer report, when tests ran |
 | `repair-NN.md` | documentation-engineer | one per repair round (format below) |
 | `versions.md` | documentation-engineer | harness, model and tool versions used |
 | `status-history.md` | documentation-engineer | content pruned from `STATUS.md` |
@@ -39,7 +51,7 @@ inbox, it pastes that one report into the documentation-engineer work order and 
 | `human-gate.md` | human only | the decision (format below) |
 | `commit.txt` | human | the accepted commit hash |
 
-"Capture hook" means the text is the hook's verbatim capture, filed and renamed by
+"The agent" means the text is that agent's inbox file, unchanged, filed and renamed by
 documentation-engineer.
 Deterministic command output that a report cites (validation, test counts, plan
 summaries) is pasted verbatim inside the report or stored next to it as
@@ -49,7 +61,7 @@ summaries) is pasted verbatim inside the report or stored next to it as
 
 One table row per step: step number, agent, harness (`claude-code` or `codex`), model
 and effort, start and end time, report file and STATUS, taken from the report header
-and the capture line.
+and the report file name (its UTC timestamp).
 When the work order ran a role off its default tier, the model cell says so with the
 reason, for example `haiku (low, step-down: one-line bump)`.
 A harness switch happens only between task groups, after the group's reports are filed

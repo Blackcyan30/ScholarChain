@@ -68,10 +68,16 @@ The module owner owns everything else in its folder.
 List E: `docs/agent-runs/**` is the phase evidence record, kept by
 documentation-engineer (token-use amendment, 2026-11-20: the orchestrator no longer
 re-types reports).
-`.claude/hooks/capture-report.sh` saves each role agent's final report verbatim to
-`docs/agent-runs/inbox/`; documentation-engineer moves it into its phase folder and never
-changes its text.
+Report amendment, 2026-11-21 (section 4): each role agent writes its own report as a new
+file in `docs/agent-runs/inbox/` and returns a digest that names it; no hook captures
+reports.
+documentation-engineer moves inbox files, unchanged, into their phase folder.
 Exceptions:
+- each `docs/agent-runs/inbox/<UTC timestamp>-<role>-*` file is created by that role
+  only, never edited (an `append` row per role in section 2);
+- code-reviewer stays read-only with no write tool, so its report is its final message
+  to the orchestrator; documentation-engineer saves it unchanged as
+  `review-NN-report.md` when the orchestrator asks;
 - every `docs/agent-runs/phase-NN/human-gate.md` is written only by the human; a deny rule
   covers every agent tool;
 - `prompt.md` (the human's work order, verbatim) and an emergency `handoff.md` in a phase
@@ -128,6 +134,24 @@ human                       allow    docs/spec/**
 human                       allow    docs/agent-runs/**/human-gate.md
 orchestrator                allow    docs/agent-runs/*/prompt.md
 orchestrator                allow    docs/agent-runs/*/handoff.md
+factory-engineer            append   docs/agent-runs/inbox/*Z-factory-engineer-*
+build-engineer              append   docs/agent-runs/inbox/*Z-build-engineer-*
+dependency-updater          append   docs/agent-runs/inbox/*Z-dependency-updater-*
+toolchain-engineer          append   docs/agent-runs/inbox/*Z-toolchain-engineer-*
+domain-engineer             append   docs/agent-runs/inbox/*Z-domain-engineer-*
+dataset-engineer            append   docs/agent-runs/inbox/*Z-dataset-engineer-*
+hadoop-engineer             append   docs/agent-runs/inbox/*Z-hadoop-engineer-*
+entity-resolution-engineer  append   docs/agent-runs/inbox/*Z-entity-resolution-engineer-*
+spark-engineer              append   docs/agent-runs/inbox/*Z-spark-engineer-*
+storage-engineer            append   docs/agent-runs/inbox/*Z-storage-engineer-*
+rag-engineer                append   docs/agent-runs/inbox/*Z-rag-engineer-*
+service-engineer            append   docs/agent-runs/inbox/*Z-service-engineer-*
+test-engineer               append   docs/agent-runs/inbox/*Z-test-engineer-*
+infra-engineer              append   docs/agent-runs/inbox/*Z-infra-engineer-*
+deploy-engineer             append   docs/agent-runs/inbox/*Z-deploy-engineer-*
+experiment-engineer         append   docs/agent-runs/inbox/*Z-experiment-engineer-*
+documentation-engineer      append   docs/agent-runs/inbox/*Z-documentation-engineer-*
+incident-responder          append   docs/agent-runs/inbox/*Z-incident-responder-*
 build-engineer              allow    build.sbt
 build-engineer              allow    project/**
 build-engineer              allow    .scalafmt.conf
@@ -186,12 +210,15 @@ documentation-engineer      except   docs/agent-runs/README.md
 documentation-engineer      except   docs/agent-runs/**/human-gate.md
 documentation-engineer      except   docs/agent-runs/*/prompt.md
 documentation-engineer      except   docs/agent-runs/*/handoff.md
+documentation-engineer      except   docs/agent-runs/inbox/**
 documentation-engineer      except   docs/incidents/**
 documentation-engineer      except   docs/spec/**
 incident-responder          allow    docs/incidents/**
 ```
 
 code-reviewer has no territory: it writes nothing.
+The inbox rows give every role except code-reviewer create-only access to report files
+named for it, so each inbox file still has exactly one writer.
 Caller identity comes from the hook payload field `agent_type`.
 A call without `agent_type` is the orchestrator, unless the human launched the session
 as a role with the environment variable `SCHOLARCHAIN_ROLE=<role>`.
@@ -208,9 +235,11 @@ So the ownership guard is enforced under both harnesses for subagents.
 When a role runs as a main session (no subagent), the payload has no identity.
 The hook then falls back to `SCHOLARCHAIN_ROLE`, and without it to the orchestrator
 territory, which blocks implementation writes.
-Shell writes (`echo > file`, `sed -i`) do not pass through this hook under either
-harness; for them the fallback is the role instructions, the pre-commit gate and the
-code-reviewer ownership axis on every diff.
+Shell commands pass through this hook too (denied-action amendment, section 4): it
+blocks shell writes to any path the Write or Edit deny rules of `.claude/settings.json`
+protect, under both harnesses (Bash matcher).
+Territory itself is not enforced for shell writes; there the fallback is the role
+instructions, the pre-commit gate and the code-reviewer ownership axis on every diff.
 
 ## 3. Lifecycle to agent routing
 
@@ -247,8 +276,8 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
 1. At the start of a phase the orchestrator splits the phase work order into small
    tasks; each is complete and testable on its own and names one owner, its inputs,
    what done means and the check that proves it.
-   It groups related tasks into task groups, each small enough to finish within one
-   session's context.
+   It groups related tasks into task groups, each small enough that its milestone is a
+   useful checkpoint.
 2. documentation-engineer writes the task list and the groups into `STATUS.md` before
    the first task.
 3. The orchestrator runs the groups in order, routing each task to its owner; the
@@ -257,9 +286,13 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
    handled together in one turn.
    No task exists only to create an empty placeholder (`.gitkeep`): a directory gets its
    placeholder or first file from its owner inside a real task.
-4. Reports are saved by `.claude/hooks/capture-report.sh` to `docs/agent-runs/inbox/`;
-   the orchestrator never writes or re-types one.
-   A work order cites an earlier report by its path and a summary of at most five lines.
+4. Each role agent writes its report as a new inbox file and returns a digest of at most
+   8 lines (AGENTS.md, Reports); the orchestrator checks that the named file exists and
+   is not empty, resumes that same agent to write it when it is not, and never writes or
+   re-types a report.
+   A work order cites the task ID in `STATUS.md` (owner, done means and check live there)
+   and adds only what `STATUS.md` does not say, the notes files to read first and the
+   report path rule; it cites an earlier report by its path and at most five lines.
 5. Milestones are the end of a task group, the end of the phase and a coming cut-off.
    At each milestone, one documentation-engineer task files the inbox reports into the
    phase folder and updates `STATUS.md` (tasks done, next group, anything half done)
@@ -267,9 +300,12 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
    `STATUS.md` and `PROJECT_MEMORY.md` are not append-only: each update prunes stale and
    finished content, keeps `STATUS.md` near 5K characters, and moves history to the
    phase folder.
-6. Between task groups the orchestrator runs `/handoff` and ends its session with the
-   exact resume command, so the next group starts from a fresh context; this is the one
-   planned stop that is not a human decision.
+6. The orchestrator runs the whole phase in one session and does not stop between task
+   groups; the milestone update at each group end is the cut-off checkpoint.
+   It cannot run `/compact` itself: the human may run it at a group boundary, and the
+   harness may auto-compact at any time.
+   After any compaction the orchestrator first re-reads `STATUS.md` and the open items
+   of the current group, before it routes anything.
 7. Otherwise the orchestrator does not ask or tell the human anything until the phase
    is done.
    It stops early only for what belongs to the human: cost sign-off, a Terraform plan,
@@ -278,13 +314,14 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
 8. At the end, documentation-engineer assembles `docs/agent-runs/phase-NN/phase-report.md`
    (every report listed with its file); the orchestrator gives the human its path and a
    short summary, never re-typed reports.
-9. `/handoff` writes a resumable note into `STATUS.md` through documentation-engineer;
+9. `/handoff`, for a coming cut-off or a harness switch, writes a resumable note into
+   `STATUS.md` through documentation-engineer;
    when the cut-off is too close to delegate, the orchestrator writes the same note to
    `docs/agent-runs/phase-NN/handoff.md` and the next session's first task folds it
    into `STATUS.md`.
 10. An agent that hits a usage limit cannot write anything more, so no work may depend
     on a last-moment save; the checkpoint is `STATUS.md` at the last milestone plus the
-    reports the hook saved since then and `git status`.
+    inbox reports written since then and `git status`.
     When a harness runs out, the orchestrator (or the human, on resume) tells the human
     which harness to continue in and gives the exact command, for example
     `cd ~/dev/ScholarChain && codex "Read STATUS.md and continue with its next step."`.
@@ -317,6 +354,9 @@ A `low` tier is also mapped; no role has it by default, and the routing suite ru
 it, because a description that the cheapest model routes correctly is clear.
 Per-task model choice (phase 1 amendment 2, to save usage on small work):
 - a high-tier role never runs below high; its tier is the floor;
+- code-reviewer always runs on the high tier, for every review, re-review and fairness
+  ruling, and the orchestrator pins the model explicitly in every code-reviewer spawn
+  (see code-reviewer amendment below);
 - a standard-tier role may run on `low` for a small, mechanical task (for example a
   one-line version bump);
 - any role may be raised to high;
@@ -331,6 +371,52 @@ not yet probed by a live spawn:
   `"none"`; Codex sets them only when `AGENTS.md` instructions allow it, which the
   per-task model rule there does [PROPOSED - verify against harness docs].
 
+Report amendment (human decision of 2026-11-21, in force on ratification):
+- Change: every role except code-reviewer may create its own report file in
+  `docs/agent-runs/inbox/` (create-only, named for the role); dependency-updater gains
+  the Write tool for that file only.
+- Reason: the human chose it as the cheapest option.
+  Relaying the report through a separate writer agent pays for the same text two or
+  three times; an agent that writes its own file pays once, and its final message
+  shrinks to a digest of at most 8 lines.
+  This reverses an earlier human rejection of agent-written reports.
+- Hook: none; the 2026-11-20 capture hook is removed, because the human judged that a
+  hook cannot be trusted to capture reports (it saved progress lines, not reports).
+- Limit: code-reviewer stays read-only with no write tool (least privilege,
+  factory-engineer law 3; the human accepted this on 2026-11-21); its final message is
+  its report, and documentation-engineer saves it when the orchestrator asks.
+
+Code-reviewer amendment (human decision of 2026-11-21, in force on ratification):
+- Change: code-reviewer runs only on the high tier in both harnesses, re-reviews and
+  fairness rulings included, and is never stepped down; every code-reviewer spawn pins
+  the model explicitly: Claude Code Agent tool `model: opus`, Codex `spawn_agent` with
+  `model: gpt-6.2-sol` and `reasoning_effort: high` (the high tier of
+  `.agents/models.json`).
+  Every review and re-review is adversarial (section 7, "Adversarial re-review").
+- Reason: in phase 3 the round-4 re-check ran on Sonnet because the spawn did not pin
+  the model; and a repair can break something around it, so a closed or open check per
+  finding is not enough.
+- Enforcement: instruction (this matrix, AGENTS.md, the role text, which stops with
+  BLOCKED-ON when it finds itself below the high tier, and the report `MODEL:` header);
+  the validator checks that the role's tier is high and that both generated adapters
+  carry the high-tier model and effort.
+  No hook can see the model of a spawn, so the pin itself is instruction-only in both
+  harnesses.
+
+Denied-action amendment (human decision of 2026-11-21, in force on ratification):
+- Change: a denied action is a stop for every agent; it never reaches the same result
+  through another tool (a shell redirect, tee, cp, mv, a script or another agent) and
+  reports BLOCKED-ON with the verbatim denial (AGENTS.md hard rule 9).
+  Inbox files stay create-only; a correction is a new `-addendum.md` file.
+- Reason: in P03-F2 a Write deny blocked factory-engineer, which then wrote the same
+  file with a shell redirect that no check stopped.
+- Enforcement: hook guard-ownership, registered for Bash in both harnesses, blocks shell
+  writes (redirects, tee, cp, mv, install, sed -i, dd of=, truncate and similar) to the
+  Write and Edit deny paths read from `.claude/settings.json`; Edit-only paths are
+  create-only.
+  Codex: same hook and matcher; commands typed into an interactive session after it
+  starts, and files written by a program the command runs, are instruction-only.
+
 ### Human architect
 - May: write work orders; ratify; sign off plans, plan SHA-256 and cost; approve deploys
   and runs; run `scripts/cleanup.sh`; label the gold set; write `human-gate.md`; commit.
@@ -344,11 +430,17 @@ not yet probed by a live spawn:
   each phase into small tasks and task groups and run them in order; batch independent
   spawns; run the repair and test loops; write a phase folder's `prompt.md` and an
   emergency `handoff.md`; cite reports to documentation-engineer by path at each
-  milestone; end a session between task groups with the resume command; choose a role's
-  model per task within the tier rule above, stating it in the work order.
-- Must never: do a specialist's work inline; write an owned artifact; write or re-type
-  an agent report (a work order cites it by path and at most five summary lines); write
-  `human-gate.md`; treat its own judgment as ratification; commit.
+  milestone; check that each digest's report file exists and is not empty and resume
+  the same agent to write it when it is not; decide the routing of code-reviewer
+  findings or escalate them to the human, and ask documentation-engineer to save the
+  review report; run a whole phase in one session; choose a role's model per
+  task within the tier rule above, stating it in the work order.
+- Must never: do a specialist's work inline; write an owned artifact; spawn
+  code-reviewer (review, re-review or fairness ruling) without pinning the high-tier
+  model (Claude Code Agent tool `model: opus`; Codex `spawn_agent` `model: gpt-6.2-sol`
+  and `reasoning_effort: high`); write or re-type an agent report (a work order cites
+  it by path and at most five summary lines); write `human-gate.md`; treat its own judgment as ratification; commit; route anything after
+  a compaction before it re-read `STATUS.md` and the current group's open items.
 - Must escalate: routing ambiguity, matrix gaps, a second BLOCKED-ON on one stage, any
   loop at round 3, to the human with the reports.
 - Enforced by (Claude Code): hook guard-ownership (main session limited to its
@@ -381,11 +473,12 @@ not yet probed by a live spawn:
 ### dependency-updater
 - Tier: standard, because every bump is oracle-gated by `sbt check`.
 - May: edit library version values in `project/Versions.scala`; research advisories;
-  run `sbt check`.
-- Must never: change build structure, plugins or the sbt version; create files; apply a
-  major upgrade; force a red bump.
+  run `sbt check`; create its own inbox report file.
+- Must never: change build structure, plugins or the sbt version; create any other file;
+  apply a major upgrade; force a red bump.
 - Must escalate: major upgrades as written analysis; reverted bumps with output.
-- Enforced by (Claude Code): fence (Edit, no Write); hook guard-ownership (`values`).
+- Enforced by (Claude Code): fence (Edit; Write only for the inbox report); hook
+  guard-ownership (`values`, and `append` in the inbox).
 - Enforced by (Codex): hook guard-ownership; tool fence instruction-only.
 
 ### toolchain-engineer
@@ -485,15 +578,22 @@ not yet probed by a live spawn:
   instruction-only.
 
 ### code-reviewer
-- Tier: high, because it is the adversarial last check before a human gate.
+- Tier: high, because it is the adversarial last check before a human gate; it never
+  runs below high for any review, re-review or fairness ruling (code-reviewer amendment
+  above).
 - May: read everything; run sbt and git as evidence; judge test fairness; write repair
-  briefs in its report.
-- Must never: create, edit or delete any file.
+  briefs in its report, which is its final message to the orchestrator.
+- Must never: create, edit or delete any file; review while running below the high tier
+  (it stops with BLOCKED-ON to the orchestrator instead); close a re-review round on a
+  closed or open check per finding alone, without probing the repair for regressions,
+  edge cases and hostile or illogical inputs (section 7, "Adversarial re-review").
 - Must escalate: spec ambiguity in a test dispute (human).
 - Enforced by (Claude Code): fence (no Write, no Edit); hook guard-ownership (no
   territory).
 - Enforced by (Codex): hook guard-ownership (no territory); open the session with
   `--sandbox read-only`; tool fence instruction-only.
+- Model pin and adversarial re-review (both harnesses): instruction-only; the validator
+  checks the tier and both adapters' model.
 
 ### infra-engineer
 - Tier: high, because IAM, network and cost mistakes are irreversible in the cloud.
@@ -533,15 +633,17 @@ not yet probed by a live spawn:
 - Tier: standard, because command replay and evidence review check every claim.
 - May: write list C, `README.md`, `reports/**`, `STATUS.md`, `PROJECT_MEMORY.md` and
   list D; keep the phase record in `docs/agent-runs/**` except its list E exceptions
-  (file captured reports, `run-log.md`, `versions.md`, `repair-NN.md`,
-  `phase-report.md`, status history); prune the notes; replay documented commands; read
+  (file inbox reports unchanged, save a code-reviewer report unchanged when the
+  orchestrator asks, `run-log.md`, `versions.md`, `repair-NN.md`, `phase-report.md`,
+  status history); prune the notes; replay documented commands; read
   AWS docs.
-- Must never: invent results; change the text of a captured report; edit code,
+- Must never: invent results; change the text of a report; edit code,
   `docs/agents.md`, `human-gate.md`, `prompt.md`, `docs/agent-runs/README.md` or
   `docs/incidents/**`.
 - Must escalate: documented commands that fail on replay (to the owner).
-- Enforced by (Claude Code): fence; hook guard-ownership; deny on Write and Edit of
-  `docs/agent-runs/inbox/**` (captured text is moved with `mv`, never edited).
+- Enforced by (Claude Code): fence; hook guard-ownership (the inbox is create-only and
+  named per role); deny on Edit of `docs/agent-runs/inbox/**` (inbox files are moved
+  with `mv`, never edited).
 - Enforced by (Codex): hook guard-ownership; tool and MCP fence instruction-only.
 
 ### incident-responder
@@ -647,6 +749,8 @@ Every path ends at the human.
   and reruns the blocked agent fresh; a second block on one stage goes to the human.
 - Retries: a failing check is retried at most 3 times, then the agent reports
   BLOCKED-ON.
+- Denied action: a stop; never reach the same result through another tool; report
+  BLOCKED-ON with the verbatim denial (AGENTS.md hard rule 9).
 
 ## 7. Loops (orchestrator procedure)
 
@@ -679,14 +783,28 @@ Scoped review: a review work order names the diff (commit range or files) and th
 sections the change must satisfy, by heading; the reviewer reads those sections, never
 the whole spec.
 A re-review round gets the open findings by ID and the diff since the last review, and
-checks only those findings and that diff; a new finding outside it needs a concrete
+stays scoped to that diff and its blast radius (the code it calls, the code that calls
+it, and the data and tests it touches); a new finding outside that scope needs a concrete
 failure input to be raised.
 
-Notes protocol: agents report progress in their reports, which the capture hook saves
-to `docs/agent-runs/inbox/`.
+Adversarial re-review: every review and re-review round is adversarial, never only a
+closed or open check per finding, because a fix can break something else.
+The reviewer confirms each open finding against the files, then probes, within the
+repair diff and its blast radius:
+1. regressions: whether the repair broke behavior around it that worked before;
+2. edge cases around the changed code (empty, single, boundary, duplicate, very large);
+3. hostile or illogical inputs a user might try (malformed, out of range, injected).
+Each new finding still carries a concrete failure input.
+The orchestrator spawns every round fresh on the pinned high-tier model (AGENTS.md;
+section 4, code-reviewer amendment), and the round's work order names the open findings
+and asks for these probes.
+
+Notes protocol: agents report progress in their report files in
+`docs/agent-runs/inbox/`.
 At each milestone (section 3) the orchestrator gives documentation-engineer the report
-paths and a short summary; documentation-engineer files the reports, then updates and
-prunes `STATUS.md`, `PROJECT_MEMORY.md` and the affected `MODULE.md`.
-If a report is missing from the inbox (capture failed), the orchestrator pastes that one
-report into the documentation-engineer work order verbatim and says so.
+paths, a short summary and, when it asks for one to be saved, the code-reviewer report
+verbatim; documentation-engineer files the reports and attachments unchanged, then
+updates and prunes `STATUS.md`, `PROJECT_MEMORY.md` and the affected `MODULE.md`.
+A digest whose report file is missing or empty goes back to the same agent, resumed to
+write it; after 3 failed attempts the task is BLOCKED-ON; nobody re-types a report.
 Every work order names the notes files to read first.
