@@ -34,9 +34,7 @@
 - Groups 4A and 4B are done ([run log](docs/agent-runs/phase-04/run-log.md)).
   4A: plan 4670fae, T1 79ccb65, T3 1b9ba71, T2 a73f4a2.
   4B: T4 974d810, T5 ab8ccda, T5a 86d055a, T6 5343202, T6a-T6c be44900, T6d 507ef84.
-  Last `sbt check` (T6d): hadoop 55 tests, core 103, contracts 708.
-- At `ca16baa`, group 4C starts with P04-T7 rerunning; the checkpoint was clean,
-  with no half-done work.
+  Group 4C supported paths are checkpointed; the parked items are listed below.
 - Human decisions, 2026-11-22, to include in the phase 5 gate packet:
   - D1: The Claude Code usage cutoff permits this mid-group switch to Codex.
     The fixed-harness rule is waived for this switch; ratify its wording at the
@@ -67,14 +65,18 @@
     Q-DBLP-4; T6 J07 and J08; T6a domain-engineer, v2 records; T6b hadoop-engineer,
     J07 and J08 to v2; T6c test-engineer, version-aware contracts; T6d hadoop-engineer,
     flaky test.
-  - 4C: hadoop-engineer: P04-T7 J02 is paused, with uncommitted files named in
-    [its report](docs/agent-runs/inbox/20261122T114831Z-hadoop-engineer-P04-T7.md).
+  - 4C: P04-T7 J02 is paused, with uncommitted files named in
+    [its report](docs/agent-runs/phase-04/20261122T114831Z-hadoop-engineer-P04-T7.md).
     P04-T10a H1 is complete at `e9344bc`: 501 authors yielded 125,250 pairs.
-    P04-T8+T9 is in progress on independent v1 work/mention and MatchCandidate paths.
-    Independent J09/local driver implementation remains open.
-    Only the J02-dependent full pipeline run is parked, and J02 is excluded from
-    independent evidence until reviewed.
-  - 4D: T11 test-engineer, adversarial tests; T12 code-reviewer, review.
+    P04-T8+T9 supported work-link and candidate paths are committed at `71b00e3`.
+    Standalone J09 is committed at `33a6ea2`.
+    The uncommitted local driver and its end-to-end test path are parked under
+    P04-B9 and P04-B10.
+    Two sample comparisons remain in
+    [P04-T10 evidence](docs/agent-runs/phase-04/20261122T125741Z-hadoop-engineer-P04-T10-evidence.md).
+    The J02-dependent full pipeline run is parked.
+  - 4D: T11 build prerequisite is committed at `698f85a`; adversarial tests follow.
+    T12 code-reviewer performs the phase review.
 - Phase 5:
   - 5A: P05-T1 spark-engineer, Spark and Scala analysis; P05-T2 and P05-T3
     entity-resolution-engineer, exact rules, features and scoring.
@@ -98,6 +100,9 @@
   - Two hook denials in P04-T4 (an awk count; `rm` of /tmp/p04t4probe, still there)
     are known guard false positives (factory follow-up).
   - slf4j NOP warning on the hadoop test classpath (minor, build-engineer).
+  - A J01 test failed once during P04-T10 and passed three isolated reruns.
+    Its cause remains unexplained; see the
+    [test addendum](docs/agent-runs/phase-04/20261122T132745Z-hadoop-engineer-P04-T10-addendum.md).
 
 ### Shared changes
 
@@ -106,6 +111,10 @@
 - P04-T6a (be44900): `modules/core` records `CoauthorPairCandidate` and
   `PublicationTeam` at schema v2, plus a version-aware fixture lookup in
   `tests/contracts`.
+- Source observation and affiliation contracts: `da3c4ae`, `e6ed5ba`, `63953f5`.
+- Pair-candidate v3 with team size: `2a7e626`.
+- P04-T11 Test-only Hadoop client API and runtime dependencies in `build.sbt`:
+  `698f85a`; [build report](docs/agent-runs/inbox/20261122T133007Z-build-engineer-P04-T11.md).
 
 ### Parked
 
@@ -128,8 +137,8 @@
   versioned reject is written."
 - P04-B3, factory-engineer: an in-place source-report correction was denied.
   The source report and its companion evidence remain at:
-  - `docs/agent-runs/inbox/20261122T113825Z-hadoop-engineer-P04-T7.md`
-  - `docs/agent-runs/inbox/20261122T113825Z-hadoop-engineer-P04-T7-samples.md`
+  - `docs/agent-runs/phase-04/20261122T113825Z-hadoop-engineer-P04-T7.md`
+  - `docs/agent-runs/phase-04/20261122T113825Z-hadoop-engineer-P04-T7-samples.md`
   Verbatim denial: `is append-only for hadoop-engineer: write a new file, never edit or delete an existing one.`
   Unpark through authorized evidence recording without editing the denied file.
 - P04-B4, hadoop-engineer: the P04-T7 review loop reached its five-round cap.
@@ -155,7 +164,7 @@
   P04-B6 and P04-B7 set aside the unapproved exact-evidence contract for profile
   and assertion subjects and its advanced integration.
   The untouched draft paths are in
-  [domain report](docs/agent-runs/inbox/20261122T120952Z-domain-engineer-P04-T8-T9.md).
+  [domain report](docs/agent-runs/phase-04/20261122T120952Z-domain-engineer-P04-T8-T9.md).
   Unpark after correcting source binding and obtaining a fresh review.
 - P04-B8, hadoop-engineer: J04 can attribute a mention to the wrong publication.
   The repeated finding and concrete input are in
@@ -163,6 +172,19 @@
   Author-mention exact linking is set aside under D4.
   Supported work exact links and bounded probabilistic candidates continue.
   Unpark after verifying source-work and mention binding and obtaining a fresh review.
+- P04-B9, hadoop-engineer: directory symlinks can be omitted from the input hash
+  while Hadoop follows them, allowing stale cached results.
+  The isolation also failed for a glob-expanded symlinked input in
+  [review 12](docs/agent-runs/phase-04/review-12-report.md).
+  The uncommitted `LocalBoundedPipeline` and its end-to-end test path are set aside.
+  Unpark after hashing consistently with the traversed inputs and fresh review.
+- P04-B10, hadoop-engineer: cached J05 `blocks/` can retain its directory and
+  completion markers after its part files are removed.
+  J06 then consumes zero blocks despite a positive persisted count.
+  The finding is in [review 12](docs/agent-runs/phase-04/review-12-report.md).
+  The local driver and its end-to-end test path are set aside.
+  Unpark after checking positive completion counts against consumed part files and
+  obtaining a fresh review.
 
 ## Track 2
 

@@ -14,8 +14,7 @@ Pipeline stages exchange data only through these versioned contracts on S3.
 - Base config: `modules/core/src/main/resources/scholarchain/scholarchain-v1.conf`.
 - `modules/core/src/main/java/.gitkeep` is the only placeholder left.
 - Unit-test root: `tests/module-unit/core/` (never `src/test`).
-- Frozen wire examples: `tests/module-unit/core/resources/wire/<RecordType>.v<N>.json`,
-  26 files (24 at v1, plus `PublicationTeam.v2.json` and `CoauthorPairCandidate.v2.json`).
+- Frozen wire examples: `tests/module-unit/core/resources/wire/<RecordType>.v<N>.json`.
 
 ## Public API
 
@@ -101,6 +100,19 @@ T8 (work order P03-T8b) changed the HOCON parser, `loadFromProcess`, the DBLP ke
     mentionIdA, positionA: Int, mentionIdB, positionB: Int, provenance)`
     (schema v2, P04-T6a; the mention and position of each endpoint follow that
     endpoint after `canonicalPair`)
+  - `CoauthorPairCandidateV3` adds `teamSize: Int` to the v2 pair fields.
+    Its wire record type is `CoauthorPairCandidate` at schema v3.
+    Team size is at least two, and positions can have gaps after team deduplication.
+    J08 emits v3 pairs with the actual team size (P04-T10a).
+  - `SourceAuthorObservation` v1 stores one OpenAlex or ORCID source profile, including
+    its source identifiers, names, affiliation names, institution, topic and work IDs.
+  - `OrcidWorkAssertion` v2 stores a source ORCID, put-code, optional title, work IDs
+    and `OrcidWorkIdentifier` values with source-declared relationships.
+  - `SourceWorkMetadata` v1 keeps source work identifiers, topics and optional abstract
+    text alongside the source work ID and provenance.
+  - `SourceWorkAffiliation` v1 keeps source affiliation strings for a work and mention
+    position with provenance, without resolving institution identity.
+    These source-observation contracts are committed; their J02 producer remains parked.
   - `CoauthorEdge(edgeId, researcherA, researcherB, jointPublicationCount: Long,
     firstCollaborationYear: Int, lastCollaborationYear: Int,
     representativeWorkIds: Vector[String], windowStartYear: Int,
