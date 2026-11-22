@@ -48,7 +48,7 @@
     Test exact n*(n-1)/2 counts for teams of 1, 2, 3, larger, and above threshold.
     Phase 6 Spark preserves exact jointPublicationCount and separately adds and
     documents per-paper 1/(n-1) fractional weight for communities and bridges.
-    P04-T12 is planned in the phase 4 prompt but absent from the run log.
+    P04-T12's supported repair was approved at `12b40d4`.
   - D4: Repair only blocker or major spec-gate, graded-requirement, correctness,
     provenance, idempotency, or security findings.
     Report minor findings and nits for phase 11; re-review the repair scope for
@@ -75,11 +75,14 @@
     Two sample comparisons remain in
     [P04-T10 evidence](docs/agent-runs/phase-04/20261122T125741Z-hadoop-engineer-P04-T10-evidence.md).
     The J02-dependent full pipeline run is parked.
-  - 4D: T11 build prerequisite is committed at `698f85a`; adversarial tests follow.
-    T12 code-reviewer performs the phase review.
+  - 4D: T11 build prerequisite `698f85a` and adversarial tests `f84fc59` are committed.
+    T12's supported repair `12b40d4` was approved in
+    [review 17](docs/agent-runs/phase-04/review-17-report.md).
+    The [phase report](docs/agent-runs/phase-04/phase-report.md) records remaining parks.
+    The full Phase 4 gate remains incomplete.
 - Phase 5:
-  - 5A: P05-T1 spark-engineer, Spark and Scala analysis; P05-T2 and P05-T3
-    entity-resolution-engineer, exact rules, features and scoring.
+  - 5A next: P05-T1 spark-engineer, Spark and Scala analysis, alongside merged
+    P05-T2+T3 entity-resolution-engineer, exact rules, features and scoring.
   - 5B: P05-T4 and P05-T5 entity-resolution-engineer, adjudication, batch outputs
     and evaluation harness.
   - 5C: P05-T6 test-engineer, black-box tests; P05-T7 code-reviewer, review, gate.
@@ -100,9 +103,7 @@
   - Two hook denials in P04-T4 (an awk count; `rm` of /tmp/p04t4probe, still there)
     are known guard false positives (factory follow-up).
   - slf4j NOP warning on the hadoop test classpath (minor, build-engineer).
-  - A J01 test failed once during P04-T10 and passed three isolated reruns.
-    Its cause remains unexplained; see the
-    [test addendum](docs/agent-runs/phase-04/20261122T132745Z-hadoop-engineer-P04-T10-addendum.md).
+  - J01 LocalJobRunner setup remains intermittently failing, as recorded in P04-B11.
 
 ### Shared changes
 
@@ -114,7 +115,7 @@
 - Source observation and affiliation contracts: `da3c4ae`, `e6ed5ba`, `63953f5`.
 - Pair-candidate v3 with team size: `2a7e626`.
 - P04-T11 Test-only Hadoop client API and runtime dependencies in `build.sbt`:
-  `698f85a`; [build report](docs/agent-runs/inbox/20261122T133007Z-build-engineer-P04-T11.md).
+  `698f85a`; [build report](docs/agent-runs/phase-04/20261122T133007Z-build-engineer-P04-T11.md).
 
 ### Parked
 
@@ -185,6 +186,22 @@
   The local driver and its end-to-end test path are set aside.
   Unpark after checking positive completion counts against consumed part files and
   obtaining a fresh review.
+- P04-B11, hadoop-engineer: J01 LocalJobRunner setup fails intermittently.
+  The [test report](docs/agent-runs/phase-04/20261122T134049Z-test-engineer-P04-T11.md)
+  records `J01-dblp-extract failed for run
+  run:e93bc4a2da345836a64b1dbac0c2f063; see the job log`.
+  Four instrumented aggregate checks passed without reproducing the cause, per the
+  [diagnostic](docs/agent-runs/phase-04/20261122T134540Z-hadoop-engineer-P04-T11.md).
+  The [stock retry](docs/agent-runs/phase-04/20261122T134725Z-test-engineer-P04-T11-addendum.md)
+  passed.
+  The cause remains unresolved; collect the underlying LocalJobRunner exception
+  before further repair.
+
+- P04-B12, hadoop-engineer: J01 can report false empty success when gzip-compressed
+  bytes use an `.xml` alias, as in [review 16](docs/agent-runs/phase-04/review-16-report.md).
+  This repeated finding is parked under D4.
+  Raw uncompressed XML remains in scope; compressed bytes under aliases and the full
+  phase gate are parked pending content validation and a real reader regression.
 
 ## Track 2
 

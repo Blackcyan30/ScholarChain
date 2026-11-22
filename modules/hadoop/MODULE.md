@@ -52,7 +52,12 @@ Each entry point above is under package `scholarchain.hadoop`.
 - J01 and J03-J08 use `<output-base>/snapshot=<dataset>.<label>/run_id=<hex>/<job>/`.
   J09 uses `dblp` as its output snapshot namespace with the supplied export label.
   Outputs are gzip JSON lines.
-  A directory with `_SUCCESS` and `_run-manifest.json` is skipped on rerun.
+  Reruns skip a directory only when `_SUCCESS`, counters and a validated manifest
+  matching its job and run path exist.
+  The manifest is published from a temporary file after counters are written.
+- J01, J03-J08 and J09 replace inherited Hadoop input paths with declared inputs.
+- J01 scans each plain XML file once to align splits at top-level record starts.
+  The scan has bounded record handling and does not support UTF-16.
 - Counters: group `ScholarChain`; `INPUT_RECORDS = ACCEPTED_RECORDS + REJECTED_RECORDS`
   and `REJECTS_WRITTEN = REJECTED_RECORDS + FIELD_DROPS` (`JobSupport.reconcile`).
   The full lists are per job in JOBS.md: J01 adds REPEATED_AUTHORS, EDITORS_SKIPPED,
@@ -100,6 +105,9 @@ The second stage writes `matches/`, `conflicts/`, `unresolved/`, `oversize/` and
 `ExactIdentifierJoinJob.run` returns the second-stage result.
 The first-stage run directory and `_counters.json` remain separate.
 Under P04-B8, author-mention exact assertions go to `deferred/` with their provenance.
+For Crossref and arXiv, J04 binds work assertions to the source-native identifier.
+Contradictory assertions for one work are retained as conflicts, and a lone non-native
+assertion is unresolved.
 
 J05 writes `BlockingEntry` schema v1 JSON lines to `blocks/`.
 Its public fields are `blockKey`, `blockSource`, `subjectId`, `work: WorkRecord`,
@@ -133,6 +141,11 @@ The [standalone J09 contract](J09.md) gives the CLI, path and validation details
 - J03-J06 implement the supported work-link and bounded-candidate paths (P04-T8+T9).
   P04-B8 keeps author-mention exact assertions in `deferred/`.
 - Standalone J09 exports validated typed records under `graph-export-v2` (P04-T10).
+- The P04-T12 supported repair is committed at `12b40d4`.
+  J07 `publication-team-v2` keeps distinct DBLP homonym suffixes while collapsing
+  equivalent Unicode names.
+  J08 validates mention IDs against the DBLP work and positions.
+  Review 17 approved this supported scope.
 - Hadoop tests are fast and stable (P04-T6d): the local test configuration sets
   `mapreduce.client.completion.pollinterval` to 50 ms (the default 5 s made each tiny
   job last whole multiples of 5 s) and per-job temp and staging dirs.
@@ -147,7 +160,7 @@ The [standalone J09 contract](J09.md) gives the CLI, path and validation details
 - J02 source normalization remains unapproved and uncommitted under P04-B2 and P04-B4.
 - Author-mention exact linking remains parked under P04-B8.
 - The local bounded driver and its end-to-end test remain parked under P04-B9 and P04-B10.
-- The group 4D adversarial tests and phase review remain open.
+- The full Phase 4 gate remains incomplete under P04-B1 through P04-B12.
 - No `www` person record reader in J01 (Q-DBLP-2).
 - Nothing ran on EMR; reducer counts for the full release are tuned at the EMR gate.
 
@@ -155,6 +168,10 @@ The [standalone J09 contract](J09.md) gives the CLI, path and validation details
 
 - The full DBLP file must be decompressed before J01: a `.gz` input is refused because
   it is not splittable.
+  Compressed bytes given an `.xml` alias remain parked under P04-B12.
+- J01's preliminary sequential scan has not been measured at full DBLP scale.
+- A LocalJobRunner J01 setup failure recurred intermittently; its cause is unresolved
+  under P04-B11.
 - slf4j NOP warning on the test classpath hides task logs; failures still surface as
   exceptions and counters.
 - Without ORCID, each author is its own provisional researcher on each paper until

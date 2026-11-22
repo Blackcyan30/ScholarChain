@@ -176,3 +176,33 @@ Attachments remain alongside their reports.
 The [initial two-run driver evidence][J09 driver evidence] is preserved.
 
 [J09 driver evidence]: 20261122T125741Z-hadoop-engineer-P04-T10-evidence.md
+
+## Group 4D reports before phase review repair
+
+| Step | Role | Task | Harness | Model | End | Report | Status |
+|---|---|---|---|---|---|---|---|
+| 70 | build | T11 | codex | terra/m | 13:30:07 | [r70] | COMPLETE |
+| 71 | documentation | M4C | codex | terra/m | 13:31:15 | [r71] | COMPLETE |
+| 72 | documentation | M4C | codex | terra/m | 13:34:35 | [r72] | COMPLETE |
+| 73 | documentation | M4C-addendum | codex | terra/m | 13:35:05 | [r73] | COMPLETE |
+| 74 | test | T11 | codex | sol/high | 13:40:49 | [r74] | BLOCKED-ON |
+| 75 | hadoop | T11 | codex | terra/m | 13:45:40 | [r75] | BLOCKED-ON |
+| 76 | test | T11-addendum | codex | sol/high | 13:47:25 | [r76] | COMPLETE |
+| 77 | documentation | T12 | codex | terra/m | 13:49:42 | [r77] | COMPLETE |
+| 78 | hadoop | T12 | codex | sol/high | 13:54:17 | [r78] | FAILED |
+| 79 | hadoop | T12 | codex | sol/high | 14:00:32 | [r79] | COMPLETE |
+| 80 | documentation | T12 | codex | terra/m | 14:06:04 | [r80] | COMPLETE |
+| 81 | hadoop | T12 | codex | sol/high | 14:11:13 | [r81] | COMPLETE |
+
+[r70]: 20261122T133007Z-build-engineer-P04-T11.md
+[r71]: 20261122T133115Z-documentation-engineer-P04-M4C.md
+[r72]: 20261122T133435Z-documentation-engineer-P04-M4C.md
+[r73]: 20261122T133505Z-documentation-engineer-P04-M4C-addendum.md
+[r74]: 20261122T134049Z-test-engineer-P04-T11.md
+[r75]: 20261122T134540Z-hadoop-engineer-P04-T11.md
+[r76]: 20261122T134725Z-test-engineer-P04-T11-addendum.md
+[r77]: 20261122T134942Z-documentation-engineer-P04-T12.md
+[r78]: 20261122T135417Z-hadoop-engineer-P04-T12.md
+[r79]: 20261122T140032Z-hadoop-engineer-P04-T12.md
+[r80]: 20261122T140604Z-documentation-engineer-P04-T12.md
+[r81]: 20261122T141113Z-hadoop-engineer-P04-T12.md
