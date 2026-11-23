@@ -132,10 +132,11 @@ private[spark] object AcceptedIdentity extends Serializable:
         val authors = authorEndpoints.filter((id, _) => StableIds.isMentionId(id))
         val mentionSources = authors.map { case (id, (canonical, _)) => canonical -> Set(id) }
         val decisionSources = accepted
-          .map(d =>
-            d.sourceId -> (d.provenance.sourceRecordIds.toSet + d.sourceId + d.targetId +
-              d.provenance.runId)
-          )
+          .map { d =>
+            // Native record keys remain in the input decision bound by its producer run.
+            val stableEvidence = d.provenance.sourceRecordIds.iterator.filter(StableIds.isStableId)
+            d.sourceId -> (stableEvidence.toSet + d.sourceId + d.targetId + d.provenance.runId)
+          }
           .join(authorIds, hash)
           .values
           .map((sources, canonical) => canonical -> sources)

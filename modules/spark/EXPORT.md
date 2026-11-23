@@ -6,8 +6,8 @@ It validates typed wire envelopes, declared input run and snapshot IDs, and
 the work, mention, team, authorship and v3 pair references used by Spark.
 Input directories and decision run contents must stay immutable for the run.
 
-The job accepts one inclusive publication window per invocation.
-Undated works are excluded from that window.
+The job accepts a primary inclusive publication window and an optional comparison window.
+Both exclude undated works and use the same canonical identities and inclusion rules.
 Accepted work and author pairs are undirected, regardless of file order.
 Every accepted work and mention endpoint must exist in the selected input.
 Explicit provisional researcher IDs participate only when named by an accepted pair.
@@ -22,8 +22,10 @@ the selected decisions also reject or mark as conflict, fails export.
 After anchor selection, validation also covers accepted components that produce
 the same canonical researcher ID.
 Minimum accepted confidence and decision run IDs record the component's evidence.
-An accepted researcher node points to all source mentions and Phase 5 decision
-runs, endpoints and evidence records that contributed to its identity.
+An accepted researcher node points to its source mentions, Phase 5 decision runs,
+endpoints and stable evidence IDs.
+Native record keys stay in the original version 1 decision, traceable through the
+J09 input or the manifest's selected decision file and digest.
 The identity can use mentions outside the publication window, while authorship
 and metric rows use only works included in the window.
 Without an accepted link, a deterministic researcher ID derived from the source
@@ -53,10 +55,12 @@ mkdir "$spark_events"
 sbt -Dsbt.task.cpus=1 "sparkAnalytics/Test/runMain scholarchain.spark.SparkExportMain \
   --master local[2] --j09 $spark_j09 --output-root $spark_output \
   --bucket scholarchain-spark-fixture --start-year 1989 --end-year 2026 \
-  --partitions 2 --code-version p06-local-v2 --event-log-dir $spark_events"
+  --comparison-start-year 1989 --comparison-end-year 2009 \
+  --partitions 2 --code-version p06-analytics-v1 --event-log-dir $spark_events"
 ```
 
-The main prints the output path, logical S3 base URI, run ID and table counts.
+The main prints the output path, logical S3 base URI, run ID, table counts,
+singleton researcher count, largest component size and largest component fraction.
 An existing completed run in the same output root is reused.
 Writes take place below a sibling staging directory on a shared POSIX filesystem,
 then publish by atomic rename.
@@ -86,18 +90,83 @@ coauthor occurrences, average and maximum coauthors per publication, all
 canonical works tied for that maximum, and weighted degree.
 The producer checks coauthor occurrences against the sum of joint edge counts.
 
-The initial community method assigns mutual strongest neighbors to a pair
-community and all other researchers to singleton communities.
+### Components, communities and coreness
+
+Connected components use synchronous minimum-label propagation on the simple
+undirected graph.
+Each active researcher starts with its own stable ID, including solo authors.
+Each round sends labels across coauthor edges and retains the minimum at each vertex.
+On convergence, the component ID is the minimum stable researcher ID in the component.
+Member counts include singletons.
+The largest component fraction uses researchers with a publication in the window
+as the denominator and is zero when the window has no researchers.
+
+The reciprocal strongest-influence method assigns mutual strongest neighbors to a
+pair community and the remaining researchers to singleton communities.
 Strength is the D3 influence and equal scores prefer the lower researcher ID.
 The lower member ID represents a pair community.
 Cross-community rows retain all contributing CoauthorEdge IDs.
-One-hop evidence keeps the actual coauthor edge each non-isolate ranks first,
-deduplicates the selected edges, and writes at most one selection per researcher.
-The support URI describes the actual CoauthorEdge record.
-The initial algorithms use bounded joins and reductions with no iterative
-checkpoint state.
-They cover the replay fixture while later work adds component, selected
-multi-hop path, bridge, k-core and temporal comparison outputs.
+This deterministic local method exposes strongest mutual ties.
+It limits community size to two, including in large cohesive components.
+
+Bridge analysis reports the distinct count of external communities reached by a
+direct coauthor edge, the number of cross-community coauthors and the sum of D3
+influence on those cross-community edges.
+The latter is the `ResearcherMetrics.bridgeScore` and counts each cross-community
+coauthor's influence once.
+The same exact integer units as the pair calculation are summed before conversion
+to the schema's Double.
+These local measures depend on the community heuristic and can increase when that
+heuristic splits a cohesive group.
+They measure direct reach and intensity and do not estimate betweenness.
+
+Exact k-core uses synchronous minimum-degree peeling on distinct undirected edges.
+Each round raises the threshold to the residual minimum degree when it exceeds the
+previous threshold, removes all vertices at or below it, and decrements their active
+neighbors' residual degrees.
+Removed vertices receive the current threshold as their coreness.
+The algorithm jumps over thresholds satisfied by the entire residual graph and peels
+each current threshold to exhaustion before increasing it.
+An isolate has coreness zero.
+Joint publication counts and D3 influence do not affect component or core membership.
+
+### Selected shortest paths
+
+The default one-hop evidence keeps each non-isolate's strongest coauthor edge and
+deduplicates edges selected by both endpoints.
+To add exact unweighted shortest paths, pass `--path-pairs` with up to 16 pairs of
+existing stable researcher IDs, a comma between endpoints and a semicolon between
+pairs.
+For multiple pairs, keep the value quoted within the sbt command, for example
+`--path-pairs \"$a,$b;$c,$d\"`.
+The window must contain both distinct endpoints.
+Endpoint order is canonicalized by stable ID and duplicate unordered requests fail.
+Distributed breadth-first search takes the lexicographically smallest researcher ID
+sequence among shortest paths from the smaller ID.
+Paths preserve the order of the researcher IDs and the actual coauthor edge IDs.
+A known disconnected query writes `DISCONNECTED` without hop count or evidence ID.
+A found query writes `FOUND` with the hop count and v1 PathEvidence ID.
+The evidence's `sourceUri` maps to one CoauthorEdge envelope for a direct path or to
+ordered CoauthorEdge NDJSON for a multi-hop path.
+
+Search defaults to 8 hops and one million visited vertices per pair.
+`--path-max-hops` accepts 1 to 32 and `--path-max-visited` accepts 2 to 10 million.
+The visited cap counts distinct vertices including the source and the arrival layer.
+It is checked after generating each layer and does not bound the layer's transient
+messages.
+A connected query exceeding either cap fails the export before publication.
+
+### Temporal comparison and semantic context
+
+Pass both `--comparison-start-year` and `--comparison-end-year` to recompute analytics
+over the second inclusive window in the same run.
+Comparisons join on stable canonical researcher IDs.
+Rows include both sets of metrics when the researcher appears in both windows.
+An absent researcher has null metrics for that window and null deltas.
+Numeric changes are comparison minus primary.
+Component and community change flags compare exact member sets using overlap counts,
+including changes when the representative and size stay the same.
+The primary and comparison windows may overlap.
 
 Researcher, community and path summaries use the computed graph records.
 Topic summaries count selected works carrying the source's topic assignment.
@@ -110,9 +179,35 @@ pointers, with NFC-normalized UTF-8 bytes at its text URI.
 Every table is below `run_id=<id>/window=<start>-<end>/parquet/<table>/`.
 The Parquet schema includes the envelope fields and required nested list
 elements specified by [core schema v1](../core/MODULE.md#parquet-mapping).
-The collaboration metrics table uses the Spark-local `CollaborationStats` v1
-envelope pending component and bridge enrichment.
+The `collaboration-metrics` table keeps the Spark-local `CollaborationStats` v1
+record, including the integer weighted degree.
+`researcher-metrics` adds the core `ResearcherMetrics` v1 record with component,
+community, fractional bridge score and coreness fields.
 The D3 influence is in each COAUTHORED_WITH GraphEdge's properties.
+
+The additional Spark-local Parquet records use schema version 1.
+They include `windowStartYear`, `windowEndYear` and `provenance`, except the
+comparison table, which carries both window pairs explicitly.
+
+- `components` (`ComponentMember`) carries `researcherId`, `componentId` and
+  `componentSize`.
+- `component-sizes` (`ComponentSize`) carries `componentId` and `memberCount`.
+- `bridges` (`BridgeMeasures`) carries `researcherId`, `externalCommunityCount`,
+  `crossCommunityCoauthorCount` and `fractionalCrossCommunityDegree`.
+- `k-core` (`ResearcherCore`) carries `researcherId` and `coreness`.
+- `path-queries` (`PathQuery`) carries `researcherA`, `researcherB`, `status`,
+  and the nullable fields `hopCount` and `evidenceId`.
+
+`temporal-comparison` uses Spark-local `TemporalComparison` v1.
+Each row has `researcherId`, nullable `baseline` and `comparison` structs with
+ResearcherMetrics bodies, and both inclusive year pairs
+(`baselineWindowStartYear`, `baselineWindowEndYear`, `comparisonWindowStartYear`,
+`comparisonWindowEndYear`).
+The nullable comparisons are `distinctCoauthorChange`, `averageCoauthorsChange`,
+`maximumCoauthorsChange`, `componentChanged`, `componentSizeChange`,
+`communityChanged`, `bridgeScoreChange` and `externalCommunityCountChange`.
+The table is present when comparison years are supplied.
+The other output and replay tables describe the primary window.
 
 - `replay/graph/part-*` contains versioned GraphNode, GraphEdge, CoauthorEdge and
   WorkRecord envelopes for constructing the bounded Track 2 GraphBatch.
@@ -124,6 +219,8 @@ The D3 influence is in each COAUTHORED_WITH GraphEdge's properties.
   An offline verifier checks the index and each CSV shard before using the
   accompanying graph replay records.
 - `replay/dynamodb/part-*` holds community and path evidence envelopes.
+- `replay/coauthor-support/` and `replay/path-support/` hold the records linked
+  by PathEvidence source URIs.
 - `replay/vector-jobs/part-*` holds version 1 SemanticDocument envelopes.
   Each S3_VECTORS manifest names one UTF-8 NDJSON shard and its byte hash and
   line count.
@@ -142,24 +239,50 @@ Spark reads the named Hadoop parts in parallel.
 The configurable hash partitioner applies to duplicate reduction, link and
 mention lookup, work teams, pair support, pair totals, degree, community,
 path and graph endpoint joins.
+Coauthor adjacency is keyed by researcher with one directed link for each end of
+each undirected edge.
+Component label messages and k-core decrements reduce by destination researcher.
+Component size and window-overlap counts reduce by group, then join to members by
+group and researcher hash shard to spread members of large components across tasks.
+Community join shuffles keyed by endpoints annotate cross edges.
+Bridge aggregation first reduces by researcher and external community to count
+reach, then reduces by researcher to obtain totals.
+Each path frontier is keyed by reached researcher.
+Frontier expansion redistributes shortest path candidates by destination researcher
+and removes visited vertices using a partitioned anti-join.
+There are no broadcast graph or membership joins.
+
 When accepted decisions exist, their connected components use synchronous
 minimum-label propagation with a 64-round convergence limit.
-Spark uses executor-local checkpointing to truncate the per-round RDD lineage.
+For collaboration components and k-core, the default is 128 rounds each.
+`--component-max-rounds` and `--core-max-rounds` accept 1 to 4096.
+The component limit includes the final round that confirms labels are unchanged.
+A round limit fails visibly and prevents publication if the algorithm has not
+converged.
+Spark configures executor-local disk-backed checkpointing every iteration for
+component labels, peeling state and path frontier and visited state.
 Loss of those checkpoint blocks requires retrying the export from its immutable
 inputs.
-The graph relation and supporting records remain distributed.
-Spark materializes the reused canonical and temporal tables with
-`MEMORY_AND_DISK` persistence and releases them after export.
+Use fixed executor allocation when running with executor-local checkpoints.
+The manifest binds every algorithm version, selected path pair, limit, partition count,
+publication window and selected decision artifact to the run ID.
+Spark persists reused canonical, topology, community and metric relations with
+`MEMORY_AND_DISK` storage and releases them after export.
 Replay NDJSON coalesces to at most the configured number of partitions.
-Each Parquet output sits under a run and window directory; the base graph,
-metrics and evidence writes inherit their computed RDD partitions.
+Base graph, metric and evidence Parquet outputs keep their computed RDD partitions
+under the run and window directory.
 Each pair's complete supporting work IDs and each paper's full team must fit
 in one executor record.
 An accepted researcher's complete identity provenance must also fit in one
 executor record.
+Each selected multi-hop evidence file must fit in one executor record.
 Pair expansion is quadratic in a publication's distinct canonical team size.
-No graph or all-pairs data is collected to the driver.
-The driver reads run and partition metadata, computes totals and collects
-bounded decision-origin and part-file descriptors.
+The driver reads run and partition metadata, scalar convergence and count results,
+bounded decision and part-file descriptors, and the requested shortest path results.
+No graph or all-pairs data is collected.
 The file hash and Parquet footer checks run on executors.
+The producer rejects mismatched team and pair counts, nonconverged graph analytics,
+invalid core and bridge values, and unequal researcher table coverage counts.
+`_counters.json` preserves table counts, singleton and largest component counts,
+iteration counts, selected path statuses and the successful run's integrity count.
 Supply `--event-log-dir` to record Spark stages and shuffle metrics locally.

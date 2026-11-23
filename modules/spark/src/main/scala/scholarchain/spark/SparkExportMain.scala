@@ -5,6 +5,7 @@ import java.nio.file.{Files, Path, StandardCopyOption}
 import scala.jdk.CollectionConverters.*
 
 import org.apache.hadoop.fs.{Path as HadoopPath}
+import org.apache.spark.HashPartitioner
 import org.apache.spark.sql.SparkSession
 
 import scholarchain.core.ids.{IdHash, StableIds}
@@ -15,6 +16,10 @@ object SparkExportMain:
   private val Job = "S01-temporal-collaboration-export"
   private val MaximumPartitions = 128
   private val MaximumDecisionOrigins = 64
+  private val MaximumPathPairs = 16
+  private val MaximumPathHops = 32
+  private val MaximumPathVisited = 10000000L
+  private val MaximumRounds = 4096
   private val RunManifestFile = "_run-manifest.json"
   private val LoadManifestsFile = "_load-manifests.ndjson"
   private val CountersFile = "_counters.json"
@@ -26,7 +31,13 @@ object SparkExportMain:
       window: GraphWindow,
       partitions: Int,
       codeVersion: String,
-      decisionPaths: Vector[String] = Vector.empty
+      decisionPaths: Vector[String] = Vector.empty,
+      pathPairs: Vector[(String, String)] = Vector.empty,
+      pathMaxHops: Int = 8,
+      pathMaxVisited: Long = 1000000L,
+      comparisonWindow: Option[GraphWindow] = None,
+      componentMaxRounds: Int = 128,
+      coreMaxRounds: Int = 128
   ):
     require(
       j09Path.nonEmpty && outputRoot.nonEmpty && codeVersion.trim.nonEmpty,
@@ -41,6 +52,28 @@ object SparkExportMain:
       decisionPaths.forall(_.nonEmpty) && decisionPaths.distinct == decisionPaths,
       "decision paths must be distinct and nonempty"
     )
+    require(
+      pathPairs.size <= MaximumPathPairs &&
+        pathPairs.forall((a, b) =>
+          a != b && StableIds.isResearcherId(a) && StableIds.isResearcherId(b)
+        ),
+      s"path pairs must have distinct researcher IDs and number at most $MaximumPathPairs"
+    )
+    private[spark] val canonicalPathPairs = pathPairs.map(StableIds.canonicalPair).sorted
+    require(canonicalPathPairs.distinct == canonicalPathPairs, "path pairs must be unique")
+    require(
+      pathMaxHops >= 1 && pathMaxHops <= MaximumPathHops,
+      s"path hop limit must be 1-$MaximumPathHops"
+    )
+    require(
+      pathMaxVisited >= 2 && pathMaxVisited <= MaximumPathVisited,
+      s"path visited limit must be 2-$MaximumPathVisited"
+    )
+    require(
+      componentMaxRounds >= 1 && componentMaxRounds <= MaximumRounds &&
+        coreMaxRounds >= 1 && coreMaxRounds <= MaximumRounds,
+      s"component and k-core round limits must be 1-$MaximumRounds"
+    )
 
   final case class Result(
       outputPath: String,
@@ -48,7 +81,11 @@ object SparkExportMain:
       runManifest: RunManifest,
       manifests: Vector[LoadManifest],
       counters: Map[String, Long]
-  )
+  ):
+    def largestComponentFraction: Double =
+      val researchers = counters("researcher-metrics")
+      if researchers == 0L then 0.0
+      else counters("largest-component-size").toDouble / researchers
 
   def main(args: Array[String]): Unit =
     val required = Set(
@@ -60,7 +97,18 @@ object SparkExportMain:
       "--partitions",
       "--code-version"
     )
-    val allowed = required ++ Set("--decisions", "--master", "--event-log-dir")
+    val allowed = required ++ Set(
+      "--decisions",
+      "--master",
+      "--event-log-dir",
+      "--path-pairs",
+      "--path-max-hops",
+      "--path-max-visited",
+      "--comparison-start-year",
+      "--comparison-end-year",
+      "--component-max-rounds",
+      "--core-max-rounds"
+    )
     require(args.length % 2 == 0, "expected --option value pairs")
     val pairs = args.grouped(2).map(pair => pair(0) -> pair(1)).toVector
     val options = pairs.toMap
@@ -69,6 +117,20 @@ object SparkExportMain:
         options.keySet.subsetOf(allowed),
       "missing, repeated or unknown export option"
     )
+    val comparisonStart = options.get("--comparison-start-year")
+    val comparisonEnd = options.get("--comparison-end-year")
+    require(
+      comparisonStart.isDefined == comparisonEnd.isDefined,
+      "comparison window needs both inclusive years"
+    )
+    val pathPairs = options.get("--path-pairs").toVector.flatMap(_.split(";", -1)).map { pair =>
+      pair.split(",", -1).toVector match
+        case Vector(a, b) => a -> b
+        case _            =>
+          throw IllegalArgumentException(
+            "path pairs must be delimited by semicolons, with comma-separated endpoints"
+          )
+    }
     val spec = Spec(
       options("--j09"),
       options("--output-root"),
@@ -76,7 +138,14 @@ object SparkExportMain:
       GraphWindow(options("--start-year").toInt, options("--end-year").toInt),
       options("--partitions").toInt,
       options("--code-version"),
-      options.get("--decisions").toVector.flatMap(_.split(",", -1))
+      options.get("--decisions").toVector.flatMap(_.split(",", -1)),
+      pathPairs = pathPairs,
+      pathMaxHops = options.get("--path-max-hops").fold(8)(_.toInt),
+      pathMaxVisited = options.get("--path-max-visited").fold(1000000L)(_.toLong),
+      comparisonWindow =
+        comparisonStart.zip(comparisonEnd).map((a, b) => GraphWindow(a.toInt, b.toInt)),
+      componentMaxRounds = options.get("--component-max-rounds").fold(128)(_.toInt),
+      coreMaxRounds = options.get("--core-max-rounds").fold(128)(_.toInt)
     )
     val builder = SparkSession.builder().appName(Job)
     options.get("--master").foreach(builder.master)
@@ -91,6 +160,7 @@ object SparkExportMain:
       println(s"EXPORT_BASE_URI=${result.baseUri}")
       println(s"RUN_ID=${result.runManifest.runId}")
       result.counters.toVector.sorted.foreach((key, count) => println(s"$key=$count"))
+      println(s"largest-component-fraction=${result.largestComponentFraction}")
     finally spark.stop()
 
   /** Run on a shared POSIX filesystem and publish the complete result by atomic rename. */
@@ -140,43 +210,158 @@ object SparkExportMain:
       run: RunManifest
   ): (Vector[LoadManifest], Map[String, Long]) =
     val root = new HadoopPath(staging.toUri)
-    val graph = CanonicalGraph.build(input, spec.window, run.runId, spec.partitions)
-    val temporal = TemporalGraph.compute(graph, spec.window, run.runId, spec.partitions)
-    val records = GraphRecords.compute(graph, temporal, run.runId, spec.partitions)
-    val evidence =
-      InitialEvidence.compute(graph, temporal, spec.window, run.runId, uri, spec.partitions)
-    try
-      val tables = ParquetTables.writeData(spark, root, graph, temporal, records, evidence)
-      val loads = LoadArtifacts.write(
-        spark,
-        root,
+    val hash = new HashPartitioner(spec.partitions)
+    withWindow(input, spec.window, run.runId, spec, hash) { baseline =>
+      val selected = SelectedPaths.compute(
+        baseline.topology,
+        spec.canonicalPathPairs,
+        spec.pathMaxHops,
+        spec.pathMaxVisited,
+        spec.window,
+        run.runId,
         uri,
-        run,
-        graph,
+        hash
+      )
+      val records =
+        GraphRecords.compute(baseline.graph, baseline.temporal, run.runId, spec.partitions)
+      val evidence = InitialEvidence.compute(
+        baseline.graph,
+        baseline.temporal,
+        baseline.community,
+        baseline.analytics,
+        selected,
+        spec.window,
+        run.runId,
+        uri,
+        hash
+      )
+      try
+        def write(
+            comparisons: Option[org.apache.spark.rdd.RDD[TemporalComparison]]
+        ): Vector[String] =
+          ParquetTables.writeData(
+            spark,
+            root,
+            baseline.graph,
+            baseline.temporal,
+            records,
+            evidence,
+            baseline.analytics,
+            selected,
+            comparisons
+          )
+        val tables = spec.comparisonWindow match
+          case None         => write(None)
+          case Some(window) =>
+            withWindow(input, window, run.runId, spec, hash) { comparison =>
+              write(
+                Some(
+                  TemporalComparison.compute(
+                    baseline.analytics,
+                    comparison.analytics,
+                    spec.window,
+                    window,
+                    run.runId,
+                    hash
+                  )
+                )
+              )
+            }
+        val loads = LoadArtifacts.write(
+          spark,
+          root,
+          uri,
+          run,
+          baseline.graph,
+          baseline.temporal,
+          records,
+          evidence,
+          tables,
+          spec.partitions,
+          records.nodes.count() + records.edges.count()
+        )
+        val parquetCounts = tables.map { table =>
+          val prefix = s"$uri/$table/"
+          table.stripPrefix("parquet/") ->
+            loads.iterator.filter(_.artifactUri.startsWith(prefix)).map(_.recordCount).sum
+        }.toMap
+        val (members, singletons, largest) = baseline.analytics.componentSizes.values
+          .map { item =>
+            (item.memberCount, if item.memberCount == 1L then 1L else 0L, item.memberCount)
+          }
+          .fold((0L, 0L, 0L)) {
+            case ((membersA, singletonsA, largestA), (membersB, singletonsB, largestB)) =>
+              (membersA + membersB, singletonsA + singletonsB, largestA.max(largestB))
+          }
+        val membershipTables = Vector(
+          "collaboration-metrics",
+          "researcher-metrics",
+          "components",
+          "bridges",
+          "k-core",
+          "community-memberships"
+        )
+        require(
+          membershipTables.forall(parquetCounts(_) == members),
+          "researcher table counts disagree"
+        )
+        require(
+          parquetCounts("path-queries") == selected.queries.size.toLong,
+          "path query count disagrees"
+        )
+        ParquetTables.writeManifests(spark, root, loads)
+        val counts = parquetCounts ++ Map(
+          "hadoop-authorship" -> baseline.graph.hadoopAuthorshipCount,
+          "hadoop-teams" -> baseline.graph.hadoopTeamCount,
+          "hadoop-pair-candidates" -> baseline.graph.hadoopPairCount,
+          "component-rounds" -> baseline.topology.componentRounds.toLong,
+          "core-rounds" -> baseline.topology.coreRounds.toLong,
+          "singleton-researchers" -> singletons,
+          "largest-component-size" -> largest,
+          "path-queries-found" -> selected.evidence.size.toLong,
+          "path-queries-disconnected" -> selected.queries.count(_.status == "DISCONNECTED").toLong,
+          "integrity-violations" -> 0L,
+          "load-manifests" -> loads.size.toLong
+        )
+        (loads, counts)
+      finally
+        evidence.unpersist()
+        records.unpersist()
+    }
+
+  private final case class WindowState(
+      graph: CanonicalGraph,
+      temporal: TemporalGraph,
+      topology: CoauthorTopology,
+      community: CommunityAnalysis,
+      analytics: ResearcherAnalytics
+  )
+
+  private def withWindow[A](
+      input: SparkInputs,
+      window: GraphWindow,
+      runId: String,
+      spec: Spec,
+      hash: HashPartitioner
+  )(use: WindowState => A): A =
+    val graph = CanonicalGraph.build(input, window, runId, spec.partitions)
+    val temporal = TemporalGraph.compute(graph, window, runId, spec.partitions)
+    val community = CommunityAnalysis.compute(temporal, window, runId, hash)
+    try
+      val topology = CoauthorTopology.compute(
         temporal,
-        records,
-        evidence,
-        tables,
-        spec.partitions,
-        records.nodes.count() + records.edges.count()
+        hash,
+        spec.componentMaxRounds,
+        spec.coreMaxRounds
       )
-      ParquetTables.writeManifests(spark, root, loads)
-      val parquetCounts = tables.map { table =>
-        val prefix = s"$uri/$table/"
-        table.stripPrefix("parquet/") ->
-          loads.iterator.filter(_.artifactUri.startsWith(prefix)).map(_.recordCount).sum
-      }.toMap
-      val counts = parquetCounts ++ Map(
-        "hadoop-authorship" -> graph.hadoopAuthorshipCount,
-        "hadoop-teams" -> graph.hadoopTeamCount,
-        "hadoop-pair-candidates" -> graph.hadoopPairCount,
-        "integrity-violations" -> 0L,
-        "load-manifests" -> loads.size.toLong
-      )
-      (loads, counts)
+      try
+        val analytics =
+          ResearcherAnalytics.compute(temporal, topology, community, window, runId, hash)
+        try use(WindowState(graph, temporal, topology, community, analytics))
+        finally analytics.unpersist()
+      finally topology.unpersist()
     finally
-      evidence.unpersist()
-      records.unpersist()
+      community.unpersist()
       temporal.unpersist()
       graph.unpersist()
 
@@ -195,18 +380,37 @@ object SparkExportMain:
         ujson.Obj("uri" -> artifact.uri, "sha256" -> artifact.sha256)
       }))
       Map("decisionArtifacts" -> inventory, "decisionSelectionHash" -> IdHash.textHash(inventory))
+    val comparisonParams = spec.comparisonWindow.toVector.flatMap(w =>
+      Vector(
+        "comparisonWindowStartYear" -> w.startYear.toString,
+        "comparisonWindowEndYear" -> w.endYear.toString
+      )
+    )
     val params = Map(
       "graphPolicy" -> SparkRecords.Policy,
       "acceptedIdentityPolicy" -> AcceptedIdentity.Policy,
       "decisionComponentMaxRounds" -> AcceptedIdentity.MaxRounds.toString,
-      "communityPolicy" -> InitialEvidence.CommunityPolicy,
+      "communityPolicy" -> CommunityAnalysis.Policy,
       "pathPolicy" -> InitialEvidence.PathPolicy,
+      "directPathSelectionPolicy" -> InitialEvidence.DirectPathSelectionPolicy,
+      "selectedPathPolicy" -> SelectedPaths.Policy,
+      "componentPolicy" -> CoauthorTopology.ComponentPolicy,
+      "corePolicy" -> CoauthorTopology.CorePolicy,
+      "bridgePolicy" -> ResearcherAnalytics.BridgePolicy,
+      "researcherMetricsPolicy" -> ResearcherAnalytics.Policy,
+      "temporalComparisonPolicy" -> TemporalComparison.Policy,
+      "componentMaxRounds" -> spec.componentMaxRounds.toString,
+      "coreMaxRounds" -> spec.coreMaxRounds.toString,
+      "pathMaxHops" -> spec.pathMaxHops.toString,
+      "pathMaxVisited" -> spec.pathMaxVisited.toString,
+      "selectedPathPairs" -> spec.canonicalPathPairs.map((a, b) => s"$a,$b").mkString(";"),
+      "checkpointMode" -> "executor-local-every-round",
       "semanticPolicy" -> InitialEvidence.SemanticPolicy,
       "windowStartYear" -> spec.window.startYear.toString,
       "windowEndYear" -> spec.window.endYear.toString,
       "bucket" -> spec.bucket,
       "partitions" -> spec.partitions.toString
-    ) ++ decisionParams
+    ) ++ comparisonParams ++ decisionParams
     val digest = IdHash.textHash(
       ujson.write(ujson.Obj.from(params.toVector.sorted.map((k, v) => k -> ujson.Str(v))))
     )

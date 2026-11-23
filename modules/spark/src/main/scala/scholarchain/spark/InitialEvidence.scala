@@ -8,6 +8,7 @@ import org.apache.spark.storage.StorageLevel
 
 import scholarchain.core.ids.{IdHash, StableIds}
 import scholarchain.core.model.*
+import scholarchain.core.wire.Wire
 
 private[spark] final case class SemanticText(document: SemanticDocument, text: String)
 
@@ -17,137 +18,111 @@ private[spark] final case class InitialEvidence(
     crossEdges: RDD[((String, String), CrossCommunityEdge)],
     paths: RDD[PathEvidence],
     pathSupport: RDD[CoauthorEdge],
+    multiHopSupport: Option[RDD[(String, String)]],
     documents: RDD[SemanticText]
 ):
   def memberships: RDD[CommunityMembership] = membershipsById.values
 
   def unpersist(): Unit =
-    membershipsById.unpersist()
     paths.unpersist()
     documents.unpersist()
 
 private[spark] object InitialEvidence extends Serializable:
-  import SparkRecords.{Policy, checked, provenance}
+  import SparkRecords.{checked, provenance}
 
-  val CommunityPolicy = "reciprocal-strongest-influence-v1"
-  val PathPolicy = "one-hop-strongest-influence-v1"
-  val SemanticPolicy = "source-backed-semantic-text-v1"
-
-  private final case class Neighbor(id: String, pair: WeightedPair)
+  val PathPolicy = "coauthorship-path-evidence-v2"
+  val DirectPathSelectionPolicy = "one-hop-strongest-influence-v1"
+  val SemanticPolicy = "source-backed-semantic-text-v2"
 
   def compute(
       graph: CanonicalGraph,
       temporal: TemporalGraph,
+      community: CommunityAnalysis,
+      analytics: ResearcherAnalytics,
+      selected: SelectedPaths,
       window: GraphWindow,
       runId: String,
       baseUri: String,
-      partitions: Int
+      hash: HashPartitioner
   ): InitialEvidence =
-    val hash = new HashPartitioner(partitions)
-    val best = temporal.pairs.values
-      .flatMap { row =>
-        val e = row.edge
-        Vector(
-          e.researcherA -> Neighbor(e.researcherB, row),
-          e.researcherB -> Neighbor(e.researcherA, row)
-        )
-      }
-      .reduceByKey(hash, strongest)
-    val reciprocal = best
-      .map((owner, choice) => choice.id -> owner)
-      .join(best, hash)
-      .flatMap { case (neighbor, (owner, choice)) =>
-        Option.when(choice.id == owner)(owner -> (if owner <= neighbor then owner else neighbor))
-      }
-    val membershipsById = temporal.metrics
-      .leftOuterJoin(reciprocal, hash)
-      .mapValues { (metrics, community) =>
-        val id = metrics.researcherId
-        val representative = community.getOrElse(id)
-        checked(
-          CommunityMembership(
-            representative,
-            id,
-            window.startYear,
-            window.endYear,
-            provenance(runId, id, representative).copy(policyVersion = Some(CommunityPolicy))
-          )
-        )
-      }
-      .persist(StorageLevel.MEMORY_AND_DISK)
-    val members = membershipsById.values
-    val sizes = members
-      .map(m => m.communityId -> 1L)
-      .reduceByKey(hash, _ + _)
-      .map { (id, count) =>
-        checked(
-          CommunitySize(
-            id,
-            count,
-            window.startYear,
-            window.endYear,
-            provenance(runId, id).copy(policyVersion = Some(CommunityPolicy))
-          )
-        )
-      }
-
-    val crossEdges = temporal.pairs.values
-      .map(row => row.edge.researcherA -> row.edge)
-      .join(membershipsById, hash)
-      .values
-      .map { (edge, member) =>
-        edge.researcherB -> (edge.edgeId, member.communityId)
-      }
-      .join(membershipsById, hash)
-      .values
-      .flatMap { case ((edgeId, a), b) =>
-        Option.when(a != b.communityId)(
-          StableIds.canonicalPair(a, b.communityId) -> Set(edgeId)
-        )
-      }
-      .reduceByKey(hash, _ ++ _)
-      .map { case ((a, b), ids) =>
-        val support = ids.toVector.sorted
-        (a, b) -> checked(
-          CrossCommunityEdge(
-            a,
-            b,
-            support,
-            window.startYear,
-            window.endYear,
-            provenance(runId, support*).copy(policyVersion = Some(CommunityPolicy))
-          )
-        )
-      }
-    val pathSupport = best.values
+    val context = graph.works.sparkContext
+    val directSupport = community.strongest.values
       .map(n => n.pair.edge.edgeId -> n.pair.edge)
       .reduceByKey(hash, (a, _) => a)
-      .values
-    val paths = pathSupport
-      .map { edge =>
-        val researchers = Vector(edge.researcherA, edge.researcherB)
-        val support = Vector(edge.edgeId)
-        val uri = s"$baseUri/replay/coauthor-support/${LoadArtifacts.textFileName(edge.edgeId)}.txt"
-        val p = provenance(runId, edge.edgeId).copy(policyVersion = Some(PathPolicy))
-        val id = PathEvidence.stableId(
-          researchers,
-          support,
-          uri,
-          window.startYear,
-          window.endYear,
-          p.policyVersion,
-          p.promptVersion
-        )
-        checked(PathEvidence(id, researchers, support, uri, window.startYear, window.endYear, p))
-      }
-      .persist(StorageLevel.MEMORY_AND_DISK)
+    val directPaths = directSupport.values.map { edge =>
+      val route =
+        SelectedPaths.Route(Vector(edge.researcherA, edge.researcherB), Vector(edge.edgeId))
+      SelectedPaths.evidenceFor(
+        route,
+        SelectedPaths.edgeUri(baseUri, edge.edgeId),
+        window,
+        runId
+      )
+    }
+    val (allPaths, pathSupport, multiHopSupport) =
+      if selected.evidence.isEmpty then (directPaths, directSupport.values, None)
+      else
+        val edgeRecords = temporal.pairs.values
+          .map(row => row.edge.edgeId -> row.edge)
+          .partitionBy(hash)
+        val directIds =
+          selected.evidence.filter(_.coauthorEdgeIds.size == 1).map(_.coauthorEdgeIds.head)
+        val selectedIds = context
+          .parallelize(directIds, 1)
+          .map(_ -> ())
+        val selectedEdges = edgeRecords
+          .join(selectedIds, hash)
+          .mapValues(_._1)
+        val support = directSupport.union(selectedEdges).reduceByKey(hash, (a, _) => a).values
+        val instructions = selected.evidence.filter(_.coauthorEdgeIds.size > 1).flatMap { path =>
+          val edges = path.coauthorEdgeIds
+          val name = SelectedPaths.supportId(edges)
+          edges.zipWithIndex.map((id, i) => id -> (name, i, edges.size))
+        }
+        val multi = Option.when(instructions.nonEmpty) {
+          context
+            .parallelize(instructions, 1)
+            .join(edgeRecords, hash)
+            .values
+            .map { case ((name, index, size), edge) => name -> (index, size, Wire.write(edge)) }
+            .groupByKey(hash)
+            .mapValues { records =>
+              val order = records.toVector.sortBy(_._1)
+              require(
+                order.indices.forall(i => order(i)._1 == i && order(i)._2 == order.size),
+                "incomplete multi-hop coauthor support"
+              )
+              order.map(_._3).mkString("", "\n", "\n")
+            }
+        }
+        val evidence = directPaths
+          .union(context.parallelize(selected.evidence, 1))
+          .map(p => p.evidenceId -> p)
+          .reduceByKey(
+            hash,
+            (a, b) => {
+              require(a == b, "conflicting paths with the same evidence ID")
+              a
+            }
+          )
+          .values
+        (evidence, support, multi)
+    val paths = allPaths.persist(StorageLevel.MEMORY_AND_DISK)
 
     val labels = GraphRecords.researcherLabels(graph, hash).mapValues(_._1)
-    val researchers = temporal.metrics.join(labels, hash).values.map { (m, mention) =>
+    val researchers = analytics.states.join(labels, hash).values.map { (state, mention) =>
+      val m = state.metrics
       val description =
         s"${mention.rawName} (${m.researcherId}) has ${m.publicationCount} publications, " +
           s"${m.distinctCoauthorCount} distinct coauthors and ${m.totalCoauthorOccurrences} " +
-          s"coauthor occurrences. Maximum coauthors on one publication: ${m.maximumCoauthorsOnOnePaper}."
+          s"coauthor occurrences. Average coauthors per publication: ${m.averageCoauthorsPerPaper}. " +
+          s"Maximum coauthors on one publication: ${m.maximumCoauthorsOnOnePaper}. " +
+          s"Weighted degree: ${m.totalCoauthorOccurrences}. " +
+          s"Component ${m.componentId} has ${m.componentSize} researchers. " +
+          s"Community ${m.communityId.get} has ${state.communitySize} researchers. " +
+          s"Fractional cross-community degree: ${state.bridge.fractionalCrossCommunityDegree}. " +
+          s"Directly reached external communities: ${state.bridge.externalCommunityCount}. " +
+          s"Coreness: ${state.core.coreness}."
       val pointers = Vector(m.researcherId, mention.mentionId) ++ m.maximumTeamWorkIds
       semantic(
         DocumentType.ResearcherProfile,
@@ -159,10 +134,10 @@ private[spark] object InitialEvidence extends Serializable:
         baseUri
       )
     }
-    val communities = sizes.map(s => s.communityId -> s).join(labels, hash).values.map { (s, m) =>
+    val communities = community.sizes.join(labels, hash).values.map { (s, m) =>
       val description =
         s"Collaboration community represented by ${m.rawName} (${s.communityId}) " +
-          s"contains ${s.memberCount} researchers under $CommunityPolicy."
+          s"contains ${s.memberCount} researchers under ${CommunityAnalysis.Policy}."
       semantic(
         DocumentType.CommunitySummary,
         s.communityId,
@@ -181,15 +156,17 @@ private[spark] object InitialEvidence extends Serializable:
       .join(labels, hash)
       .values
       .map { case ((p, a), b) =>
+        val hops = p.coauthorEdgeIds.size
         val description =
           s"${a.rawName} (${p.researcherIds.head}) and ${b.rawName} " +
-            s"(${p.researcherIds.last}) are connected by one coauthorship edge " +
-            s"(${p.coauthorEdgeIds.head})."
+            s"(${p.researcherIds.last}) are connected by $hops " +
+            s"coauthorship ${if hops == 1 then "edge" else "edges"} along " +
+            s"${p.researcherIds.mkString(" to ")}."
         semantic(
           DocumentType.CollaborationPath,
           p.evidenceId,
           description,
-          Vector(p.evidenceId, p.coauthorEdgeIds.head),
+          p.evidenceId +: p.coauthorEdgeIds,
           window,
           runId,
           baseUri
@@ -232,7 +209,7 @@ private[spark] object InitialEvidence extends Serializable:
           baseUri
         )
       }
-    val documents = graph.works.sparkContext
+    val documents = context
       .union(
         Seq(researchers, communities, pathSummaries, topics, abstracts)
       )
@@ -246,13 +223,15 @@ private[spark] object InitialEvidence extends Serializable:
       )
       .values
       .persist(StorageLevel.MEMORY_AND_DISK)
-    InitialEvidence(membershipsById, sizes, crossEdges, paths, pathSupport, documents)
-
-  private def strongest(a: Neighbor, b: Neighbor): Neighbor =
-    if a.pair.influenceWeight > b.pair.influenceWeight ||
-      a.pair.influenceWeight == b.pair.influenceWeight && a.id <= b.id
-    then a
-    else b
+    InitialEvidence(
+      community.memberships,
+      community.sizes.values,
+      community.crossEdges(hash, window, runId),
+      paths,
+      pathSupport,
+      multiHopSupport,
+      documents
+    )
 
   private def semantic(
       kind: DocumentType,
@@ -268,7 +247,7 @@ private[spark] object InitialEvidence extends Serializable:
       Normalizer.Form.NFC
     )
     val hash = IdHash.textHash(text)
-    val version = s"$Policy:${window.startYear}-${window.endYear}"
+    val version = s"$SemanticPolicy:${window.startYear}-${window.endYear}"
     val id = SemanticDocument.stableId(entityId, version, kind, None, hash)
     val p = provenance(runId, sources*).copy(policyVersion = Some(SemanticPolicy))
     val doc = checked(

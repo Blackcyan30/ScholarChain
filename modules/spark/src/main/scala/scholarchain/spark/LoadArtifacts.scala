@@ -177,6 +177,7 @@ private[spark] object LoadArtifacts extends Serializable:
       evidence.pathSupport.map(edge => edge.edgeId -> Wire.write(edge)),
       "replay/coauthor-support"
     )
+    evidence.multiHopSupport.foreach(text(_, "replay/path-support"))
     writeCsv(root, fs, graph)
 
     def files(destination: String, directory: String, format: String): Vector[Artifact] =

@@ -34,8 +34,8 @@ private[spark] final case class TemporalGraph(
 private[spark] object TemporalGraph extends Serializable:
   import SparkRecords.{Policy, checked, provenance}
 
-  private val Scale = 18
-  private val UnitsPerPaper = BigInt(10).pow(Scale)
+  val InfluenceScale = 18
+  private val UnitsPerPaper = BigInt(10).pow(InfluenceScale)
 
   /** Per-paper influence is rounded once to 18 decimal places and summed as integer units. */
   private def influenceUnits(teamSize: Int): BigInt =
@@ -127,7 +127,7 @@ private[spark] object TemporalGraph extends Serializable:
             provenance(runId, works*)
           )
         )
-        (a, b) -> WeightedPair(edge, BigDecimal(totals.influence, Scale))
+        (a, b) -> WeightedPair(edge, BigDecimal(totals.influence, InfluenceScale))
       }
       .partitionBy(hash)
       .persist(StorageLevel.MEMORY_AND_DISK)

@@ -15,6 +15,7 @@ import org.apache.parquet.hadoop.util.HadoopInputFile
 import org.apache.parquet.schema.Type.Repetition.{OPTIONAL, REQUIRED}
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.{BINARY, INT32, INT64}
 import org.apache.parquet.schema.GroupType
+import org.apache.spark.HashPartitioner
 import org.apache.spark.sql.SparkSession
 
 import scholarchain.core.ids.{IdHash, Normalization, StableIds}
@@ -249,7 +250,14 @@ final class SparkExportSuite extends FunSuite:
       accepted.copy(provenance =
         accepted.provenance.copy(sourceRecordIds = Vector(a, b, candidate))
       ),
-      other.copy(provenance = other.provenance.copy(runId = otherRun))
+      other.copy(provenance =
+        other.provenance.copy(
+          sourceType = SourceType.Dblp,
+          sourceRecordIds = Vector(last.sourceRecordId, implied.sourceRecordId),
+          snapshotId = Some(snapshot),
+          runId = otherRun
+        )
+      )
     )
     val result = runExport(j09, root.resolve("researcher-provenance-output"), selected)
     val nodes = replay(result, "GraphNode").map(read[GraphNode])
@@ -263,6 +271,14 @@ final class SparkExportSuite extends FunSuite:
       Vector(a, b, c, explicit, candidate, decisionRun, otherRun).sorted
     )
     assert(!nodes.exists(_.nodeId == b))
+    val inventory = ujson.read(result.runManifest.parameters("decisionArtifacts")).arr
+    assertEquals(inventory.size, 1)
+    assertEquals(inventory.head("sha256").str, sha(selected))
+    val storedDecision = read[MatchDecision](Files.readAllLines(selected, UTF_8).asScala.last)
+    assertEquals(
+      storedDecision.provenance.sourceRecordIds,
+      Vector(last.sourceRecordId, implied.sourceRecordId)
+    )
   }
 
   test("Phase 5 mention pair decisions connect authors across publications") {
@@ -453,22 +469,27 @@ final class SparkExportSuite extends FunSuite:
     assertEquals(metrics.maximumCoauthorsOnOnePaper, 2L)
     assertEquals(metrics.maximumTeamWorkIds, Vector(last.workId))
     assertEquals(metrics.weightedDegree, 3L)
-    val evidence =
-      InitialEvidence.compute(graph, result, window, inputRun, "s3://fixture/output", 2)
-    assertEquals(evidence.memberships.collect().map(_.researcherId).toSet, Set(idA, idB, idC))
-    assertEquals(evidence.sizes.collect().map(_.memberCount).sorted.toVector, Vector(1L, 2L))
-    assertEquals(
-      evidence.crossEdges.values.collect().map(_.coauthorEdgeIds.size).toVector,
-      Vector(2)
-    )
-    assert(
-      evidence.paths
-        .collect()
-        .forall(p =>
-          p.researcherIds.size == 2 && p.coauthorEdgeIds.size == 1 &&
-            p.windowStartYear == 2010 && p.windowEndYear == 2012
-        )
-    )
+    val hash = new HashPartitioner(2)
+    val evidence = CommunityAnalysis.compute(result, window, inputRun, hash)
+    try
+      assertEquals(evidence.memberships.keys.collect().toSet, Set(idA, idB, idC))
+      assertEquals(
+        evidence.sizes.values.collect().map(_.memberCount).sorted.toVector,
+        Vector(1L, 2L)
+      )
+      assertEquals(
+        evidence
+          .crossEdges(hash, window, inputRun)
+          .values
+          .collect()
+          .map(_.coauthorEdgeIds.size)
+          .toVector,
+        Vector(2)
+      )
+    finally
+      evidence.unpersist()
+      result.unpersist()
+      graph.unpersist()
   }
 
   test("export publishes load manifests, immutable text and physical v1 Parquet") {
@@ -544,4 +565,198 @@ final class SparkExportSuite extends FunSuite:
     assertEquals(provenance.getRepetition, REQUIRED)
     assertEquals(provenance.getType("sourceRecordIds").getRepetition, REQUIRED)
     assertEquals(provenance.getType("snapshotId").getRepetition, OPTIONAL)
+  }
+
+  test("the export enriches collaboration metrics on a triangle with a tail and isolates") {
+    val publications = Vector(
+      work("conf/analytics/AB1", 2010, "A", "B"),
+      work("conf/analytics/AB2", 2010, "A", "B"),
+      work("conf/analytics/ABC1", 2012, "A", "B", "C"),
+      work("conf/analytics/ABC2", 2012, "A", "B", "C"),
+      work("conf/analytics/CD1", 2012, "C", "D"),
+      work("conf/analytics/CD2", 2012, "C", "D"),
+      work("conf/analytics/DE", 2012, "D", "E"),
+      work("conf/analytics/FG", 2012, "F", "G"),
+      work("conf/analytics/H1", 2010, "H"),
+      work("conf/analytics/H2", 2012, "H"),
+      work("conf/analytics/Excluded", 2013, "B", "H")
+    )
+    val mentions = publications.flatMap(_.authors).groupBy(_.rawName)
+    val ids = mentions.map((name, rows) => name -> researcher(rows.head))
+    val input = fixture("analytics-input", publications)
+    val links = decisions(
+      input.resolve("links.jsonl"),
+      mentions.values.toVector.flatMap(rows =>
+        rows.tail.map(row => decision(row.mentionId, ids(row.rawName), MatchOutcome.Accepted))
+      )*
+    )
+    val spec = SparkExportMain.Spec(
+      input.toString,
+      root.resolve("analytics-output").toString,
+      "fixture",
+      window,
+      2,
+      "analytics-test",
+      Vector(links.toString),
+      pathPairs = Vector(ids("A") -> ids("E"), ids("E") -> ids("F"), ids("B") -> ids("A")),
+      comparisonWindow = Some(GraphWindow(2010, 2010))
+    )
+    val result = SparkExportMain.run(spark, spec)
+    val parquet = Path.of(result.outputPath).resolve("parquet")
+    assert(Files.isDirectory(parquet.resolve("researcher-metrics")))
+    val metrics = spark.read.parquet(parquet.resolve("researcher-metrics").toString)
+    val rows = metrics.collect().map(row => row.getAs[String]("researcherId") -> row).toMap
+    assertEquals(rows.keySet, ids.values.toSet)
+    val a = rows(ids("A"))
+    assertEquals(a.getAs[String]("recordType"), "ResearcherMetrics")
+    assertEquals(a.getAs[Int]("schemaVersion"), 1)
+    assertEquals(a.getAs[Long]("publicationCount"), 4L)
+    assertEquals(a.getAs[Long]("distinctCoauthorCount"), 2L)
+    assertEquals(a.getAs[Long]("totalCoauthorOccurrences"), 6L)
+    assertEquals(a.getAs[Double]("weightedDegree"), 6.0)
+    assertEquals(a.getAs[Double]("averageCoauthorsPerPaper"), 1.5)
+    assertEquals(a.getAs[Long]("maximumCoauthorsOnOnePaper"), 2L)
+    assertEquals(
+      a.getAs[Seq[String]]("maximumTeamWorkIds").toVector,
+      publications.slice(2, 4).map(_.workId).sorted
+    )
+    assertEquals(a.getAs[String]("componentId"), "ABCDE".map(c => ids(c.toString)).min)
+    assertEquals(a.getAs[Long]("componentSize"), 5L)
+    assertEquals(a.getAs[String]("communityId"), Vector(ids("A"), ids("B")).min)
+    assertEquals(a.getAs[Double]("bridgeScore"), 1.0)
+    assertEquals(a.getAs[Int]("coreness"), 2)
+    assertEquals(a.getAs[Int]("windowStartYear") -> a.getAs[Int]("windowEndYear"), 2010 -> 2012)
+    assertEquals(
+      "BCDEFGH".map(c => rows(ids(c.toString)).getAs[Int]("coreness")).toVector,
+      Vector(2, 2, 1, 1, 1, 1, 0)
+    )
+    assertEquals(rows(ids("F")).getAs[Long]("componentSize"), 2L)
+    assertEquals(rows(ids("H")).getAs[Long]("componentSize"), 1L)
+    assertEquals(rows(ids("H")).getAs[Long]("publicationCount"), 2L)
+    assertEquals(result.counters("component-sizes"), 3L)
+    assertEquals(result.counters("singleton-researchers"), 1L)
+    assertEquals(result.counters("largest-component-size"), 5L)
+    assertEquals(result.largestComponentFraction, 5.0 / 8.0)
+    val bridges = spark.read
+      .parquet(parquet.resolve("bridges").toString)
+      .collect()
+      .map(row => row.getAs[String]("researcherId") -> row)
+      .toMap
+    assertEquals(bridges(ids("C")).getAs[Long]("externalCommunityCount"), 1L)
+    assertEquals(bridges(ids("C")).getAs[Long]("crossCommunityCoauthorCount"), 2L)
+    assertEquals(bridges(ids("C")).getAs[Double]("fractionalCrossCommunityDegree"), 2.0)
+    assertEquals(bridges(ids("D")).getAs[Double]("fractionalCrossCommunityDegree"), 1.0)
+    assertEquals(bridges(ids("H")).getAs[Double]("fractionalCrossCommunityDegree"), 0.0)
+    val queries = spark.read.parquet(parquet.resolve("path-queries").toString).collect().toVector
+    assertEquals(
+      queries.map(_.getAs[String]("status")).sorted,
+      Vector("DISCONNECTED", "FOUND", "FOUND")
+    )
+    val queriesFound = queries.filter(_.getAs[String]("status") == "FOUND")
+    assertEquals(queriesFound.map(_.getAs[Int]("hopCount")).sorted, Vector(1, 3))
+    val longPath = queriesFound.find(_.getAs[Int]("hopCount") == 3).get
+    val dynamo = parts(Path.of(result.outputPath).resolve("replay/dynamodb"))
+      .flatMap(p => Files.readAllLines(p, UTF_8).asScala)
+    val path = dynamo
+      .filter(_.contains("\"recordType\":\"PathEvidence\""))
+      .map(read[PathEvidence])
+      .find(_.evidenceId == longPath.getAs[String]("evidenceId"))
+      .get
+    val expected = Vector("A", "C", "D", "E").map(ids)
+    assertEquals(
+      path.researcherIds,
+      if expected.head < expected.last then expected else expected.reverse
+    )
+    val pairs = replay(result, "CoauthorEdge")
+      .map(read[CoauthorEdge])
+      .map(e => e.edgeId -> StableIds.canonicalPair(e.researcherA, e.researcherB))
+      .toMap
+    assertEquals(
+      path.coauthorEdgeIds.map(pairs),
+      path.researcherIds
+        .zip(path.researcherIds.tail)
+        .map((a, b) => StableIds.canonicalPair(a, b))
+    )
+    val sourcePath =
+      Path.of(result.outputPath).resolve(path.sourceUri.stripPrefix(result.baseUri + "/"))
+    val sourceEdges = Files.readAllLines(sourcePath, UTF_8).asScala.toVector.map(read[CoauthorEdge])
+    assertEquals(sourceEdges.map(_.edgeId), path.coauthorEdgeIds)
+    val comparison = spark.read
+      .parquet(parquet.resolve("temporal-comparison").toString)
+      .collect()
+      .map(row => row.getAs[String]("researcherId") -> row)
+      .toMap
+    val change = comparison(ids("A"))
+    assertEquals(change.getAs[Long]("distinctCoauthorChange"), -1L)
+    assertEquals(change.getAs[Double]("averageCoauthorsChange"), -0.5)
+    assertEquals(change.getAs[Long]("maximumCoauthorsChange"), -1L)
+    assertEquals(change.getAs[Boolean]("componentChanged"), true)
+    assertEquals(change.getAs[Long]("componentSizeChange"), -3L)
+    assertEquals(change.getAs[Boolean]("communityChanged"), false)
+    assertEquals(change.getAs[Double]("bridgeScoreChange"), -1.0)
+    assertEquals(change.getAs[Long]("externalCommunityCountChange"), -1L)
+    assertEquals(
+      change.getAs[Int]("comparisonWindowStartYear") -> change.getAs[Int](
+        "comparisonWindowEndYear"
+      ),
+      2010 -> 2010
+    )
+    assert(comparison(ids("C")).isNullAt(comparison(ids("C")).fieldIndex("comparison")))
+    assert(comparison(ids("C")).isNullAt(comparison(ids("C")).fieldIndex("bridgeScoreChange")))
+    val boundedSpec = spec.copy(
+      outputRoot = root.resolve("bound-output").toString,
+      pathPairs = Vector(ids("A") -> ids("E")),
+      pathMaxHops = 2,
+      comparisonWindow = None
+    )
+    val boundError = intercept[IllegalArgumentException](SparkExportMain.run(spark, boundedSpec))
+    assert(boundError.getMessage.contains("path hop limit"))
+    val topologySpec = boundedSpec.copy(pathPairs = Vector.empty)
+    val componentError = intercept[IllegalArgumentException](
+      SparkExportMain.run(spark, topologySpec.copy(componentMaxRounds = 1))
+    )
+    assert(componentError.getMessage.contains("connected components did not converge"))
+    val coreError = intercept[IllegalArgumentException](
+      SparkExportMain.run(spark, topologySpec.copy(coreMaxRounds = 1))
+    )
+    assert(coreError.getMessage.contains("k-core did not converge"))
+    val incomplete = Files.walk(Path.of(boundedSpec.outputRoot))
+    try assert(!incomplete.iterator.asScala.exists(_.getFileName.toString == "_SUCCESS"))
+    finally incomplete.close()
+  }
+
+  test("a diamond chooses the lexicographically first shortest path within the visited cap") {
+    def id(i: Int): String = f"researcher:sc1:$i%032x"
+    val (a, b, c, d) = (id(1), id(2), id(3), id(4))
+    val hash = new HashPartitioner(2)
+    val context = spark.sparkContext
+    def edge(left: String, right: String): String =
+      StableIds.coauthorEdgeId(left, right, 2010, 2012, SparkRecords.Policy)
+    val arcs = Vector(a -> c, c -> d, a -> b, b -> d).flatMap { (left, right) =>
+      val id = edge(left, right)
+      Vector(left -> CoauthorLink(right, id), right -> CoauthorLink(left, id))
+    }
+    val labels = context.parallelize(Vector(a, b, c, d).map(_ -> a), 2).partitionBy(hash)
+    val graph = CoauthorTopology(
+      context.parallelize(arcs, 2).partitionBy(hash),
+      labels,
+      context.emptyRDD[(String, CoauthorTopology.CoreState)],
+      0,
+      0
+    )
+    def search(cap: Long): SelectedPaths =
+      SelectedPaths.compute(
+        graph,
+        Vector(a -> d),
+        2,
+        cap,
+        window,
+        inputRun,
+        "s3://fixture/out",
+        hash
+      )
+    val path = search(4).evidence.head
+    assertEquals(path.researcherIds, Vector(a, b, d))
+    assertEquals(path.coauthorEdgeIds, Vector(edge(a, b), edge(b, d)))
+    assert(intercept[IllegalArgumentException](search(3)).getMessage.contains("path visited limit"))
   }

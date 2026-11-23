@@ -1,5 +1,7 @@
 package scholarchain.spark
 
+import scala.reflect.ClassTag
+
 import org.apache.hadoop.fs.Path
 import org.apache.spark.rdd.RDD
 import org.apache.spark.sql.{Row, SparkSession}
@@ -102,6 +104,54 @@ private[spark] object ParquetTables extends Serializable:
     field("maximumTeamWorkIds", strings),
     field("weightedDegree", LongType)
   ) ++ window :+ provenance
+  private val researcherMetrics = metrics.take(7) ++ Vector(
+    field("weightedDegree", DoubleType),
+    field("componentId"),
+    field("componentSize", LongType),
+    optional("communityId"),
+    optional("bridgeScore", DoubleType),
+    optional("coreness", IntegerType)
+  ) ++ window :+ provenance
+  private val component = Vector(
+    field("researcherId"),
+    field("componentId"),
+    field("componentSize", LongType)
+  ) ++ window :+ provenance
+  private val componentSize =
+    Vector(field("componentId"), field("memberCount", LongType)) ++ window :+ provenance
+  private val bridge = Vector(
+    field("researcherId"),
+    field("externalCommunityCount", LongType),
+    field("crossCommunityCoauthorCount", LongType),
+    field("fractionalCrossCommunityDegree", DoubleType)
+  ) ++ window :+ provenance
+  private val core =
+    Vector(field("researcherId"), field("coreness", IntegerType)) ++ window :+ provenance
+  private val pathQuery = Vector(
+    field("researcherA"),
+    field("researcherB"),
+    field("status"),
+    optional("hopCount", IntegerType),
+    optional("evidenceId")
+  ) ++ window :+ provenance
+  private val comparison = Vector(
+    field("researcherId"),
+    optional("baseline", StructType(researcherMetrics)),
+    optional("comparison", StructType(researcherMetrics)),
+    field("baselineWindowStartYear", IntegerType),
+    field("baselineWindowEndYear", IntegerType),
+    field("comparisonWindowStartYear", IntegerType),
+    field("comparisonWindowEndYear", IntegerType),
+    optional("distinctCoauthorChange", LongType),
+    optional("averageCoauthorsChange", DoubleType),
+    optional("maximumCoauthorsChange", LongType),
+    optional("componentChanged", BooleanType),
+    optional("componentSizeChange", LongType),
+    optional("communityChanged", BooleanType),
+    optional("bridgeScoreChange", DoubleType),
+    optional("externalCommunityCountChange", LongType),
+    provenance
+  )
   private val membership =
     Vector(field("communityId"), field("researcherId")) ++ window :+ provenance
   private val size =
@@ -145,7 +195,10 @@ private[spark] object ParquetTables extends Serializable:
       canonical: CanonicalGraph,
       temporal: TemporalGraph,
       graph: GraphRecords,
-      evidence: InitialEvidence
+      evidence: InitialEvidence,
+      analytics: ResearcherAnalytics,
+      selected: SelectedPaths,
+      comparisons: Option[RDD[TemporalComparison]]
   ): Vector[String] =
     def table[T <: Product: RecordCodec](
         name: String,
@@ -154,6 +207,14 @@ private[spark] object ParquetTables extends Serializable:
     ): String =
       val record = summon[RecordCodec[T]]
       write(spark, root, name, columns, rows, record.recordType, record.schemaVersion)
+    def sparkTable[T <: Product: ClassTag](
+        name: String,
+        columns: Vector[StructField],
+        rows: RDD[T]
+    ): String =
+      val recordType = summon[ClassTag[T]].runtimeClass.getSimpleName
+      write(spark, root, name, columns, rows, recordType, 1)
+    val states = analytics.states.values
     Vector(
       table("nodes", node, graph.nodes.values),
       table("edges", graphEdge, graph.edges.values),
@@ -173,8 +234,14 @@ private[spark] object ParquetTables extends Serializable:
       table("community-sizes", size, evidence.sizes),
       table("cross-community-edges", crossEdge, evidence.crossEdges.values),
       table("path-evidence", path, evidence.paths),
-      table("semantic-documents", semantic, evidence.documents.map(_.document))
-    )
+      table("semantic-documents", semantic, evidence.documents.map(_.document)),
+      table("researcher-metrics", researcherMetrics, states.map(_.metrics)),
+      sparkTable("components", component, states.map(_.component)),
+      sparkTable("component-sizes", componentSize, analytics.componentSizes.values),
+      sparkTable("bridges", bridge, states.map(_.bridge)),
+      sparkTable("k-core", core, states.map(_.core)),
+      sparkTable("path-queries", pathQuery, spark.sparkContext.parallelize(selected.queries, 1))
+    ) ++ comparisons.map(rows => sparkTable("temporal-comparison", comparison, rows))
 
   def writeManifests(spark: SparkSession, root: Path, records: Vector[LoadManifest]): Unit =
     val codec = summon[RecordCodec[LoadManifest]]
