@@ -32,6 +32,14 @@ locals {
   )
   data_deletion_protection = !(var.ephemeral && var.course_cleanup_enabled)
   neptune_endpoint         = one(aws_neptune_cluster.graph[*].endpoint)
+
+  pipeline_immutable_objects = {
+    raw = ["${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*"]
+    artifact = [
+      "${aws_s3_bucket.lake["artifact"].arn}/releases/*/jobs/*",
+      "${aws_s3_bucket.lake["artifact"].arn}/releases/*/bootstrap/*",
+    ]
+  }
 }
 
 variable "enable_neptune" {
@@ -120,17 +128,37 @@ resource "aws_s3_bucket_policy" "lake_tls" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid       = "RequireTls"
-      Effect    = "Deny"
-      Principal = "*"
-      Action    = "s3:*"
-      Resource  = [each.value.arn, "${each.value.arn}/*"]
-      Condition = { Bool = { "aws:SecureTransport" = "false" } }
-    }]
+    Statement = concat([
+      {
+        Sid       = "RequireTls"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = [each.value.arn, "${each.value.arn}/*"]
+        Condition = { Bool = { "aws:SecureTransport" = "false" } }
+      },
+      ], [for arns in [lookup(local.pipeline_immutable_objects, each.key, [])] : {
+        # PutObject and CompleteMultipartUpload must be create-only.
+        # Multipart setup and part uploads cannot send this header.
+        Sid       = "RequireCreateOnlyPipelineWrites"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:PutObject"
+        Resource  = arns
+        Condition = {
+          Null = { "s3:if-none-match" = "true" }
+          Bool = { "s3:ObjectCreationOperation" = "true" }
+        }
+        } if length(arns) > 0], [for arns in [lookup(local.pipeline_immutable_objects, each.key, [])] : {
+        Sid       = "ProtectApprovedPipelineObjects"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+        Resource  = arns
+    } if length(arns) > 0 && local.data_deletion_protection])
   })
 
-  depends_on = [aws_s3_bucket_public_access_block.lake]
+  depends_on = [aws_s3_bucket_public_access_block.lake, aws_s3_bucket_versioning.lake]
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "lake" {
