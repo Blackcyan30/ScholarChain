@@ -167,6 +167,10 @@ The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
   The foundation checks ran offline with $0 spend.
   Review the assembled root offline before any later credentialed work.
   [Foundation evidence](docs/agent-runs/phase-12/foundation-local.md).
+- Phase 12 storage `043e2a5` preserves persistent vector indexes and current evidence.
+  EMR can retry within the curated run path, where noncurrent versions expire in a day.
+  Exact raw staging rules preserve immutable snapshots.
+  [Storage evidence](docs/agent-runs/phase-12/data-local.md).
 
 ## Open decisions
 

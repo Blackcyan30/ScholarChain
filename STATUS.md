@@ -381,11 +381,11 @@ The shared gate will be presented again when ready.
 ### Phase 12
 
 P12-G1 approved at `9834ee1`. [Offline foundation evidence][p12].
+P12-G2 approved at `043e2a5`. [Storage review and checks][data].
 Active work (infra-engineer):
 
-- P12-T2: curated work version expiry and review.
-- P12-T3: EMR, ECS, workflow and scoped bootstrap integration.
-- P12-T4: release and bounded pipeline approval and result checks.
+- P12-T3: fix CloudWatch metric tuples, EMR launch IAM and input immutability.
+- P12-T4: make standalone smoke read-only and isolate the parked cleanup code.
 
 Next: review the repairs, then offline fmt, backend-disabled init and validate.
 
@@ -400,6 +400,7 @@ Next: review the repairs, then offline fmt, backend-disabled init and validate.
 Due Nov 25 at 23:00 CST. [Deadline plan][deadline].
 
 [p12]: docs/agent-runs/phase-12/foundation-local.md
+[data]: docs/agent-runs/phase-12/data-local.md
 [deadline]: docs/agent-runs/phase-08/deadline-plan.md
 [gate]: docs/agent-runs/phase-10/gate-packet-corrected.md
 
