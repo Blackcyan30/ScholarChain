@@ -66,6 +66,12 @@ object LinkJobSupport:
       counters: Vector[(String, Long)]
   )
 
+  final case class AdditionalInputs(
+      snapshotIds: Vector[String] = Vector.empty,
+      parameters: Map[String, String] = Map.empty,
+      configureInput: Option[Job => Unit] = None
+  )
+
   def parse(args: Array[String]): Spec =
     val kv = JobArgs.parse(args)
     def req(k: String) = kv.getOrElse(k, throw new IllegalArgumentException(s"missing --$k"))
@@ -91,7 +97,8 @@ object LinkJobSupport:
       mapper: Class[? <: Mapper[?, ?, ?, ?]],
       reducer: Option[Class[? <: Reducer[?, ?, ?, ?]]],
       outputs: Vector[String],
-      base: Configuration
+      base: Configuration,
+      additional: AdditionalInputs = AdditionalInputs()
   ): Result =
     require(spec.maxBlockSize >= 2, "max block size must be at least 2")
     require(spec.reducers >= 1, "reducers must be at least 1")
@@ -103,14 +110,15 @@ object LinkJobSupport:
       "policyVersion" -> policy,
       "maxBlockSize" -> spec.maxBlockSize.toString,
       "inputFingerprint" -> spec.inputFingerprint
-    )
+    ) ++ additional.parameters
+    val snapshotIds = (Vector(spec.snapshotId) ++ additional.snapshotIds).distinct.sorted
     val runId = StableIds.runId(
       name,
       spec.codeVersion,
       spec.configVersion,
       spec.configDigest,
       spec.attempt,
-      Seq(spec.snapshotId),
+      snapshotIds,
       spec.inputRunIds,
       parameters
     )
@@ -124,9 +132,12 @@ object LinkJobSupport:
       conf.setInt("scholarchain.link.max.block.size", spec.maxBlockSize)
       val job = Job.getInstance(conf, s"$name $runId")
       job.setJarByClass(mapper)
-      job.setInputFormatClass(classOf[TextInputFormat])
-      FileInputFormat.setInputPaths(job, spec.input)
-      job.setMapperClass(mapper)
+      additional.configureInput match
+        case Some(configure) => configure(job)
+        case None            =>
+          FileInputFormat.setInputPaths(job, spec.input)
+          job.setInputFormatClass(classOf[TextInputFormat])
+          job.setMapperClass(mapper)
       reducer match
         case Some(cls) =>
           job.setMapOutputKeyClass(classOf[Text])
@@ -163,7 +174,7 @@ object LinkJobSupport:
           spec.configVersion,
           spec.configDigest,
           spec.attempt,
-          Vector(spec.snapshotId),
+          snapshotIds,
           spec.inputRunIds,
           parameters
         )

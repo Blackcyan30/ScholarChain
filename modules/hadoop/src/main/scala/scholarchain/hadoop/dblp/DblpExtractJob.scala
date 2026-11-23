@@ -22,7 +22,7 @@ import scholarchain.hadoop.common.*
   */
 object DblpExtractJob:
   val JobName = "J01-dblp-extract"
-  val PolicyVersion = "dblp-extract-v1"
+  val PolicyVersion = "dblp-extract-v2"
   val DetailRecordType = "DblpWorkDetail"
   val DetailSchemaVersion = 1
 

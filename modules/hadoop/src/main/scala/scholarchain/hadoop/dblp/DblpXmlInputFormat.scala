@@ -38,6 +38,7 @@ final class DblpXmlInputFormat extends FileInputFormat[LongWritable, Text]:
       )
       var previous = 0L
       try
+        require(!reader.startsWithGzip, s"compressed DBLP input is not supported: $path")
         while reader.nextKeyValue() do
           val offset = reader.getCurrentKey.get
           if boundaries.hasNext && offset >= boundaries.head then
@@ -149,6 +150,14 @@ final class DblpXmlRecordReader extends RecordReader[LongWritable, Text]:
     else math.min(1.0f, math.max(0.0f, (position - start).toFloat / (end - start).toFloat))
 
   override def close(): Unit = if in != null then in.close()
+
+  /** Inspect the full-file scan's prefix without moving its read position. */
+  private[dblp] def startsWithGzip: Boolean =
+    if end < 2 then false
+    else
+      val magic = new Array[Byte](2)
+      in.readFully(0L, magic)
+      (magic(0) & 0xff) == 0x1f && (magic(1) & 0xff) == 0x8b
 
   // Byte source ---------------------------------------------------------------------------------
 

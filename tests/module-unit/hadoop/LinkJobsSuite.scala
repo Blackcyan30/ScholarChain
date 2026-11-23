@@ -1,17 +1,228 @@
 package scholarchain.hadoop
 
 import munit.FunSuite
-import scholarchain.hadoop.link.{BlockingKeyJob, CandidateJoinJob, ExactIdentifierJoinJob}
+import scholarchain.hadoop.link.{
+  BlockingKeyJob,
+  CandidateJoinJob,
+  ExactIdentifierIndexJob,
+  ExactIdentifierJoinJob
+}
 import scholarchain.core.model.*
-import scholarchain.core.ids.IdHash
+import scholarchain.core.ids.{IdHash, StableIds}
 import scholarchain.core.wire.Wire
+import scholarchain.hadoop.common.{OutputLayout, RunContext}
 import scholarchain.hadoop.dblp.DblpExtractJob
 import scholarchain.hadoop.link.LinkJobSupport
 import org.apache.hadoop.fs.Path
+import org.apache.hadoop.mapreduce.lib.input.{FileInputFormat, MultipleInputs, TextInputFormat}
 import java.nio.file.{Files, Paths}
 import scala.jdk.CollectionConverters.*
+import scala.util.{Try, Using}
 
 class LinkJobsSuite extends FunSuite:
+  test("J04 submits the recursive work inventory independently of job properties") {
+    import HadoopTestSupport.*
+    val dir = tempDir("exact-join-recursive-inventory")
+    val index = Files.createDirectory(dir.resolve("index"))
+    val works = Files.createDirectory(dir.resolve("works"))
+    val part = Files.createDirectory(works.resolve("sub")).resolve("part.gz")
+    Using.resource(new java.util.zip.GZIPOutputStream(Files.newOutputStream(part))) { stream =>
+      stream.write("malformed\n".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    }
+    val conf = localConf(dir)
+    conf.setBoolean(RunContext.StageKey, true)
+    conf.set(FileInputFormat.INPUT_DIR_RECURSIVE, "${scholarchain.stage}")
+    conf.setBoolean(FileInputFormat.INPUT_DIR_NONRECURSIVE_IGNORE_SUBDIRS, true)
+    val spec = LinkJobSupport.Spec(
+      new Path(index.toUri),
+      new Path(dir.resolve("out").toUri),
+      "dblp",
+      "sample",
+      "test",
+      1,
+      IdHash.textHash("cfg"),
+      inputFingerprint = IdHash.textHash("")
+    )
+    val sourceRun = "run:0123456789abcdef0123456789abcdef"
+    def run(at: LinkJobSupport.Spec, selector: java.nio.file.Path) =
+      ExactIdentifierJoinJob.run(
+        at,
+        conf,
+        Some(
+          ExactIdentifierJoinJob.AuthorWorks(
+            Vector(new Path(selector.toUri)),
+            IdHash.textHash("malformed\n"),
+            Vector(sourceRun -> spec.snapshotId)
+          )
+        )
+      )
+    def manifest(stage: Path): RunManifest =
+      Wire
+        .readValidated[RunManifest](
+          Files.readString(Paths.get(new Path(stage, "_run-manifest.json").toUri))
+        )
+        .fold(e => fail(e.message), identity)
+    def subjectArtifacts(at: LinkJobSupport.Spec, result: LinkJobSupport.Result) =
+      val join = manifest(result.jobDir)
+      val stage = OutputLayout(at.outputBase, at.snapshotId, join.inputRunIds.last)
+        .jobDir(ExactIdentifierJoinJob.SubjectStage)
+      val rejects = sortedPartLines(Paths.get(new Path(stage, "rejects").toUri))
+      val counters = Files.readString(Paths.get(new Path(stage, "_counters.json").toUri))
+      (manifest(stage), rejects, counters)
+
+    val exact = run(spec, part)
+    val warm = run(spec, works)
+    val coldSpec = spec.copy(outputBase = new Path(dir.resolve("cold").toUri))
+    val cold = run(coldSpec, works)
+    assert(!exact.skipped)
+    assert(warm.skipped)
+    assert(!cold.skipped)
+    assertEquals(warm.runId, exact.runId)
+    assertEquals(cold.runId, exact.runId)
+    val (subject, rejects, counters) = subjectArtifacts(spec, exact)
+    assertEquals(rejects.size, 1)
+    assertEquals(ujson.read(counters)("INPUT_RECORDS").num, 1.0)
+    assertEquals(ujson.read(counters)("REJECTS_WRITTEN").num, 1.0)
+    val reject = Wire.readValidated[RejectRecord](rejects.head).fold(e => fail(e.message), identity)
+    assertEquals(reject.inputLocation, s"${new Path(part.toUri)}@0")
+    assertEquals(reject.provenance.runId, subject.runId)
+    assertEquals(subjectArtifacts(spec, warm), (subject, rejects, counters))
+    assertEquals(subjectArtifacts(coldSpec, cold), (subject, rejects, counters))
+  }
+
+  test("J04 cold and warm runs preserve the selected reject location and identity") {
+    import HadoopTestSupport.*
+    val dir = tempDir("exact-join-replay-location")
+    val indexDir = Files.createDirectory(dir.resolve("index"))
+    val worksDir = Files.createDirectory(dir.resolve("base"))
+    val alternateDir = Files.createDirectory(dir.resolve("alternate"))
+    val original = worksDir.resolve("part-a.gz")
+    Using.resource(new java.util.zip.GZIPOutputStream(Files.newOutputStream(original))) { stream =>
+      stream.write("malformed\n".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    }
+    val alternate = Files.createLink(alternateDir.resolve("part-a.gz"), original)
+    def fingerprint(path: java.nio.file.Path) =
+      val digest = java.security.MessageDigest.getInstance("SHA-256")
+      val hex = java.util.HexFormat.of().formatHex(digest.digest(Files.readAllBytes(path)))
+      IdHash.textHash(s"${path.getFileName}:$hex")
+    val declaredFingerprint = fingerprint(original)
+    assertEquals(declaredFingerprint, fingerprint(alternate))
+    val sourceRun = "run:0123456789abcdef0123456789abcdef"
+    val conf = localConf(dir)
+    conf.set("mapreduce.job.name", "base")
+    conf.set(RunContext.StageKey, "base")
+    conf.set("j04.test.selector", "${mapreduce.job.name}")
+    val spec = LinkJobSupport.Spec(
+      new Path(indexDir.toUri),
+      new Path(dir.resolve("out").toUri),
+      "dblp",
+      "sample",
+      "test",
+      1,
+      IdHash.textHash("cfg"),
+      inputFingerprint = IdHash.textHash("")
+    )
+    def run(at: LinkJobSupport.Spec, input: Path) =
+      val selection = ExactIdentifierJoinJob.AuthorWorks(
+        Vector(input),
+        declaredFingerprint,
+        Vector(sourceRun -> spec.snapshotId)
+      )
+      ExactIdentifierJoinJob.run(at, conf, Some(selection))
+    def manifest(stage: Path): RunManifest = Wire
+      .readValidated[RunManifest](
+        Files.readString(Paths.get(new Path(stage, "_run-manifest.json").toUri))
+      )
+      .fold(e => fail(e.message), identity)
+    def subjectArtifacts(at: LinkJobSupport.Spec, result: LinkJobSupport.Result) =
+      val join = manifest(result.jobDir)
+      val stage = OutputLayout(at.outputBase, at.snapshotId, join.inputRunIds.last)
+        .jobDir(ExactIdentifierJoinJob.SubjectStage)
+      val lines = sortedPartLines(Paths.get(new Path(stage, "rejects").toUri))
+      assertEquals(lines.size, 1)
+      val reject = Wire.readValidated[RejectRecord](lines.head).fold(e => fail(e.message), identity)
+      val subject = manifest(stage)
+      assertEquals(reject.provenance.runId, subject.runId)
+      (subject, reject)
+
+    val originalRun = run(spec, new Path(worksDir.toUri))
+    val (originalManifest, originalReject) = subjectArtifacts(spec, originalRun)
+    val alternatePath = new Path(alternateDir.toUri)
+    val warmRun = run(spec, alternatePath)
+    val (warmManifest, warmReject) = subjectArtifacts(spec, warmRun)
+    val coldSpec = spec.copy(outputBase = new Path(dir.resolve("cold").toUri))
+    val coldRun = run(coldSpec, alternatePath)
+    val (coldManifest, coldReject) = subjectArtifacts(coldSpec, coldRun)
+    assertEquals(originalReject.inputLocation, s"${new Path(original.toUri)}@0")
+    assertEquals(coldReject.inputLocation, s"${new Path(alternate.toUri)}@0")
+    assertEquals(warmReject, coldReject, s"warm run skipped=${warmRun.skipped}")
+    assertNotEquals(originalReject.rejectId, coldReject.rejectId)
+    assertNotEquals(
+      originalReject.provenance.sourceRecordIds,
+      coldReject.provenance.sourceRecordIds
+    )
+    assertNotEquals(originalRun.runId, coldRun.runId)
+    assertEquals(warmRun.runId, coldRun.runId)
+    assert(!warmRun.skipped)
+    assertEquals(warmManifest, coldManifest)
+    assertEquals(coldManifest.parameters("authorWorkFingerprint"), declaredFingerprint)
+    val indexLocations = "indexLocationsFingerprint"
+    val workLocations = "authorWorkLocationsFingerprint"
+    assertEquals(
+      originalManifest.parameters(indexLocations),
+      coldManifest.parameters(indexLocations)
+    )
+    assertNotEquals(
+      originalManifest.parameters(workLocations),
+      coldManifest.parameters(workLocations)
+    )
+    val coldJoin = manifest(coldRun.jobDir)
+    Vector(indexLocations, workLocations).foreach { key =>
+      assertEquals(coldManifest.parameters(key), coldJoin.parameters(key))
+    }
+    val replay = run(spec, new Path(alternatePath, "part-[a].gz"))
+    assert(replay.skipped)
+    assertEquals(subjectArtifacts(spec, replay), (coldManifest, coldReject))
+
+    val jobName = s"${ExactIdentifierJoinJob.SubjectStage} ${originalManifest.runId}"
+    Vector(jobName, ExactIdentifierJoinJob.SubjectStage).foreach { name =>
+      val renamed = Files.createDirectory(dir.resolve(name))
+      Files.createLink(renamed.resolve(original.getFileName), original)
+    }
+    def outcome(at: LinkJobSupport.Spec, attempt: Try[LinkJobSupport.Result]): String =
+      attempt.fold(
+        _.getMessage,
+        result =>
+          val (subject, reject) = subjectArtifacts(at, result)
+          s"skipped=${result.skipped}, run=${subject.runId}, location=${reject.inputLocation}, " +
+            s"reject=${reject.rejectId}, evidence=${reject.provenance.sourceRecordIds}"
+      )
+    def refused(attempt: Try[LinkJobSupport.Result]): Boolean =
+      attempt.failed.toOption.exists(e =>
+        e.isInstanceOf[IllegalArgumentException] && e.getMessage.contains("configuration variables")
+      )
+    val variableSelectors = Vector(
+      "stage" -> "${scholarchain.stage}",
+      "job-name" -> "${mapreduce.job.name}",
+      "indirect" -> "${j04.test.selector}"
+    )
+    val trials = variableSelectors.map { (name, selector) =>
+      val path = new Path(new Path(dir.toUri), selector)
+      val out = dir.resolve(s"$name-cold")
+      val cold = spec.copy(outputBase = new Path(out.toUri))
+      (selector, out, cold, Try(run(spec, path)), Try(run(cold, path)))
+    }
+    trials.foreach { (selector, out, coldSpec, warm, cold) =>
+      assert(
+        refused(warm) && refused(cold),
+        s"$selector: warm: ${outcome(spec, warm)}; cold: ${outcome(coldSpec, cold)}"
+      )
+      assert(!Files.exists(out))
+    }
+    val variableIndex = spec.copy(input = new Path(new Path(dir.toUri), "${mapreduce.job.name}"))
+    assert(refused(Try(ExactIdentifierJoinJob.run(variableIndex, conf))))
+  }
+
   test("local exact join retains conflicting Crossref native assertions") {
     import HadoopTestSupport.*
     val dir = tempDir("crossref-conflict")
@@ -70,7 +281,7 @@ class LinkJobsSuite extends FunSuite:
     val counters = ujson.read(Files.readString(counterFiles.head.resolve("_counters.json")))
     assertEquals(counters("CONFLICT_RECORDS").num, 2.0)
     val manifest = ujson.read(Files.readString(counterFiles.head.resolve("_run-manifest.json")))
-    assertEquals(manifest("parameters")("policyVersion").str, "exact-join-v3")
+    assertEquals(manifest("parameters")("policyVersion").str, "exact-join-v4")
     assertEquals(sortedPartLines(Paths.get(result.jobDir.toUri).resolve("matches")).size, 0)
   }
   test("local exact join does not match a false Crossref native DOI") {
@@ -146,58 +357,255 @@ class LinkJobsSuite extends FunSuite:
     assert(keys.exists(_._1 == BlockSource.TitleYear))
   }
 
-  test("P04-B8 verified author exact links retain publication provenance".ignore) {
+  test("J03 to J04 links verified authors and defers a mention with another work's provenance") {
     import HadoopTestSupport.*
     val dir = tempDir("p04-b8")
-    val conf = localConf(dir)
-    val keys = Vector("journals/x/2", "journals/x/3").map { native =>
-      val p = Provenance(
+    val upstream = "run:0123456789abcdef0123456789abcdef"
+    def work(native: String, claimedPublication: String): WorkRecord =
+      val workProvenance = Provenance(
         SourceType.Dblp,
         Vector(native),
         Some("snapshot:dblp:sample"),
-        "run:0123456789abcdef0123456789abcdef",
+        upstream,
         Some("test-v1"),
         None
       )
-      ExactIdentifierKey(
-        ExactIdType.Orcid,
-        "0000-0002-1825-0097",
-        scholarchain.core.ids.StableIds.mentionId(SourceType.Dblp, native, 0),
-        p
+      val workId = s"work:dblp:$native"
+      val author = AuthorMention(
+        StableIds.mentionId(SourceType.Dblp, native, 0),
+        workId,
+        0,
+        "A Researcher",
+        "a researcher",
+        Some("0000-0002-1825-0097"),
+        None,
+        None,
+        Vector.empty,
+        workProvenance.copy(sourceRecordIds = Vector(claimedPublication))
       )
-    }
-    val input = dir.resolve("keys.jsonl")
-    val text = keys.map(Wire.write(_)).mkString("\n") + "\n"
-    Files.writeString(input, text)
-    val spec = LinkJobSupport.Spec(
-      new Path(input.toUri),
-      new Path(dir.resolve("out").toUri),
-      "dblp",
-      "sample",
-      "test",
-      1,
-      IdHash.textHash("cfg"),
-      inputFingerprint = IdHash.textHash(text)
+      WorkRecord(
+        workId,
+        SourceType.Dblp,
+        native,
+        "Example",
+        "example",
+        None,
+        None,
+        Option.when(native != "journals/x/2")("10.1234/control"),
+        None,
+        Vector(author),
+        None,
+        workProvenance
+      )
+    val poisoned = work("journals/x/2", "journals/x/1")
+    val left = work("journals/x/3", "journals/x/3")
+    val right = work("journals/x/4", "journals/x/4")
+    val text = Vector(poisoned, left, right).map(Wire.write(_)).mkString("\n") + "\n"
+    val works = dir.resolve("works.jsonl")
+    Files.writeString(works, text)
+    val digest = IdHash.textHash("cfg")
+    val index = ExactIdentifierIndexJob.run(
+      ExactIdentifierIndexJob.Spec(
+        new Path(works.toUri),
+        new Path(dir.resolve("index-out").toUri),
+        "dblp",
+        "sample",
+        "test",
+        1,
+        digest,
+        inputRunIds = Vector(upstream),
+        inputFingerprint = IdHash.textHash(text)
+      ),
+      localConf(dir)
     )
-    val result = ExactIdentifierJoinJob.run(spec, conf)
-    val lines = sortedPartLines(Paths.get(result.jobDir.toUri).resolve("matches"))
-    assertEquals(lines.size, 1)
-    val candidate =
-      Wire.readValidated[MatchCandidate](lines.head).fold(e => fail(e.message), identity)
-    assertEquals(candidate.kind, CandidateKind.Researcher)
+    val indexDir = new Path(index.jobDir, "index")
+    val keys = sortedPartLines(Paths.get(indexDir.toUri))
+    assertEquals(keys.size, 5)
+    val out = dir.resolve("out")
+    val args = Array(
+      "--input",
+      indexDir.toString,
+      "--output-base",
+      out.toUri.toString,
+      "--dataset-id",
+      "dblp",
+      "--snapshot-label",
+      "sample",
+      "--code-version",
+      "test",
+      "--config-version",
+      "1",
+      "--config-digest",
+      digest,
+      "--input-run-id",
+      index.runId,
+      "--input-fingerprint",
+      IdHash.textHash(keys.mkString("\n")),
+      "--author-work-input",
+      works.toUri.toString,
+      "--author-work-fingerprint",
+      IdHash.textHash(text),
+      "--author-work-run-ids",
+      upstream,
+      "--author-work-snapshot-ids",
+      "snapshot:dblp:sample"
+    )
+    ExactIdentifierJoinJob.main(args)
+    def stage(name: String) = Using.resource(Files.walk(out)) { paths =>
+      paths.iterator().asScala.find(_.getFileName.toString == name).get
+    }
+    val subject = stage("J04-subject-conflicts")
+    val joined = stage("J04-exact-identifier-join")
+    def records[T: scholarchain.core.wire.RecordCodec: scholarchain.core.validation.Validator](
+        stage: java.nio.file.Path,
+        name: String
+    ): Vector[T] = sortedPartLines(stage.resolve(name))
+      .map(s => Wire.readValidated[T](s).fold(e => fail(e.message), identity))
+    val matches = records[MatchCandidate](joined, "matches")
+    assertEquals(matches.map(_.kind).toSet, Set(CandidateKind.Work, CandidateKind.Researcher))
+    assertEquals(matches.size, 2)
+    val candidate = matches.find(_.kind == CandidateKind.Researcher).get
     assertEquals(
       Set(candidate.leftSourceRecordId, candidate.rightSourceRecordId),
-      Set("journals/x/2", "journals/x/3")
+      Set("journals/x/3", "journals/x/4")
     )
-    val wrong = Vector(keys.head.copy(provenance = keys.last.provenance), keys.last)
-    val wrongText = wrong.map(Wire.write(_)).mkString("\n") + "\n"
-    val wrongInput = dir.resolve("wrong.jsonl")
-    Files.writeString(wrongInput, wrongText)
-    val wrongResult = ExactIdentifierJoinJob.run(
-      spec.copy(input = new Path(wrongInput.toUri), inputFingerprint = IdHash.textHash(wrongText)),
-      conf
+    assertEquals(
+      Set(candidate.leftId, candidate.rightId),
+      Set(left.authors.head.mentionId, right.authors.head.mentionId)
     )
-    assertEquals(sortedPartLines(Paths.get(wrongResult.jobDir.toUri).resolve("matches")).size, 0)
+    val deferred = records[ExactIdentifierKey](subject, "deferred")
+    assertEquals(deferred.map(_.subjectId), Vector(poisoned.authors.head.mentionId))
+    assertEquals(deferred.head.provenance.sourceRecordIds, Vector("journals/x/1"))
+    assertEquals(records[RejectRecord](subject, "rejects").size, 1)
+    val counters = ujson.read(Files.readString(subject.resolve("_counters.json")))
+    assertEquals(counters("INPUT_RECORDS").num, 8.0)
+    assertEquals(counters("ACCEPTED_RECORDS").num, 7.0)
+    assertEquals(counters("REJECTED_RECORDS").num, 1.0)
+    assertEquals(counters("DEFERRED_MENTION_ASSERTIONS").num, 1.0)
+    assertEquals(counters("VERIFIED_MENTION_ASSERTIONS").num, 2.0)
+    val manifest = Wire
+      .readValidated[RunManifest](Files.readString(subject.resolve("_run-manifest.json")))
+      .fold(e => fail(e.message), identity)
+    assertEquals(manifest.inputRunIds.toSet, Set(index.runId, upstream))
+    assertEquals(manifest.inputSnapshotIds, Vector("snapshot:dblp:sample"))
+    assertEquals(manifest.parameters("authorWorkFingerprint"), IdHash.textHash(text))
+    assertEquals(manifest.parameters("authorWorkInventoryVersion"), "1")
+
+    val baseSpec = LinkJobSupport.parse(args)
+    val lineage = Vector(upstream -> "snapshot:dblp:sample")
+    val selection = ExactIdentifierJoinJob.AuthorWorks(
+      Vector(new Path(works.toUri)),
+      IdHash.textHash(text),
+      lineage
+    )
+    val replay = ExactIdentifierJoinJob.run(baseSpec, localConf(dir), Some(selection))
+    assert(replay.skipped)
+    assertEquals(Paths.get(replay.jobDir.toUri), joined)
+
+    val subsetFile = dir.resolve("subset.jsonl")
+    val subsetText = Wire.write(left) + "\n"
+    Files.writeString(subsetFile, subsetText)
+    val subset = selection.copy(
+      inputs = Vector(new Path(subsetFile.toUri)),
+      fingerprint = IdHash.textHash(subsetText)
+    )
+    val inheritedConf = localConf(dir)
+    inheritedConf.set(
+      MultipleInputs.DIR_FORMATS,
+      s"${new Path(works.toUri)};${classOf[TextInputFormat].getName}"
+    )
+    inheritedConf.set(
+      MultipleInputs.DIR_MAPPERS,
+      s"${new Path(works.toUri)};${classOf[ExactIdentifierJoinJob.AuthorWorkMapper].getName}"
+    )
+    val result = ExactIdentifierJoinJob.run(baseSpec, inheritedConf, Some(subset))
+    assertNotEquals(result.runId, replay.runId)
+    assertEquals(
+      records[MatchCandidate](Paths.get(result.jobDir.toUri), "matches").map(_.kind),
+      Vector(CandidateKind.Work)
+    )
+
+    val parts = Files.createDirectory(dir.resolve("author-works"))
+    def writePart(name: String, work: WorkRecord) =
+      val path = parts.resolve(name)
+      Using.resource(new java.util.zip.GZIPOutputStream(Files.newOutputStream(path))) { stream =>
+        stream.write((Wire.write(work) + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8))
+      }
+      path
+    val partA = writePart("part-a.gz", left)
+    val partB = writePart("part-b.gz", right)
+    val fingerprint = IdHash.textHash(
+      Vector(partA, partB)
+        .map(p =>
+          p.getFileName.toString + ":" + java.util.HexFormat
+            .of()
+            .formatHex(
+              java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(p))
+            )
+        )
+        .mkString("\n")
+    )
+    val directory = new Path(parts.toUri)
+    val part = new Path(partA.toUri)
+    val unique = selection.copy(inputs = Vector(directory), fingerprint = fingerprint)
+    val overlap = unique.copy(inputs = Vector(directory, part))
+    val controlSpec = baseSpec.copy(maxBlockSize = 2)
+    val control = ExactIdentifierJoinJob.run(controlSpec, localConf(dir), Some(unique))
+    val controlMatches = Paths.get(control.jobDir.toUri).resolve("matches")
+    assertEquals(records[MatchCandidate](controlMatches.getParent, "matches").size, 2)
+    val freshOut = dir.resolve("fresh")
+    val freshSpec = controlSpec.copy(outputBase = new Path(freshOut.toUri))
+    val warmAttempt = Try(ExactIdentifierJoinJob.run(controlSpec, localConf(dir), Some(overlap)))
+    val freshAttempt = Try(ExactIdentifierJoinJob.run(freshSpec, localConf(dir), Some(overlap)))
+    def outcome(attempt: Try[LinkJobSupport.Result]) = attempt.fold(
+      e => e.getMessage,
+      r =>
+        s"skipped=${r.skipped}, matches=${records[MatchCandidate](Paths.get(r.jobDir.toUri), "matches").size}"
+    )
+    def assertOverlap(attempt: Try[LinkJobSupport.Result], observed: => String): Unit =
+      assert(
+        attempt.failed.toOption.exists(e =>
+          e.isInstanceOf[IllegalArgumentException] && e.getMessage.contains(
+            "overlapping J04 inputs"
+          )
+        ),
+        observed
+      )
+    val observed = s"fresh: ${outcome(freshAttempt)}; warm: ${outcome(warmAttempt)}"
+    assertOverlap(freshAttempt, observed)
+    assertOverlap(warmAttempt, observed)
+    assert(!Files.exists(freshOut))
+    val directoryAlias = Files.createSymbolicLink(dir.resolve("alias-works"), parts)
+    val hardLink = Files.createLink(dir.resolve("duplicate-a.gz"), partA)
+    val pattern = new Path(directory, "part-*.gz")
+    Vector(pattern, new Path(directoryAlias.toUri), new Path(hardLink.toUri), indexDir).foreach {
+      ambiguous =>
+        val attempt = Try(
+          ExactIdentifierJoinJob.run(
+            controlSpec,
+            localConf(dir),
+            Some(unique.copy(inputs = Vector(directory, ambiguous)))
+          )
+        )
+        assertOverlap(attempt, s"$ambiguous: ${outcome(attempt)}")
+    }
+    val replayByPart = ExactIdentifierJoinJob.run(
+      controlSpec,
+      localConf(dir),
+      Some(unique.copy(inputs = Vector(new Path(partB.toUri), part)))
+    )
+    assert(replayByPart.skipped)
+    assertEquals(replayByPart.runId, control.runId)
+    val disjoint = ExactIdentifierJoinJob.run(
+      freshSpec,
+      localConf(dir),
+      Some(unique.copy(inputs = Vector(new Path(partB.toUri), new Path(directory, "part-[a].gz"))))
+    )
+    assertEquals(disjoint.runId, control.runId)
+    assertEquals(
+      sortedPartLines(Paths.get(disjoint.jobDir.toUri).resolve("matches")),
+      sortedPartLines(controlMatches)
+    )
   }
 
   test("local exact join isolates conflicts and emits valid exact candidates") {

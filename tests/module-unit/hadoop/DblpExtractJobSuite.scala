@@ -73,18 +73,23 @@ class DblpExtractJobSuite extends munit.FunSuite:
     assert(error.getMessage.contains("compressed DBLP input is not supported"))
   }
 
-  test("P04-B12 rejects gzip bytes under an XML filename".ignore) {
+  test("J01 refuses gzip bytes under an XML filename before publishing results") {
     val in = tempDir("j01-aliased-gzip")
+    val out = tempDir("alias-out")
     val stream = new java.util.zip.GZIPOutputStream(Files.newOutputStream(in.resolve("dblp.xml")))
     try
       stream.write(
-        "<dblp><article key=\"a/b/1\"><title>T</title></article></dblp>"
+        "<dblp><article key=\"a/b/10\"><title>Example</title></article></dblp>"
           .getBytes("UTF-8")
       )
     finally stream.close()
-    intercept[IllegalArgumentException] {
-      run(spec(in, tempDir("alias-out")), tempDir("alias-work"))
+    val error = intercept[IllegalArgumentException] {
+      run(spec(in, out), tempDir("alias-work"))
     }
+    assert(error.getMessage.contains("compressed DBLP input is not supported"))
+    val results = Files.list(out)
+    try assertEquals(results.count(), 0L)
+    finally results.close()
   }
 
   test("J01 on the sample: counters explain all 25 input records") {
