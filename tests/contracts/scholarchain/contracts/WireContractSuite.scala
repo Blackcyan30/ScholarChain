@@ -4,9 +4,10 @@ import scholarchain.contracts.ContractSupport.*
 import scholarchain.core.model.*
 import scholarchain.core.wire.{RecordCodec, Wire, WireError}
 
-/** Frozen v1 wire examples (MODULE.md "Schema versions"): one JSON document per record family,
-  * written from the documented field names, envelope and ID formulas. Each must decode, re-encode
-  * structurally equal, keep the documented key order and validate.
+/** Frozen wire examples (MODULE.md "Schema versions"): one JSON document per record family at its
+  * current schema version, written from the documented field names, envelope and ID formulas. Each
+  * must decode, re-encode structurally equal, keep the documented key order and validate.
+  * PublicationTeam and CoauthorPairCandidate are at v2 (P04-T6a); their v1 files stay as history.
   */
 class WireContractSuite extends munit.FunSuite {
 
@@ -16,11 +17,22 @@ class WireContractSuite extends munit.FunSuite {
   }
 
   families.foreach { fam =>
-    test(s"${fam.name}: the codec names the record type and schema version 1") {
+    test(s"${fam.name}: the codec names the record type and schema version ${fam.version}") {
       assertEquals(fam.codec.recordType, fam.name)
-      assertEquals(fam.codec.schemaVersion, 1)
-      assertEquals(fam.codec.supportedVersions, Set(1))
-      assertEquals(fam.codec.supportedVersions, RecordCodec.V1)
+      assertEquals(fam.codec.schemaVersion, fam.version)
+      assertEquals(fam.codec.supportedVersions, Set(fam.version))
+      val documented = if (fam.version == 2) RecordCodec.V2 else RecordCodec.V1
+      assertEquals(fam.codec.supportedVersions, documented)
+    }
+
+    test(s"${fam.name}: the frozen example file carries schema version ${fam.version}") {
+      assert(resourceExists(wirePath(fam.name, fam.version)), wirePath(fam.name, fam.version))
+      val json = ujson.read(wireText(fam.name))
+      assertEquals(json(Wire.RecordTypeField), ujson.Str(fam.name))
+      assertEquals(json(Wire.SchemaVersionField), ujson.Num(fam.version))
+      // No file for a version newer than the current one may sit next to it.
+      val newer = wirePath(fam.name, fam.version + 1)
+      assert(!resourceExists(newer), s"$newer exists but ${fam.name} is at v${fam.version}")
     }
 
     test(s"${fam.name}: the frozen example decodes, re-encodes structurally equal, validates") {
@@ -47,13 +59,95 @@ class WireContractSuite extends munit.FunSuite {
       assertEquals(keys.take(2), Vector(Wire.RecordTypeField, Wire.SchemaVersionField))
       assertEquals(keys, original.keys.toVector)
       assertEquals(fam.toJson(record)(Wire.RecordTypeField), ujson.Str(fam.name))
-      assertEquals(fam.toJson(record)(Wire.SchemaVersionField), ujson.Num(1))
+      assertEquals(fam.toJson(record)(Wire.SchemaVersionField), ujson.Num(fam.version))
     }
 
     test(s"${fam.name}: a decode, write, read cycle is a fixed point") {
       val record = fam.fromJson(ujson.read(wireText(fam.name))).toOption.get
       val again = fam.read(fam.write(record))
       assertEquals(again, Right(record))
+    }
+  }
+
+  // Schema v2 records (P04-T6a) -------------------------------------------------------
+
+  test("PublicationTeam and CoauthorPairCandidate are the only families above v1") {
+    assertEquals(
+      families.filter(_.codec.schemaVersion != 1).map(_.name).toSet,
+      Set("PublicationTeam", "CoauthorPairCandidate")
+    )
+  }
+
+  historyFixtures.foreach { (name, v) =>
+    test(s"$name: the v$v history file is kept and is still a v$v document") {
+      assert(v < schemaVersionOf(name), s"$name v$v is not older than the current version")
+      val json = ujson.read(wireTextAt(name, v))
+      assertEquals(json(Wire.RecordTypeField), ujson.Str(name))
+      assertEquals(json(Wire.SchemaVersionField), ujson.Num(v))
+    }
+  }
+
+  test("CoauthorPairCandidate v2 keeps the documented wire field order") {
+    val keys = Wire.toJson(decoded[CoauthorPairCandidate]("CoauthorPairCandidate")).value.keys
+    assertEquals(
+      keys.toVector,
+      Vector(
+        "recordType",
+        "schemaVersion",
+        "researcherA",
+        "researcherB",
+        "workId",
+        "year",
+        "mentionIdA",
+        "positionA",
+        "mentionIdB",
+        "positionB",
+        "provenance"
+      )
+    )
+  }
+
+  test("PublicationTeam v2 keeps the documented wire field order") {
+    val keys = Wire.toJson(decoded[PublicationTeam]("PublicationTeam")).value.keys
+    assertEquals(
+      keys.toVector,
+      Vector(
+        "recordType",
+        "schemaVersion",
+        "workId",
+        "year",
+        "researcherIds",
+        "mentionIds",
+        "positions",
+        "teamSize",
+        "provenance"
+      )
+    )
+  }
+
+  test("the frozen v2 mention IDs recompute from the documented mention formula") {
+    // MODULE.md: mention = H("scholarchain/mention/v1", [sourceType, sourceRecordId, position]).
+    val team = decoded[PublicationTeam]("PublicationTeam")
+    val key = team.workId.stripPrefix("work:dblp:")
+    team.mentionIds.zip(team.positions).foreach { (m, p) =>
+      assertEquals(m, "mention:" + h("scholarchain/mention/v1", Seq("DBLP", key, p.toString)))
+    }
+    assertEquals(team.mentionIds, Vector(expectedId("mention0"), expectedId("mention1")))
+  }
+
+  test("the frozen pair's mention and position follow each researcher of the frozen team") {
+    val team = decoded[PublicationTeam]("PublicationTeam")
+    val pair = decoded[CoauthorPairCandidate]("CoauthorPairCandidate")
+    assertEquals(pair.workId, team.workId)
+    assertEquals(pair.year, team.year)
+    Seq(
+      (pair.researcherA, pair.mentionIdA, pair.positionA),
+      (pair.researcherB, pair.mentionIdB, pair.positionB)
+    ).foreach { (r, m, p) =>
+      val i = team.researcherIds.indexOf(r)
+      assert(i >= 0, s"$r is not on the team")
+      assertEquals(m, team.mentionIds(i), s"mention of $r")
+      assertEquals(p, team.positions(i), s"position of $r")
     }
   }
 

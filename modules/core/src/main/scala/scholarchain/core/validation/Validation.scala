@@ -126,6 +126,7 @@ object Validator:
   private def isOpenAlexAuthor(s: String) =
     ExternalIds.isOpenAlex(s, Set(ExternalIds.OpenAlexAuthor))
   private val CountryCode = "^[A-Z]{2}$".r
+  private val FeatureName = "^[a-z][A-Za-z0-9]*$".r
 
   given provenance: Validator[Provenance] = validator { (p, c) =>
     c.check(p.sourceRecordIds.nonEmpty, "sourceRecordIds", Rule.MissingProvenance, "is empty")
@@ -257,6 +258,29 @@ object Validator:
       Rule.Consistency,
       s"must equal the number of researcherIds (${t.researcherIds.size})"
     )
+    c.ids("mentionIds", t.mentionIds, StableIds.isMentionId, "mention ID")
+    c.distinct("mentionIds", t.mentionIds)
+    c.check(
+      t.mentionIds.size == t.researcherIds.size,
+      "mentionIds",
+      Rule.Consistency,
+      s"must align with researcherIds (${t.researcherIds.size} entries)"
+    )
+    c.check(
+      t.positions.size == t.researcherIds.size,
+      "positions",
+      Rule.Consistency,
+      s"must align with researcherIds (${t.researcherIds.size} entries)"
+    )
+    t.positions.zipWithIndex.foreach((p, i) =>
+      c.check(p >= 0, s"positions[$i]", Rule.Range, "must be >= 0")
+    )
+    c.check(
+      t.positions.zip(t.positions.drop(1)).forall((a, b) => a < b),
+      "positions",
+      Rule.Consistency,
+      "must strictly ascend (author order)"
+    )
     c.nested("provenance", provenance.validate(t.provenance))
   }
 
@@ -265,6 +289,22 @@ object Validator:
     c.id("researcherB", p.researcherB, StableIds.isResearcherId, "researcher ID")
     c.pair("researcherA", p.researcherA, p.researcherB)
     c.id("workId", p.workId, StableIds.isWorkId, "work ID")
+    c.id("mentionIdA", p.mentionIdA, StableIds.isMentionId, "mention ID")
+    c.id("mentionIdB", p.mentionIdB, StableIds.isMentionId, "mention ID")
+    c.check(p.positionA >= 0, "positionA", Rule.Range, "must be >= 0")
+    c.check(p.positionB >= 0, "positionB", Rule.Range, "must be >= 0")
+    c.check(
+      p.mentionIdA != p.mentionIdB,
+      "mentionIdB",
+      Rule.Consistency,
+      "must differ from mentionIdA"
+    )
+    c.check(
+      p.positionA != p.positionB,
+      "positionB",
+      Rule.Consistency,
+      "must differ from positionA (both mentions are on one work)"
+    )
     c.nested("provenance", provenance.validate(p.provenance))
   }
 
@@ -578,6 +618,89 @@ object Validator:
     if r.abstained then
       c.check(r.uncertainty.isDefined, "uncertainty", Rule.Required, "an abstention explains why")
     c.nested("provenance", provenance.validate(r.provenance))
+  }
+
+  given matchCandidate: Validator[MatchCandidate] = validator { (m, c) =>
+    val validId: String => Boolean =
+      if m.kind == CandidateKind.Researcher then StableIds.isMentionId else StableIds.isWorkId
+    val what = if m.kind == CandidateKind.Researcher then "mention ID" else "work ID"
+    c.id("candidateId", m.candidateId, StableIds.isMatchCandidateId, "match candidate ID")
+    c.id("leftId", m.leftId, validId, what)
+    c.id("rightId", m.rightId, validId, what)
+    c.pair("leftId", m.leftId, m.rightId)
+    c.notBlank("leftSourceRecordId", m.leftSourceRecordId)
+    c.notBlank("rightSourceRecordId", m.rightSourceRecordId)
+    c.notBlank("blockKey", m.blockKey)
+    m.features.zipWithIndex.foreach((f, i) =>
+      c.check(
+        FeatureName.matches(f.name),
+        s"features[$i].name",
+        Rule.MalformedId,
+        s"'${f.name}' must match ^[a-z][A-Za-z0-9]*$$"
+      )
+      c.finite(s"features[$i].value", f.value)
+    )
+    c.check(
+      m.features.map(_.name).sliding(2).forall(w => w.size < 2 || w(0).compareTo(w(1)) < 0),
+      "features",
+      Rule.Consistency,
+      "must be strictly ascending by name, no duplicates"
+    )
+    c.check(
+      m.provenance.policyVersion.exists(_.trim.nonEmpty),
+      "provenance.policyVersion",
+      Rule.MissingProvenance,
+      "a match candidate needs its policy version"
+    )
+    c.check(
+      m.provenance.sourceRecordIds == Vector(m.leftId, m.rightId),
+      "provenance.sourceRecordIds",
+      Rule.Consistency,
+      "must be [leftId, rightId]"
+    )
+    c.nested("provenance", provenance.validate(m.provenance))
+    m.provenance.policyVersion.filter(_.trim.nonEmpty).foreach { pv =>
+      if m.leftId != m.rightId && m.blockKey.nonEmpty && validId(m.leftId) && validId(m.rightId)
+      then
+        val expected = StableIds.matchCandidateId(m.kind, m.leftId, m.rightId, m.blockKey, pv)
+        c.check(m.candidateId == expected, "candidateId", Rule.IdMismatch, s"expected $expected")
+    }
+  }
+
+  given exactIdentifierKey: Validator[ExactIdentifierKey] = validator { (k, c) =>
+    val valid: String => Boolean = k.idType match
+      case ExactIdType.Doi            => ExternalIds.isDoi
+      case ExactIdType.Arxiv          => ExternalIds.isArxiv
+      case ExactIdType.OpenAlexWork   => ExternalIds.isOpenAlex(_, Set(ExternalIds.OpenAlexWork))
+      case ExactIdType.S2Paper        => ExternalIds.isS2PaperId
+      case ExactIdType.Orcid          => ExternalIds.isOrcid
+      case ExactIdType.OpenAlexAuthor => isOpenAlexAuthor
+      case ExactIdType.S2Author       => ExternalIds.isS2AuthorId
+      case ExactIdType.DblpPerson     => ExternalIds.isDblpPersonKey
+    c.id("idValue", k.idValue, valid, s"${k.idType.wire} value")
+    if k.idType.subjectIsWork then c.id("subjectId", k.subjectId, StableIds.isWorkId, "work ID")
+    else c.id("subjectId", k.subjectId, StableIds.isMentionId, "mention ID")
+    c.nested("provenance", provenance.validate(k.provenance))
+  }
+
+  given rejectRecord: Validator[RejectRecord] = validator { (r, c) =>
+    c.id("rejectId", r.rejectId, StableIds.isRejectId, "reject ID")
+    c.notBlank("stage", r.stage)
+    c.notBlank("inputLocation", r.inputLocation)
+    c.notBlank("detail", r.detail)
+    r.rawExcerpt.foreach(x =>
+      c.check(x.length <= 1000, "rawExcerpt", Rule.Range, "at most 1000 characters")
+    )
+    c.nested("provenance", provenance.validate(r.provenance))
+    if r.stage.nonEmpty && r.inputLocation.nonEmpty && StableIds.isRunId(r.provenance.runId) then
+      val expected = StableIds.rejectId(
+        r.stage,
+        r.provenance.sourceType,
+        r.inputLocation,
+        r.reason,
+        r.provenance.runId
+      )
+      c.check(r.rejectId == expected, "rejectId", Rule.IdMismatch, s"expected $expected")
   }
 
   given runManifest: Validator[RunManifest] = validator { (m, c) =>

@@ -1,0 +1,21 @@
+{
+  "recordType": "CoauthorPairCandidate",
+  "schemaVersion": 3,
+  "researcherA": "researcher:orcid:0000-0002-1825-0097",
+  "researcherB": "researcher:sc1:780ed6f4b0f3df6b9390e18ed5f98b4a",
+  "workId": "work:dblp:conf/example/DoeR19",
+  "year": 2019,
+  "mentionIdA": "mention:4693acc9ea2ae0ff3ee3016c57851853",
+  "positionA": 0,
+  "mentionIdB": "mention:d1825ca15076170f1c93c253e4521eda",
+  "positionB": 3,
+  "teamSize": 2,
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": ["conf/example/DoeR19"],
+    "snapshotId": "snapshot:dblp:2026-01-01",
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "pairs-v1",
+    "promptVersion": null
+  }
+}

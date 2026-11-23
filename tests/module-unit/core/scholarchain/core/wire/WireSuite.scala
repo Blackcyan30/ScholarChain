@@ -18,14 +18,77 @@ class WireSuite extends FunSuite:
   private def roundTrip[T](s: Sample[T]): Unit =
     assertEquals(s.decode(ujson.read(ujson.write(s.json))), Right(s.record), s.recordType)
 
-  test("every record type has a codec at schema version 1 and a valid fixture") {
-    assertEquals(Samples.all.size, 21)
-    assertEquals(Samples.all.map(_.recordType).distinct.size, 21)
+  // CoauthorPairCandidate is at schema version 2 (P04-T6a); every other record is at 1.
+  private def expectedVersion(s: Sample[?]): Int =
+    if Set("CoauthorPairCandidate", "PublicationTeam")(s.recordType) then 2 else 1
+
+  test("every record type has a codec at its schema version and a valid fixture") {
+    assertEquals(Samples.all.size, 24)
+    assertEquals(Samples.all.map(_.recordType).distinct.size, 24)
     Samples.all.foreach { s =>
-      assertEquals(s.codec.schemaVersion, 1, s.recordType)
-      assertEquals(s.codec.supportedVersions, Set(1), s.recordType)
+      assertEquals(s.codec.schemaVersion, expectedVersion(s), s.recordType)
+      assertEquals(s.codec.supportedVersions, Set(expectedVersion(s)), s.recordType)
       assertEquals(s.errors, Vector.empty, s.recordType)
     }
+  }
+
+  test("CoauthorPairCandidate: the frozen v1 example is refused, v2 is the only version read") {
+    import RecordCodec.given
+    val in = getClass.getClassLoader.getResourceAsStream("wire/CoauthorPairCandidate.v1.json")
+    assert(in != null, "the v1 example is kept as history")
+    val v1 = try ujson.read(Source.fromInputStream(in, "UTF-8").mkString)
+    finally in.close()
+    assertEquals(
+      Wire.fromJson[CoauthorPairCandidate](v1),
+      Left(WireError.UnsupportedSchemaVersion("CoauthorPairCandidate", 1, Set(2)))
+    )
+    val v2 = Wire.toJson(Fixtures.pairCandidate)
+    assertEquals(v2("schemaVersion").num.toInt, 2)
+    assertEquals(
+      v2.obj.keys.toVector,
+      Vector(
+        "recordType",
+        "schemaVersion",
+        "researcherA",
+        "researcherB",
+        "workId",
+        "year",
+        "mentionIdA",
+        "positionA",
+        "mentionIdB",
+        "positionB",
+        "provenance"
+      )
+    )
+    val noPos = ujson.copy(v2)
+    noPos.obj.remove("positionA")
+    assert(Wire.fromJson[CoauthorPairCandidate](noPos).isLeft, "a v2 pair needs its positions")
+  }
+
+  test("PublicationTeam: the frozen v1 example is refused, v2 carries typed mentions") {
+    import RecordCodec.given
+    val in = getClass.getClassLoader.getResourceAsStream("wire/PublicationTeam.v1.json")
+    assert(in != null, "the v1 example is kept as history")
+    val v1 = try ujson.read(Source.fromInputStream(in, "UTF-8").mkString)
+    finally in.close()
+    assertEquals(
+      Wire.fromJson[PublicationTeam](v1),
+      Left(WireError.UnsupportedSchemaVersion("PublicationTeam", 1, Set(2)))
+    )
+    assertEquals(
+      Wire.toJson(Fixtures.team).obj.keys.toVector,
+      Vector(
+        "recordType",
+        "schemaVersion",
+        "workId",
+        "year",
+        "researcherIds",
+        "mentionIds",
+        "positions",
+        "teamSize",
+        "provenance"
+      )
+    )
   }
 
   test("serialization round trip for every record type") {

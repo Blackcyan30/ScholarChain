@@ -1,6 +1,14 @@
 package scholarchain.core.ids
 
-import scholarchain.core.model.{DocumentType, EdgeClass, EvidenceType, NodeClass, SourceType}
+import scholarchain.core.model.{
+  CandidateKind,
+  DocumentType,
+  EdgeClass,
+  EvidenceType,
+  NodeClass,
+  RejectReason,
+  SourceType
+}
 
 /** Stable, deterministic, timestamp-independent identifiers.
   *
@@ -29,10 +37,12 @@ object StableIds:
   val Claim = "claim"
   val Query = "query"
   val Run = "run"
+  val Candidate = "candidate"
+  val Reject = "reject"
 
   /** Kinds whose rest is exactly 32 lowercase hex characters. */
   val HashedKinds: Set[String] =
-    Set(Mention, Coauthor, Chunk, Edge, Evidence, Bundle, Claim, Query, Run)
+    Set(Mention, Coauthor, Chunk, Edge, Evidence, Bundle, Claim, Query, Run, Candidate, Reject)
 
   /** Namespace of versioned ScholarChain identity IDs (scheme version 1). */
   val ScholarChainNamespace = "sc1"
@@ -379,6 +389,49 @@ object StableIds:
         (parameters.size.toString +: params)
     )
 
+  // Match candidate and reject -------------------------------------------------------------------
+
+  /** Match candidate ID: `candidate:` + digest("scholarchain/match-candidate/v1", [kind wire name,
+    * leftId, rightId, blockKey, policyVersion]) with (leftId, rightId) the canonical pair; the
+    * arguments may come in either order. The block key is part of the ID, so one pair found in two
+    * blocks is two candidates that share (leftId, rightId); consolidating them is phase 5 work.
+    */
+  def matchCandidateId(
+      kind: CandidateKind,
+      idX: String,
+      idY: String,
+      blockKey: String,
+      policyVersion: String
+  ): String =
+    nonEmpty("blockKey", blockKey)
+    nonEmpty("policyVersion", policyVersion)
+    val (l, r) = canonicalPair(idX, idY)
+    hashed(
+      Candidate,
+      "scholarchain/match-candidate/v1",
+      Seq(kind.wire, l, r, blockKey, policyVersion)
+    )
+
+  /** Reject ID: `reject:` + digest("scholarchain/reject/v1", [stage, source type wire name,
+    * inputLocation, reason wire name, runId]). Deterministic: a rerun of the same run ID over the
+    * same input rejects the same record under the same ID.
+    */
+  def rejectId(
+      stage: String,
+      sourceType: SourceType,
+      inputLocation: String,
+      reason: RejectReason,
+      runId: String
+  ): String =
+    nonEmpty("stage", stage)
+    nonEmpty("inputLocation", inputLocation)
+    nonEmpty("runId", runId)
+    hashed(
+      Reject,
+      "scholarchain/reject/v1",
+      Seq(stage, sourceType.wire, inputLocation, reason.wire, runId)
+    )
+
   // Recognizers ---------------------------------------------------------------------------------
 
   /** Splits `<kind>:<rest>` at the first colon. */
@@ -441,6 +494,8 @@ object StableIds:
   def isClaimId(id: String): Boolean = isHashed(id, Claim)
   def isQueryId(id: String): Boolean = isHashed(id, Query)
   def isRunId(id: String): Boolean = isHashed(id, Run)
+  def isMatchCandidateId(id: String): Boolean = isHashed(id, Candidate)
+  def isRejectId(id: String): Boolean = isHashed(id, Reject)
 
   /** True for an ID of the given node class. */
   def isNodeIdOf(nodeClass: NodeClass, id: String): Boolean = nodeClass match
@@ -460,4 +515,5 @@ object StableIds:
   /** True for any well-formed stable ID of any kind. */
   def isStableId(id: String): Boolean =
     isNodeId(id) || isCoauthorEdgeId(id) || isGraphEdgeId(id) || isEvidenceId(id) ||
-      isBundleId(id) || isClaimId(id) || isQueryId(id) || isRunId(id)
+      isBundleId(id) || isClaimId(id) || isQueryId(id) || isRunId(id) || isMatchCandidateId(id) ||
+      isRejectId(id)

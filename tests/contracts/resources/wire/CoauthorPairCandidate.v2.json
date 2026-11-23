@@ -1,0 +1,22 @@
+{
+  "recordType": "CoauthorPairCandidate",
+  "schemaVersion": 2,
+  "researcherA": "researcher:orcid:0000-0002-1825-0097",
+  "researcherB": "researcher:sc1:7bfab329674d07185579e84ac2dcacbc",
+  "workId": "work:dblp:conf/kdd/SmithJ19",
+  "year": 2019,
+  "mentionIdA": "mention:a3a3da103257511ef9c565be30b5cd48",
+  "positionA": 0,
+  "mentionIdB": "mention:c5abaab6e4490b0561a847df07ca3b1c",
+  "positionB": 1,
+  "provenance": {
+    "sourceType": "DBLP",
+    "sourceRecordIds": [
+      "work:dblp:conf/kdd/SmithJ19"
+    ],
+    "snapshotId": "snapshot:dblp:2024-06-01",
+    "runId": "run:535233386a6df95447b5b963f725c981",
+    "policyVersion": "coauthor-pair-expansion-v1",
+    "promptVersion": null
+  }
+}

@@ -104,21 +104,35 @@ final case class AuthorshipRecord(
 ) derives ReadWriter
 
 /** The distinct resolved researchers of one work, in author order. teamSize == researcherIds.size.
+  * Schema v2 (v1 kept mention IDs and positions only in provenance). mentionIds and positions are
+  * parallel to researcherIds: element i is the first mention of researcherIds(i) on the work and
+  * its zero based AuthorMention.position; positions strictly ascend (author order).
   */
 final case class PublicationTeam(
     workId: String,
     year: Option[Int],
     researcherIds: Vector[String],
+    mentionIds: Vector[String],
+    positions: Vector[Int],
     teamSize: Int,
     provenance: Provenance
 ) derives ReadWriter
 
-/** One coauthorship occurrence: two distinct researchers on one work, canonical pair order. */
+/** One coauthorship occurrence: two distinct researchers on one work, canonical pair order
+  * (researcherA < researcherB). Schema v2 (v1 had no mention or position). mentionIdA and positionA
+  * are the author mention of researcherA on the work, likewise B; they follow their researcher when
+  * the pair is ordered, never the author order. The two mentions are distinct and, being on one
+  * work, so are the positions (zero based, as AuthorMention.position).
+  */
 final case class CoauthorPairCandidate(
     researcherA: String,
     researcherB: String,
     workId: String,
     year: Option[Int],
+    mentionIdA: String,
+    positionA: Int,
+    mentionIdB: String,
+    positionB: Int,
     provenance: Provenance
 ) derives ReadWriter
 

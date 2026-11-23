@@ -1,0 +1,73 @@
+# Group 4C inbox archive inventory
+
+Each listed basename moved unchanged from `docs/agent-runs/inbox/` to
+`docs/agent-runs/phase-04/`.
+The same basename identifies the source and destination paths.
+
+- `20261122T103000Z-documentation-engineer-P04-M4A.md`
+- `20261122T110314Z-documentation-engineer-P04-T0b.md`
+- `20261122T110335Z-hadoop-engineer-P04-T7.md`
+- `20261122T110658Z-domain-engineer-P04-T7a-api.md`
+- `20261122T110658Z-domain-engineer-P04-T7a.md`
+- `20261122T110753Z-domain-engineer-P04-T7a-addendum.md`
+- `20261122T111056Z-hadoop-engineer-P04-T7-contract-gap.md`
+- `20261122T111056Z-hadoop-engineer-P04-T7.md`
+- `20261122T111148Z-domain-engineer-P04-T7a-R1-addendum.md`
+- `20261122T111219Z-hadoop-engineer-P04-T7-addendum.md`
+- `20261122T111426Z-domain-engineer-P04-T7b.md`
+- `20261122T111500Z-documentation-engineer-P04-M4B.md`
+- `20261122T111819Z-hadoop-engineer-P04-T7-implementation.md`
+- `20261122T111908Z-domain-engineer-P04-T10a-core.md`
+- `20261122T111953Z-hadoop-engineer-P04-T7e.md`
+- `20261122T112023Z-domain-engineer-P04-T10a-core-addendum.md`
+- `20261122T112034Z-hadoop-engineer-P04-T7e-addendum.md`
+- `20261122T112113Z-hadoop-engineer-P04-T7d.md`
+- `20261122T112156Z-hadoop-engineer-P04-T7d-addendum.md`
+- `20261122T112223Z-hadoop-engineer-P04-T7c.md`
+- `20261122T112240Z-hadoop-engineer-P04-T7e.md`
+- `20261122T112421Z-hadoop-engineer-P04-T7e-addendum.md`
+- `20261122T112437Z-hadoop-engineer-P04-T7c-addendum.md`
+- `20261122T112559Z-documentation-engineer-P04-MD5.md`
+- `20261122T112822Z-documentation-engineer-P04-review-filing.md`
+- `20261122T113044Z-domain-engineer-P04-T7.md`
+- `20261122T113348Z-hadoop-engineer-P04-T7-samples.md`
+- `20261122T113348Z-hadoop-engineer-P04-T7.md`
+- `20261122T113701Z-documentation-engineer-P04-T7.md`
+- `20261122T113825Z-hadoop-engineer-P04-T7-samples.md`
+- `20261122T113825Z-hadoop-engineer-P04-T7.md`
+- `20261122T114222Z-documentation-engineer-P04-T7.md`
+- `20261122T114351Z-hadoop-engineer-P04-T7.md`
+- `20261122T114710Z-documentation-engineer-P04-T7.md`
+- `20261122T114831Z-hadoop-engineer-P04-T7.md`
+- `20261122T115134Z-documentation-engineer-P04-T7.md`
+- `20261122T115209Z-documentation-engineer-P04-T7-addendum.md`
+- `20261122T115400Z-hadoop-engineer-P04-T10a.md`
+- `20261122T120201Z-domain-engineer-P04-T8-T9-api.md`
+- `20261122T120201Z-domain-engineer-P04-T8-T9.md`
+- `20261122T120401Z-domain-engineer-P04-T8-T9-addendum.md`
+- `20261122T120401Z-domain-engineer-P04-T8-T9-api.md`
+- `20261122T120727Z-documentation-engineer-P04-T8-T9.md`
+- `20261122T120952Z-domain-engineer-P04-T8-T9-api.md`
+- `20261122T120952Z-domain-engineer-P04-T8-T9.md`
+- `20261122T121300Z-documentation-engineer-P04-T8-T9.md`
+- `20261122T121405Z-documentation-engineer-P04-T8-T9-addendum.md`
+- `20261122T121619Z-hadoop-engineer-P04-T8-T9.md`
+- `20261122T122841Z-hadoop-engineer-P04-T8-T9-evidence.md`
+- `20261122T122841Z-hadoop-engineer-P04-T8-T9.md`
+- `20261122T123400Z-documentation-engineer-P04-T8-T9.md`
+- `20261122T123946Z-hadoop-engineer-P04-T8-T9-evidence.md`
+- `20261122T123946Z-hadoop-engineer-P04-T8-T9.md`
+- `20261122T124126Z-hadoop-engineer-P04-T8-T9-addendum.md`
+- `20261122T124510Z-documentation-engineer-P04-T8-T9.md`
+- `20261122T124905Z-hadoop-engineer-P04-T8-T9.md`
+- `20261122T125741Z-hadoop-engineer-P04-T10-evidence.md`
+- `20261122T125741Z-hadoop-engineer-P04-T10.md`
+- `20261122T130130Z-documentation-engineer-P04-T10.md`
+- `20261122T130517Z-hadoop-engineer-P04-T10.md`
+- `20261122T130903Z-documentation-engineer-P04-T10.md`
+- `20261122T131211Z-hadoop-engineer-P04-T10.md`
+- `20261122T131548Z-documentation-engineer-P04-T10.md`
+- `20261122T131827Z-hadoop-engineer-P04-T10.md`
+- `20261122T132222Z-documentation-engineer-P04-T10.md`
+- `20261122T132625Z-hadoop-engineer-P04-T10.md`
+- `20261122T132745Z-hadoop-engineer-P04-T10-addendum.md`

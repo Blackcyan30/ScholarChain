@@ -139,8 +139,8 @@ datasets:
         8 MiB (compressed) of the release (85,637 records, as printed by prefix_stats.py)."
       functional: "All article, inproceedings, proceedings, book, incollection, phdthesis
         and mastersthesis records of the pinned release, at least the spec's 100,000
-        works; data, www and dblpnote records are excluded from works (dblpnote
-        exclusion is an open parser question, Q-DBLP-4)."
+        works; data and www records are excluded from works by element name, including
+        dblpnote/ and homepages/ keys (resolved in Q-DBLP-4)."
       scale: "The whole pinned release; www person records feed researcher identity."
     update_strategy: "Monthly persistent releases with DOIs (observed 2025-09-01 to
       2026-11-01). Pin one release per run; a new release gets a new snapshot_date prefix
@@ -304,9 +304,10 @@ datasets:
       raw_prefix: "s3://${RAW_BUCKET}/openalex/snapshot_date=2026-10-14/"
       sample_prefix: "s3://${RAW_BUCKET}/samples/openalex/"
     integrity:
-      method: "No checksum is published. Each part is checked against the manifest's
-        content_length on download and its line count against record_count after
-        decompression; manifest.json itself is pinned by the SHA-256 below."
+      method: "No checksum is published. fetch-openalex.sh checks each part's byte size
+        against the manifest's content_length on download; manifest.json itself is pinned by
+        the SHA-256 below. record_count is the publisher's figure and is not verified by any
+        script (no line count is run); a count check belongs to the hadoop ingest job."
       published_checksums: []
       computed_checksums:
         - file: "data/jsonl/manifest.json"
@@ -749,6 +750,11 @@ resolved_questions:
     decision: "Keep the three trimmed ORCID sample records."
     decided_by: human
     decided_on: "2026-11-21"
+  - id: Q-DBLP-4
+    decision: "Parser policy is decided by element name, never by key prefix. Kept as works: article, inproceedings, proceedings, book, incollection, phdthesis, mastersthesis. Rejected as UNSUPPORTED_RECORD_TYPE (counter UNSUPPORTED_RECORDS, with a per-element counter): data, www (homepages/ person pages and dblpnote/ notes), person, and any unknown element. So a record with an ms/ or dblpnote/ key is kept or dropped by its element type. www person records, which would feed dblp_person_key, are not read by J01; a later task that needs them must add a reader for www with homepages/ keys."
+    evidence: "J01 job test on the sample: 15 inproceedings, 8 proceedings and 1 incollection kept, 1 data record rejected (24 kept). The sample holds no www and no ms/ or dblpnote/ record, so that part is by policy and the manifest text, not observed in a run."
+    decided_by: hadoop-engineer
+    decided_on: "2026-11-22"
 
 local_disk_policy:
   rule: "The full and bounded corpora never land on the human's Mac (about 2 GB free). --full needs --dest s3://${RAW_BUCKET}/... and runs only in a cloud job (SCHOLARCHAIN_CLOUD_JOB=1); any local or foreign destination is refused."
@@ -773,14 +779,6 @@ unresolved_questions:
       dblp.org person pages answer scripts with a bot challenge. Confirm the homepages/ key
       form from a full download before core relies on it."
     escalate_to: dataset-engineer
-  - id: Q-DBLP-4
-    dataset: dblp
-    fields: []
-    question: "The DBLP record key rule accepts any two-or-more-segment key, so the 9 keys
-      found by the T5a scan under ms/ and dblpnote/ qualify. Parser policy: keep or drop
-      dblpnote/ records (and ms/ records) from works and the linkage index? The identifier
-      rule does not decide this."
-    escalate_to: hadoop-engineer
   - id: Q-OA-3
     dataset: openalex
     fields: []

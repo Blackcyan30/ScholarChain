@@ -114,7 +114,7 @@ Each decision names its evidence.
 
 ## Decisions, two-track mode (human, 2026-11-22)
 
-Pending ratification of the P04-F1 amendment (`AGENTS.md`, "Two-track mode").
+The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
 - Two tracks run until phase 10, then one orchestrator again.
 - Gates are batched for phases 4 and 5 and for phases 7 and 8 only; one gate a phase
   after that.
@@ -130,8 +130,9 @@ Pending ratification of the P04-F1 amendment (`AGENTS.md`, "Two-track mode").
 
 ### Track 1
 
-- Claude Code, `~/dev/ScholarChain-t1`, branch `track-1`; phases 4 and 5 (one gate),
+- Codex, `~/dev/ScholarChain-t1`, branch `track-1`; phases 4 and 5 (one gate),
   then 6 and 12 (Terraform authored and validated only).
+  The human waived the fixed-harness rule for the 2026-11-22 switch.
 - Owns the Spark and Scala decision and the Python normalizer carried items.
 
 ### Track 2

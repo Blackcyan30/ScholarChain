@@ -42,6 +42,7 @@ class RejectionContractSuite extends munit.FunSuite {
   private val authorship = Family[AuthorshipRecord]("AuthorshipRecord")
   private val matchDecision = Family[MatchDecision]("MatchDecision")
   private val pair = Family[CoauthorPairCandidate]("CoauthorPairCandidate")
+  private val team = Family[PublicationTeam]("PublicationTeam")
   private val edge = Family[CoauthorEdge]("CoauthorEdge")
   private val graphEdge = Family[GraphEdge]("GraphEdge")
   private val metrics = Family[ResearcherMetrics]("ResearcherMetrics")
@@ -147,6 +148,39 @@ class RejectionContractSuite extends munit.FunSuite {
           assertEquals(supported, Set(1))
         case other => fail(describe(other))
       }
+    }
+  }
+
+  // Schema v2 records (P04-T6a): readers accept only v2 ------------------------------
+
+  historyFixtures.foreach { (name, v) =>
+    test(s"$name: the frozen v$v history document is UnsupportedSchemaVersion") {
+      val fam = families.find(_.name == name).get
+      val text = wireTextAt(name, v)
+      Seq(fam.fromJson(ujson.read(text)), fam.read(text), fam.readValidated(text)).foreach {
+        case Left(WireError.UnsupportedSchemaVersion(`name`, `v`, supported)) =>
+          assertEquals(supported, Set(schemaVersionOf(name)))
+        case other => fail(describe(other))
+      }
+    }
+
+    test(s"$name: a v$v body relabelled as v${schemaVersionOf(name)} is a decode error") {
+      val fam = families.find(_.name == name).get
+      val json = ujson.read(wireTextAt(name, v))
+      json(Wire.SchemaVersionField) = schemaVersionOf(name)
+      assertDecodeError(fam.fromJsonValidated(json))
+    }
+  }
+
+  for {
+    name <- Seq("PublicationTeam", "CoauthorPairCandidate")
+    v <- Seq(0, 1, 3, -2, 99)
+  } test(s"$name: schemaVersion $v on a v2 document is UnsupportedSchemaVersion") {
+    val fam = families.find(_.name == name).get
+    fam.fromJson(mutated(name)(_(Wire.SchemaVersionField) = v)) match {
+      case Left(WireError.UnsupportedSchemaVersion(`name`, `v`, supported)) =>
+        assertEquals(supported, Set(2))
+      case other => fail(describe(other))
     }
   }
 
@@ -351,6 +385,222 @@ class RejectionContractSuite extends munit.FunSuite {
     )
     val errs = Validation.errors(affiliated)
     assert(!errs.exists(_.rule == Rule.PairOrder), errs.map(_.render).mkString("; "))
+  }
+
+  // CoauthorPairCandidate v2: typed mention and position per endpoint -----------------
+
+  private val m0 = expectedId("mention0")
+  private val m1 = expectedId("mention1")
+
+  private val badMentionIds =
+    Seq("mention:xyz", "mention:" + "A" * 32, "mention", "", m0 + " ", resA, "work:" + m0.drop(8))
+
+  Seq("mentionIdA", "mentionIdB").foreach { field =>
+    test(s"a malformed CoauthorPairCandidate $field is MalformedId") {
+      badMentionIds.foreach { id =>
+        val r = pair.fromJsonValidated(mutated("CoauthorPairCandidate")(_(field) = id))
+        assert(rulesOf(r).contains(Rule.MalformedId), s"'$id': ${describe(r)}")
+      }
+    }
+  }
+
+  Seq("positionA", "positionB").foreach { field =>
+    test(s"a negative CoauthorPairCandidate $field is Range") {
+      Seq(-1, Int.MinValue).foreach { p =>
+        val r = pair.fromJsonValidated(mutated("CoauthorPairCandidate")(_(field) = p))
+        assert(rulesOf(r).contains(Rule.Range), s"$p: ${describe(r)}")
+      }
+    }
+    test(s"a null, fractional or string CoauthorPairCandidate $field is rejected") {
+      Seq[ujson.Value](ujson.Null, ujson.Num(0.5), ujson.Str("0")).foreach { p =>
+        assertRejected(pair.fromJsonValidated(mutated("CoauthorPairCandidate")(_(field) = p)))
+      }
+    }
+  }
+
+  Seq("mentionIdA", "positionA", "mentionIdB", "positionB").foreach { field =>
+    test(s"a CoauthorPairCandidate without its $field key is a decode error") {
+      assertDecodeError(
+        pair.fromJsonValidated(mutated("CoauthorPairCandidate")(_.value.remove(field)))
+      )
+    }
+  }
+
+  test("a CoauthorPairCandidate whose two mention IDs are equal is Consistency") {
+    Seq(m0, m1).foreach { m =>
+      val r = pair.fromJsonValidated(mutated("CoauthorPairCandidate") { o =>
+        o("mentionIdA") = m; o("mentionIdB") = m
+      })
+      assertRule(r, Rule.Consistency)
+    }
+  }
+
+  test("a CoauthorPairCandidate whose two positions are equal is Consistency") {
+    Seq(0, 1, 7).foreach { p =>
+      val r = pair.fromJsonValidated(mutated("CoauthorPairCandidate") { o =>
+        o("positionA") = p; o("positionB") = p
+      })
+      assertRule(r, Rule.Consistency)
+    }
+  }
+
+  // Mention and position follow their researcher after canonical ordering. Author order
+  // here is (resB at 0, resA at 1), the reverse of the canonical order (resA < resB).
+  private def swappedTeam: PublicationTeam =
+    decoded[PublicationTeam]("PublicationTeam").copy(
+      researcherIds = Vector(resB, resA),
+      mentionIds = Vector(m0, m1),
+      positions = Vector(0, 1)
+    )
+
+  test("a team whose author order is not the canonical researcher order is valid") {
+    assert(resA < resB)
+    assertEquals(Validation.errors(swappedTeam), Vector.empty)
+  }
+
+  test("a pair whose mention and position swapped with its researchers is valid") {
+    // The canonical pair of swappedTeam: resA keeps its own mention m1 at position 1.
+    val p = decoded[CoauthorPairCandidate]("CoauthorPairCandidate").copy(
+      researcherA = resA,
+      mentionIdA = m1,
+      positionA = 1,
+      researcherB = resB,
+      mentionIdB = m0,
+      positionB = 0
+    )
+    assertEquals(Validation.errors(p), Vector.empty)
+    assert(p.positionA > p.positionB)
+    assertEquals(pair.read(pair.write(p)), Right(p))
+  }
+
+  test("a pair left in author order (endpoints not canonicalized) is PairOrder") {
+    // An expander that forgot canonicalPair: researcherA is the first author, resB.
+    val r = pair.fromJsonValidated(mutated("CoauthorPairCandidate") { o =>
+      o("researcherA") = resB; o("mentionIdA") = m0; o("positionA") = 0
+      o("researcherB") = resA; o("mentionIdB") = m1; o("positionB") = 1
+    })
+    assertRule(r, Rule.PairOrder)
+  }
+
+  test("a pair whose endpoints were swapped together with their mentions is PairOrder") {
+    val r = pair.fromJsonValidated(mutated("CoauthorPairCandidate") { o =>
+      o("researcherA") = resB; o("mentionIdA") = m1; o("positionA") = 1
+      o("researcherB") = resA; o("mentionIdB") = m0; o("positionB") = 0
+    })
+    assertRule(r, Rule.PairOrder)
+  }
+
+  // PublicationTeam v2: parallel mentionIds and positions, strictly ascending positions
+
+  private val resC = "researcher:sc1:" + h(
+    "scholarchain/researcher/v1",
+    Seq("dblp-person:homepages/t/ThirdAuthor")
+  )
+  private def mentionAt(p: Int): String =
+    "mention:" + h("scholarchain/mention/v1", Seq("DBLP", "conf/kdd/SmithJ19", p.toString))
+
+  test("a team with gaps in its ascending positions (collapsed repeated author) is valid") {
+    val t = decoded[PublicationTeam]("PublicationTeam").copy(
+      researcherIds = Vector(resB, resC, resA),
+      mentionIds = Vector(mentionAt(0), mentionAt(2), mentionAt(5)),
+      positions = Vector(0, 2, 5),
+      teamSize = 3
+    )
+    assertEquals(Validation.errors(t), Vector.empty)
+  }
+
+  private val misaligned: Seq[(String, ujson.Obj => Unit)] = Seq(
+    ("one mention ID too few", _("mentionIds") = ujson.Arr(m0)),
+    ("one mention ID too many", _("mentionIds") = ujson.Arr(m0, m1, mentionAt(2))),
+    ("no mention IDs", _("mentionIds") = ujson.Arr()),
+    ("one position too few", _("positions") = ujson.Arr(0)),
+    ("one position too many", _("positions") = ujson.Arr(0, 1, 2)),
+    ("no positions", _("positions") = ujson.Arr()),
+    (
+      "both vectors one short",
+      o => { o("mentionIds") = ujson.Arr(m0); o("positions") = ujson.Arr(0) }
+    )
+  )
+
+  misaligned.foreach { (label, f) =>
+    test(s"a PublicationTeam with $label (misaligned vectors) is Consistency") {
+      assertRule(team.fromJsonValidated(mutated("PublicationTeam")(f)), Rule.Consistency)
+    }
+  }
+
+  test("a PublicationTeam with a malformed mention ID is MalformedId") {
+    badMentionIds.foreach { id =>
+      val r = team.fromJsonValidated(mutated("PublicationTeam")(_("mentionIds")(1) = id))
+      assert(rulesOf(r).contains(Rule.MalformedId), s"'$id': ${describe(r)}")
+    }
+  }
+
+  test("a PublicationTeam with a duplicate mention ID is Consistency") {
+    Seq(ujson.Arr(m0, m0), ujson.Arr(m1, m1)).foreach { ids =>
+      val r = team.fromJsonValidated(mutated("PublicationTeam")(_("mentionIds") = ids))
+      assertRule(r, Rule.Consistency)
+    }
+  }
+
+  test("a PublicationTeam with a negative position is Range") {
+    val r = team.fromJsonValidated(mutated("PublicationTeam")(_("positions") = ujson.Arr(-1, 1)))
+    assertRule(r, Rule.Range)
+  }
+
+  Seq(
+    ("equal", ujson.Arr(0, 0)),
+    ("equal and not first", ujson.Arr(1, 1)),
+    ("descending", ujson.Arr(1, 0)),
+    ("far descending", ujson.Arr(9, 2))
+  ).foreach { (label, ps) =>
+    test(s"a PublicationTeam with $label positions $ps is rejected as not strictly ascending") {
+      val r = team.fromJsonValidated(mutated("PublicationTeam")(_("positions") = ps))
+      assertAnyRule(r, Rule.Consistency, Rule.Range)
+    }
+  }
+
+  test("a three-member team with one out-of-order position is rejected") {
+    val t = decoded[PublicationTeam]("PublicationTeam").copy(
+      researcherIds = Vector(resA, resB, resC),
+      mentionIds = Vector(mentionAt(0), mentionAt(3), mentionAt(2)),
+      positions = Vector(0, 3, 2),
+      teamSize = 3
+    )
+    val errs = Validation.errors(t)
+    assert(
+      errs.exists(e => e.rule == Rule.Consistency || e.rule == Rule.Range),
+      errs.map(_.render).mkString("; ")
+    )
+  }
+
+  test("a team re-sorted by researcher ID, positions carried along, is rejected") {
+    // swappedTeam re-sorted so resA comes first: its positions become (1, 0).
+    val resorted = swappedTeam.copy(
+      researcherIds = Vector(resA, resB),
+      mentionIds = Vector(m1, m0),
+      positions = Vector(1, 0)
+    )
+    val errs = Validation.errors(resorted)
+    assert(
+      errs.exists(e => e.rule == Rule.Consistency || e.rule == Rule.Range),
+      errs.map(_.render).mkString("; ")
+    )
+  }
+
+  private val teamWireCases: Seq[(String, ujson.Obj => Unit)] = Seq(
+    ("without its mentionIds key", _.value.remove("mentionIds")),
+    ("without its positions key", _.value.remove("positions")),
+    ("with a null mentionIds", _("mentionIds") = ujson.Null),
+    ("with a null position element", _("positions") = ujson.Arr(0, ujson.Null)),
+    ("with a fractional position", _("positions") = ujson.Arr(0, 0.5)),
+    ("with a string position", _("positions") = ujson.Arr("0", "1")),
+    ("with a string for mentionIds", _("mentionIds") = m0)
+  )
+
+  teamWireCases.foreach { (label, f) =>
+    test(s"a PublicationTeam $label is rejected") {
+      assertRejected(team.fromJsonValidated(mutated("PublicationTeam")(f)))
+    }
   }
 
   // Time windows ---------------------------------------------------------------------

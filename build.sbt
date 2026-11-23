@@ -175,7 +175,14 @@ lazy val hadoop = module("hadoop", "hadoop")
   .dependsOn(core)
   .settings(packagingSettings(jarsDir))
   .settings(
-    libraryDependencies += "org.apache.hadoop" % "hadoop-client-api" % V.hadoop % Provided
+    libraryDependencies ++= Seq(
+      "org.apache.hadoop" % "hadoop-client-api" % V.hadoop % Provided,
+      // Test only: the shaded client runtime carries common, mapreduce-client-core, -common and
+      // -jobclient, so LocalJobRunner (mapreduce.framework.name=local) runs real MapReduce jobs
+      // in unit tests with no native libs, no cluster and no second Hadoop version; it brings no
+      // log4j binding, so no slf4j clash. Never packaged: EMR supplies Hadoop at runtime.
+      "org.apache.hadoop" % "hadoop-client-runtime" % V.hadoop % Test
+    )
   )
 
 lazy val entityResolution = module("entityResolution", "entity-resolution")
@@ -262,6 +269,13 @@ lazy val contractTests = blackBoxTests("contractTests", "contracts")
     AwsIntegration / dependencyClasspath ++= (Test / exportedProducts).value
   )
 lazy val adversarialTests = blackBoxTests("adversarialTests", "adversarial")
+  .settings(
+    // LocalJobRunner exercises Hadoop jobs in black-box tests without packaging Hadoop.
+    libraryDependencies ++= Seq(
+      "org.apache.hadoop" % "hadoop-client-api" % V.hadoop % Test,
+      "org.apache.hadoop" % "hadoop-client-runtime" % V.hadoop % Test
+    )
+  )
 
 // Root: aggregates everything, so `test` and `Test/compile` cover all modules and the
 // contract and adversarial tests. Holds no sources.

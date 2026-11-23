@@ -26,6 +26,21 @@ _DOI_URL_PREFIXES = (
 _DOI_SCHEME_PREFIX = "doi:"
 DOI_REGEX = re.compile(r"^10\.[0-9]{4,9}(\.[0-9]+)*/\S+$")
 _ASCII_UPPER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_ASCII_LOWER = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
+def _fold(s: str) -> str:
+    """Lowercase A-Z only, one character in and one out, like core's startsWithAsciiCi.
+
+    str.lower() is not used: it maps U+212A (Kelvin sign) to "k" and U+0130 to two
+    characters, so a non-ASCII input could match an ASCII prefix or shift the slice.
+    """
+    return s.translate(_ASCII_UPPER)
+
+
+def _upper_first(s: str) -> str:
+    """Uppercase an ASCII first letter only (str.upper() maps U+017F and U+0131 to S and I)."""
+    return s[:1].translate(_ASCII_LOWER) + s[1:]
 
 
 def normalize_doi(raw: str) -> str:
@@ -41,7 +56,7 @@ def normalize_doi(raw: str) -> str:
        without whitespace.
     """
     s = raw.strip()
-    low = s.lower()
+    low = _fold(s)
     for prefix in _DOI_URL_PREFIXES:
         if low.startswith(prefix):
             body = s[len(prefix):]
@@ -83,7 +98,7 @@ def normalize_orcid(raw: str) -> str:
     character.
     """
     s = raw.strip()
-    low = s.lower()
+    low = _fold(s)
     for prefix in _ORCID_URL_PREFIXES:
         if low.startswith(prefix):
             s = s[len(prefix):]
@@ -116,14 +131,14 @@ def normalize_openalex(raw: str, kind: str | None = None) -> str:
     4. Require OPENALEX_REGEX, and when kind is given ("W", "A", ...), that prefix.
     """
     s = raw.strip()
-    prefix = next((p for p in _OPENALEX_URL_PREFIXES if s.lower().startswith(p)), None)
+    prefix = next((p for p in _OPENALEX_URL_PREFIXES if _fold(s).startswith(p)), None)
     if prefix:
         s = s[len(prefix):]
         for path in _OPENALEX_PATHS:
-            if s.lower().startswith(path):
+            if _fold(s).startswith(path):
                 s = s[len(path):]
                 break
-    s = s[:1].upper() + s[1:]
+    s = _upper_first(s)
     if not OPENALEX_REGEX.fullmatch(s) or (kind is not None and not s.startswith(kind)):
         raise ValueError(f"not an OpenAlex {kind or ''} ID: {raw!r}")
     return s

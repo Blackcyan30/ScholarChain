@@ -1,0 +1,39 @@
+{
+  "recordType": "MatchCandidate",
+  "schemaVersion": 1,
+  "candidateId": "candidate:16a39d5545c82357d26e87575a72cb78",
+  "kind": "RESEARCHER",
+  "leftId": "mention:4693acc9ea2ae0ff3ee3016c57851853",
+  "rightId": "mention:d1825ca15076170f1c93c253e4521eda",
+  "leftSource": "DBLP",
+  "rightSource": "OPENALEX",
+  "leftSourceRecordId": "conf/example/DoeR19",
+  "rightSourceRecordId": "W2064053341",
+  "blockKey": "carberry j",
+  "blockSource": "NAME_INITIAL",
+  "features": [
+    {
+      "name": "coauthorOverlap",
+      "value": 0.5
+    },
+    {
+      "name": "nameSimilarity",
+      "value": 0.91
+    },
+    {
+      "name": "yearDistance",
+      "value": 2
+    }
+  ],
+  "provenance": {
+    "sourceType": "SCHOLARCHAIN",
+    "sourceRecordIds": [
+      "mention:4693acc9ea2ae0ff3ee3016c57851853",
+      "mention:d1825ca15076170f1c93c253e4521eda"
+    ],
+    "snapshotId": null,
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "block-v1",
+    "promptVersion": null
+  }
+}

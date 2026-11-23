@@ -1,0 +1,439 @@
+{
+  "purpose": "Analyst curation only; do not display curator_evidence or assign labels in reviewer sheet",
+  "source_scope": "Checked-in DBLP 2026-11-01 extract and OpenAlex/Crossref API samples retrieved 2026-11-21",
+  "candidates": [
+    {
+      "candidate": "P01",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/LuoWH10",
+        "title": "An effective GPU implementation of breadth-first search.",
+        "authors": [
+          "Lijuan Luo",
+          "Martin D. F. Wong",
+          "Wen-mei W. Hwu"
+        ],
+        "year": "2010",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1145/1837274.1837289"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/LuoWH10.html"
+      },
+      "right": {
+        "source": "OpenAlex",
+        "native_id": "W2143114052",
+        "title": "An effective GPU implementation of breadth-first search",
+        "authors": [
+          "Lijuan Luo",
+          "Martin D. F. Wong",
+          "Wen‐mei Hwu"
+        ],
+        "year": "2010",
+        "venue": "ACM/IEEE Design Automation Conference (DAC)",
+        "dois": [
+          "https://doi.org/10.1145/1837274.1837289"
+        ],
+        "url": "https://openalex.org/W2143114052"
+      },
+      "curator_evidence": "same DOI"
+    },
+    {
+      "candidate": "P02",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/TheWC89",
+        "title": "VIA Minimization by Layout Modification.",
+        "authors": [
+          "Khe-Sing The",
+          "D. F. Wong 0001",
+          "Jason Cong"
+        ],
+        "year": "1989",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1145/74382.74533"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/TheWC89.html"
+      },
+      "right": {
+        "source": "Crossref",
+        "native_id": "10.1145/74382.74533",
+        "title": "VIA minimization by layout modification",
+        "authors": [
+          "K.-S. The",
+          "D. F. Wong",
+          "J. Cong"
+        ],
+        "year": "1989",
+        "venue": "Proceedings of the 1989 26th ACM/IEEE conference on Design automation conference  - DAC '89",
+        "dois": [
+          "https://doi.org/10.1145/74382.74533"
+        ],
+        "url": "https://doi.org/10.1145/74382.74533"
+      },
+      "curator_evidence": "same DOI"
+    },
+    {
+      "candidate": "P03",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/LuoCH13",
+        "title": "Design of cyberphysical digital microfluidic biochips under completion-time uncertainties in fluidic operations.",
+        "authors": [
+          "Yan Luo",
+          "Krishnendu Chakrabarty",
+          "Tsung-Yi Ho"
+        ],
+        "year": "2013",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1145/2463209.2488788"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/LuoCH13.html"
+      },
+      "right": {
+        "source": "OpenAlex",
+        "native_id": "W1967263464",
+        "title": "Design of cyberphysical digital microfluidic biochips under completion-time uncertainties in fluidic operations",
+        "authors": [
+          "Yan Luo",
+          "Krishnendu Chakrabarty",
+          "Tsung-Yi Ho"
+        ],
+        "year": "2013",
+        "venue": "ACM/IEEE Design Automation Conference (DAC)",
+        "dois": [
+          "https://doi.org/10.1145/2463209.2488788"
+        ],
+        "url": "https://openalex.org/W1967263464"
+      },
+      "curator_evidence": "same DOI"
+    },
+    {
+      "candidate": "P04",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/KeszoczeWHD14",
+        "title": "Exact One-pass Synthesis of Digital Microfluidic Biochips.",
+        "authors": [
+          "Oliver Keszöcze",
+          "Robert Wille",
+          "Tsung-Yi Ho",
+          "Rolf Drechsler"
+        ],
+        "year": "2014",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1145/2593069.2593135"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/KeszoczeWHD14.html"
+      },
+      "right": {
+        "source": "Crossref",
+        "native_id": "10.1145/2593069.2593135",
+        "title": "Exact One-pass Synthesis of Digital Microfluidic Biochips",
+        "authors": [
+          "Oliver Keszocze",
+          "Robert Wille",
+          "Tsung-Yi Ho",
+          "Rolf Drechsler"
+        ],
+        "year": "2014",
+        "venue": "Proceedings of the 51st Annual Design Automation Conference",
+        "dois": [
+          "https://doi.org/10.1145/2593069.2593135"
+        ],
+        "url": "https://doi.org/10.1145/2593069.2593135"
+      },
+      "curator_evidence": "same DOI"
+    },
+    {
+      "candidate": "P05",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/YangLSHJ21",
+        "title": "3D-Adv: Black-Box Adversarial Attacks against Deep Learning Models through 3D Sensors.",
+        "authors": [
+          "Kaichen Yang",
+          "Xuan-Yi Lin",
+          "Yixin Sun",
+          "Tsung-Yi Ho",
+          "Yier Jin"
+        ],
+        "year": "2021",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1109/DAC18074.2021.9586275"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/YangLSHJ21.html"
+      },
+      "right": {
+        "source": "OpenAlex",
+        "native_id": "W3213980558",
+        "title": "3D-Adv: Black-Box Adversarial Attacks against Deep Learning Models through 3D Sensors",
+        "authors": [
+          "Kaichen Yang",
+          "Xuan-Yi Lin",
+          "Yixin Sun",
+          "Tsung-Yi Ho",
+          "Yier Jin"
+        ],
+        "year": "2021",
+        "venue": "ACM/IEEE Design Automation Conference (DAC)",
+        "dois": [
+          "https://doi.org/10.1109/dac18074.2021.9586275"
+        ],
+        "url": "https://openalex.org/W3213980558"
+      },
+      "curator_evidence": "same DOI"
+    },
+    {
+      "candidate": "P06",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/ChenW97",
+        "title": "Optimal Wire-Sizing Function with Fringing Capacitance Consideration.",
+        "authors": [
+          "Chung-Ping Chen",
+          "D. F. Wong 0001"
+        ],
+        "year": "1997",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1145/266021.266295"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/ChenW97.html"
+      },
+      "right": {
+        "source": "Crossref",
+        "native_id": "10.1145/266021.266295",
+        "title": "Optimal wire-sizing function with fringing capacitance consideration",
+        "authors": [
+          "Chung-Ping Chen",
+          "D. F. Wong"
+        ],
+        "year": "1997",
+        "venue": "Proceedings of the 34th annual conference on Design automation conference  - DAC '97",
+        "dois": [
+          "https://doi.org/10.1145/266021.266295"
+        ],
+        "url": "https://doi.org/10.1145/266021.266295"
+      },
+      "curator_evidence": "same DOI"
+    },
+    {
+      "candidate": "P07",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/LiuXPYZYH024",
+        "title": "NeuroSelect: Learning to Select Clauses in SAT Solvers.",
+        "authors": [
+          "Hongduo Liu",
+          "Peng Xu 0052",
+          "Yuan Pu 0001",
+          "Lihao Yin",
+          "Hui-Ling Zhen",
+          "Mingxuan Yuan",
+          "Tsung-Yi Ho",
+          "Bei Yu 0001"
+        ],
+        "year": "2024",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1145/3649329.3656250"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/LiuXPYZYH024.html"
+      },
+      "right": {
+        "source": "OpenAlex",
+        "native_id": "W4404133787",
+        "title": "NeuroSelect: Learning to Select Clauses in SAT Solvers",
+        "authors": [
+          "Hongduo Liu",
+          "Peng Xu",
+          "Yuan Pu",
+          "Lihao Yin",
+          "Hui‐Ling Zhen",
+          "Mingxuan Yuan",
+          "Tsung-Yi Ho",
+          "Bei Yu"
+        ],
+        "year": "2024",
+        "venue": "ACM/IEEE Design Automation Conference (DAC)",
+        "dois": [
+          "https://doi.org/10.1145/3649329.3656250"
+        ],
+        "url": "https://openalex.org/W4404133787"
+      },
+      "curator_evidence": "same DOI"
+    },
+    {
+      "candidate": "P08",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/TsengLFMAHS18",
+        "title": "Columba S: a scalable co-layout design automation tool for microfluidic large-scale integration.",
+        "authors": [
+          "Tsun-Ming Tseng",
+          "Mengchu Li",
+          "Daniel Nestor Freitas",
+          "Amy Mongersun",
+          "Ismail Emre Araci",
+          "Tsung-Yi Ho",
+          "Ulf Schlichtmann"
+        ],
+        "year": "2018",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1145/3195970.3196011",
+          "https://doi.org/10.1109/DAC.2018.8465905"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/TsengLFMAHS18.html"
+      },
+      "right": {
+        "source": "Crossref",
+        "native_id": "10.1109/dac.2018.8465905",
+        "title": "Columba S: A Scalable Co-Layout Design Automation Tool for Microfluidic Large-Scale Integration",
+        "authors": [
+          "Tsun-Ming Tseng",
+          "Mengchu Li",
+          "Daniel Nestor Freitas",
+          "Amy Mongersun",
+          "Ismail Emre Araci",
+          "Tsung-Yi Ho",
+          "Ulf Schlichtmann"
+        ],
+        "year": "2018",
+        "venue": "2018 55th ACM/ESDA/IEEE Design Automation Conference (DAC)",
+        "dois": [
+          "https://doi.org/10.1109/dac.2018.8465905"
+        ],
+        "url": "https://doi.org/10.1109/dac.2018.8465905"
+      },
+      "curator_evidence": "DBLP includes both independent DOI values"
+    },
+    {
+      "candidate": "P09",
+      "left": {
+        "source": "Crossref",
+        "native_id": "10.1145/3195970.3196011",
+        "title": "Columba S",
+        "authors": [
+          "Tsun-Ming Tseng",
+          "Mengchu Li",
+          "Daniel Nestor Freitas",
+          "Amy Mongersun",
+          "Ismail Emre Araci",
+          "Tsung-Yi Ho",
+          "Ulf Schlichtmann"
+        ],
+        "year": "2018",
+        "venue": "Proceedings of the 55th Annual Design Automation Conference",
+        "dois": [
+          "https://doi.org/10.1145/3195970.3196011"
+        ],
+        "url": "https://doi.org/10.1145/3195970.3196011"
+      },
+      "right": {
+        "source": "Crossref",
+        "native_id": "10.1109/dac.2018.8465905",
+        "title": "Columba S: A Scalable Co-Layout Design Automation Tool for Microfluidic Large-Scale Integration",
+        "authors": [
+          "Tsun-Ming Tseng",
+          "Mengchu Li",
+          "Daniel Nestor Freitas",
+          "Amy Mongersun",
+          "Ismail Emre Araci",
+          "Tsung-Yi Ho",
+          "Ulf Schlichtmann"
+        ],
+        "year": "2018",
+        "venue": "2018 55th ACM/ESDA/IEEE Design Automation Conference (DAC)",
+        "dois": [
+          "https://doi.org/10.1109/dac.2018.8465905"
+        ],
+        "url": "https://doi.org/10.1109/dac.2018.8465905"
+      },
+      "curator_evidence": "Both titles share Columba S, same author sequence and 2018 venue; distinct DOIs, linked through DBLP P08"
+    },
+    {
+      "candidate": "P10",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/ChangJC12",
+        "title": "Timing ECO optimization using metal-configurable gate-array spare cells.",
+        "authors": [
+          "Hua-Yu Chang",
+          "Iris Hui-Ru Jiang",
+          "Yao-Wen Chang"
+        ],
+        "year": "2012",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1145/2228360.2228505"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/ChangJC12.html"
+      },
+      "right": {
+        "source": "OpenAlex",
+        "native_id": "W2121166935",
+        "title": "Functional ECO Using Metal-Configurable Gate-Array Spare Cells",
+        "authors": [
+          "Hua-Yu Chang",
+          "Iris Hui-Ru Jiang",
+          "Yao‐Wen Chang"
+        ],
+        "year": "2014",
+        "venue": "ACM/IEEE Design Automation Conference (DAC)",
+        "dois": [
+          "https://doi.org/10.1145/2593069.2593145"
+        ],
+        "url": "https://openalex.org/W2121166935"
+      },
+      "curator_evidence": "distinct titles and years; same authors"
+    },
+    {
+      "candidate": "P11",
+      "left": {
+        "source": "DBLP",
+        "native_id": "conf/dac/TsengLLHS16",
+        "title": "Columba: co-layout synthesis for continuous-flow microfluidic biochips.",
+        "authors": [
+          "Tsun-Ming Tseng",
+          "Mengchu Li",
+          "Bing Li 0005",
+          "Tsung-Yi Ho",
+          "Ulf Schlichtmann"
+        ],
+        "year": "2016",
+        "venue": "DAC",
+        "dois": [
+          "https://doi.org/10.1145/2897937.2897997"
+        ],
+        "url": "https://dblp.org/rec/conf/dac/TsengLLHS16.html"
+      },
+      "right": {
+        "source": "Crossref",
+        "native_id": "10.1145/3195970.3196011",
+        "title": "Columba S",
+        "authors": [
+          "Tsun-Ming Tseng",
+          "Mengchu Li",
+          "Daniel Nestor Freitas",
+          "Amy Mongersun",
+          "Ismail Emre Araci",
+          "Tsung-Yi Ho",
+          "Ulf Schlichtmann"
+        ],
+        "year": "2018",
+        "venue": "Proceedings of the 55th Annual Design Automation Conference",
+        "dois": [
+          "https://doi.org/10.1145/3195970.3196011"
+        ],
+        "url": "https://doi.org/10.1145/3195970.3196011"
+      },
+      "curator_evidence": "distinct Columba versions and years"
+    }
+  ]
+}
