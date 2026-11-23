@@ -380,14 +380,10 @@ The shared gate will be presented again when ready.
 
 ### Phase 12
 
-P12-G1 approved at `9834ee1`. [Offline foundation evidence][p12].
-P12-G2 approved at `043e2a5`. [Storage review and checks][data].
-Active work (infra-engineer):
-
-- P12-T3: fix CloudWatch metric tuples, EMR launch IAM and input immutability.
-- P12-T4: make standalone smoke read-only and isolate the parked cleanup code.
-
-Next: review the repairs, then offline fmt, backend-disabled init and validate.
+Reviewed offline foundation `9834ee1`, data `043e2a5`, operations `7ffcf02`,
+and execution `9e144fb`. Offline Terraform checks and 22 operation mocks passed.
+No AWS calls. Phase 12 Track 2 spend $0. Human ratification is next.
+[Phase report][report].
 
 ### Parked
 
@@ -395,13 +391,19 @@ Next: review the repairs, then offline fmt, backend-disabled init and validate.
 - P12-B2, human: combined executable-mode/help check denied. [Details][p12].
 - P12-B3, human: cleanup source review denied. [Details][p12].
 - P12-B4, human: live plan and apply held under C19. [Details][p12].
+- P12-B5, human: optional Git configuration query denied. [Evidence][review12].
 - Earlier open items P09-B2, P10-B1/B3 and P08-B10 are in the [combined gate][gate].
 
 Due Nov 25 at 23:00 CST. [Deadline plan][deadline].
 
 [p12]: docs/agent-runs/phase-12/foundation-local.md
-[data]: docs/agent-runs/phase-12/data-local.md
+[report]: docs/agent-runs/phase-12/phase-report.md
+[gate12]: docs/agent-runs/phase-12/gate-packet.md
+[review12]: docs/agent-runs/phase-12/gate-review.md
 [deadline]: docs/agent-runs/phase-08/deadline-plan.md
 [gate]: docs/agent-runs/phase-10/gate-packet-corrected.md
 
 [Corrected Phase 9/10 human gate][gate], checkpoint `6fe6a8a`.
+[Phase 12 offline human gate][gate12].
+
+GATE: WAITING FOR HUMAN

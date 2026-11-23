@@ -171,6 +171,13 @@ The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
   EMR can retry within the curated run path, where noncurrent versions expire in a day.
   Exact raw staging rules preserve immutable snapshots.
   [Storage evidence](docs/agent-runs/phase-12/data-local.md).
+- Phase 12 execution `9e144fb` separates blocking new starts from EMR role removal.
+  A later approved change must block starts, verify propagation and archive the drain
+  before another approved plan may remove pipeline inputs or relax S3 protections.
+  The five Bash wrappers at `7ffcf02` use approval-bound runs and read-only standalone
+  smoke. Human cleanup review stays parked. The assembled Phase 12 scope spent $0
+  offline. Keep live planning and any spend for a separately authorized later step.
+  [Phase report](docs/agent-runs/phase-12/phase-report.md).
 
 ## Open decisions
 
