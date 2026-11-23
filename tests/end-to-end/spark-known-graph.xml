@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<dblp>
+  <inproceedings key="conf/fixture/outside">
+    <author>Ada Fixture</author><author>Dina Fixture</author>
+    <title>Early out-of-window shortcut.</title><year>1999</year>
+  </inproceedings>
+  <inproceedings key="conf/fixture/triangle-first">
+    <author>Ada Fixture</author><author>Bo Fixture</author><author>Cai Fixture</author>
+    <title>First three-person collaboration.</title><year>2000</year>
+  </inproceedings>
+  <inproceedings key="conf/fixture/solo">
+    <author>Gia Fixture</author>
+    <title>Solo research.</title><year>2000</year>
+  </inproceedings>
+  <inproceedings key="conf/fixture/triangle-second">
+    <author>Ada Fixture</author><author>Bo Fixture</author><author>Cai Fixture</author>
+    <title>Second three-person collaboration.</title><year>2001</year>
+  </inproceedings>
+  <inproceedings key="conf/fixture/dyad">
+    <author>Eli Fixture</author><author>Flo Fixture</author>
+    <title>Separate research partnership.</title><year>2001</year>
+  </inproceedings>
+  <inproceedings key="conf/fixture/tail">
+    <author>Cai Fixture</author><author>Dina Fixture</author>
+    <title>Connection to the triangle.</title><year>2002</year>
+  </inproceedings>
+  <inproceedings key="conf/fixture/merge">
+    <author>Dina Fixture</author><author>Eli Fixture</author>
+    <title>Connection to the dyad.</title><year>2003</year>
+  </inproceedings>
+</dblp>
