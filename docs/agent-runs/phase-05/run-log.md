@@ -61,3 +61,10 @@ The repair [addendum][batch-fix] supersedes the original API and publication det
 [t6-fix]: 20261122T153712Z-test-engineer-P05-T6-addendum.md
 [t7]: 20261122T154305Z-entity-resolution-engineer-P05-T7.md
 [t7-fix]: 20261122T154918Z-entity-resolution-engineer-P05-T7-addendum.md
+
+## Reopened Phase 5 human labeling preparation
+
+- P05-T4+T5, entity-resolution-engineer, Codex, gpt-6.2-sol high.
+  End 02:05:20 UTC, [report][gold-review], COMPLETE.
+
+[gold-review]: 20261123T020520Z-entity-resolution-engineer-P05-T4+T5.md

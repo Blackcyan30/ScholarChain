@@ -28,6 +28,81 @@
 
 - Codex, `~/dev/ScholarChain-t1`, branch `track-1`.
 - Phases 4 and 5 run with one gate at the end of phase 5, then phases 6 and 12.
+- Human direction, 2026-11-22: reopen phases 4 and 5 and resolve their open work.
+  Neither phase is accepted with the open gaps, and phase 6 waits for both to finish.
+  The supported gate checkpoint `47be1b7` remains historical evidence.
+  Codex is carrying out the current repairs while harness selection and purchase,
+  and final D1 waiver wording ratification, remain undecided.
+- P04-T7, hadoop-engineer: repair damaged compressed and oversized source
+  input handling, test recorded rejects, and trace a real ORCID profile to its author.
+  Review 19 closed P04-B4 and left P04-B2 open; repair is blocked under P04-B13.
+  The human requested a source-binding recommendation and a local Hadoop run proposal.
+  A dataset change has not been authorized.
+- Human stop checkpoint, 2026-11-23: HEAD is `47be1b7` on branch `track-1`.
+  The human will restart Track 1 with new rules.
+  The human's resume prompt is
+  `~/obsidian_notes/Prompts/ScholarChain/ScholarChain - Track 1 Phases 4-5 Resume.md`.
+  P04-T7's uncommitted J02 source files, tests and `modules/hadoop/JOBS.md` are the
+  hadoop-engineer's uncommitted repair draft.
+  The uncommitted `ExactLinkRecords.scala` draft, v3/v4 tests and wire fixtures belong
+  to domain-engineer.
+  The local driver, `GraphExportSuite.scala` and J09-only `JOBS.md` hunk belong to
+  hadoop-engineer; all are unapproved drafts.
+  The [P04-T7 report](docs/agent-runs/phase-04/run-log.md#reopened-phase-4-analysis)
+  records an earlier passing focused check and full check.
+  That pass predates two new regression tests in the half-done, untracked
+  `tests/module-unit/hadoop/SourceNormalizeJobSuite.scala`.
+  The orchestrator reports a later full check failed those two tests and timed out
+  in existing Hadoop and adversarial suites.
+  A second full check with both test projects serialized failed the same two J02 tests
+  while the timeout suites passed; Hadoop had 102 passed, two failed, and three ignored.
+  A third serialized full check exited 1 at 20:28:25 CST with the same two failures
+  and Hadoop 102 passed and three ignored.
+  No new passing test marker was produced after those test changes.
+  [Review 19](docs/agent-runs/phase-04/review-19-report.md) requested changes.
+  P04-B13 blocks the requested owner repair pending authorized resolution of a denial.
+  Restart next step: read this checkpoint, the new human rules and the filed reviews,
+  then determine the permitted next work while preserving all uncommitted drafts.
+  Once the denial is resolved, route P04-B2 repair and a fresh scoped review.
+  Commit only after approval, with the J02-only JOBS.md hunk.
+  Source binding and the local pipeline remain under P04-T8+T9/T10.
+  JOBS.md also contains an unrelated parked J09/driver hunk and needs selective staging.
+  The [reopened analysis](docs/agent-runs/phase-04/run-log.md#reopened-phase-4-analysis)
+  links the binding design and dataset options.
+  Human review workbook: `~/Documents/ScholarChain-review/phase-05-gold-review.xlsx`.
+  The human completed all 200 DBLP sample labels in the workbook.
+  Reviewed labels and provenance are in `~/Documents/ScholarChain-review/` as
+  `p05-b5-gold-200.jsonl` and `p05-b5-provenance-200.json`.
+  Evaluation output is `p05-b5-evaluation-200.json` in that directory.
+  The paper subset has no same-paper examples.
+  A separate 11-pair blank-label supplement is ready for human review at
+  `~/Documents/ScholarChain-review/phase-05-paper-match-supplement.xlsx`.
+  The supplement needs typed normalized source inputs and generated predictions.
+  Dataset curation and workbook evidence are in the [P05-B5 dataset report][p05-data]
+  and [workbook report][p05-workbook].
+  The original 200-pair baseline remains separate.
+  Source binding has six focused passes in an uncommitted core draft.
+  P04-T8+T9 re-review found the native W1/W2 mismatch recurs via a `work:sc1:`
+  fallback when provenance carries both IDs, at `ExactLinkRecords.scala:96`.
+  Park that recurrence under D4; bind fallback to one authoritative native key before
+  integration; the latest verdict is REQUEST_CHANGES in [review 24][review24].
+  The preceding core verdict is [review 22][review22].
+  The local bounded driver has 10 focused passes and one ignored after its latest fix.
+  The latest P04-T10 verdict is REQUEST_CHANGES in [review 23][review23].
+  It closed the duplicate-file major finding from [review 21][review21].
+  [Review 20][review20] records the separate report of that same review.
+  An ignored `_scratch` directory can unnecessarily change an export fingerprint and
+  run ID; this minor finding is deferred to Phase 11.
+  Integrated source input is unfinished.
+  See the [domain addendum][p04-domain-new] and [driver report][p04-driver-new].
+  P04-B13 remains blocked; the human requested authorized review of the denial.
+  An official Support draft was provided and no Support case was sent.
+  The browser host was unavailable.
+  No aggregate approval or new passing test marker was recorded.
+  Verify with `git status --short`, `.agents/render.sh --check`, and
+  `source toolchain/env.sh && sbt -Dsbt.task.cpus=1 check`.
+  Resume from the human's outside loop with
+  `cd ~/dev/ScholarChain-t1 && codex "Read STATUS.md and continue its next step."`.
 - Done means and checks of every task live in
   [phase 4](docs/agent-runs/phase-04/prompt.md) (section 3) and
   [phase 5](docs/agent-runs/phase-05/prompt.md) (section 2).
@@ -126,6 +201,16 @@
 
 ### Parked
 
+- P04-B13, hadoop-engineer: review 19 follow-up was blocked by automated screening.
+  The P04-B2 repair is set aside; preserve the uncommitted J02 draft and review.
+  No owner repair digest followed the denial.
+  Later full checks failed on two new J02 regression tests, as recorded above.
+  Unpark only through authorized review and resolution of the denial.
+  Do not retry or route around it, including through another harness.
+  Verbatim denial:
+  ```text
+  Agent errored: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.
+  ```
 - P05-B7, entity-resolution-engineer: bare J06 job-directory input is set aside.
   The repeated CLI data-drop risk is in
   [review 09](docs/agent-runs/phase-05/review-09-report.md).
@@ -142,10 +227,18 @@
 - P05-B4, entity-resolution-engineer: live model adapter and validation are pending.
   Local batch made zero model calls; unpark after live-model authorization and setup.
   Evidence: [review 06](docs/agent-runs/phase-05/review-06-report.md).
-- P05-B5, human: label the 200 genuine gold pairs, all currently null.
-  Actual quality metrics are unavailable until labeling; fixture metrics are test-only.
-  Unpark with human labels, then run independent evaluation.
-  Evidence: [review 06](docs/agent-runs/phase-05/review-06-report.md).
+- P05-B5, entity-resolution-engineer: human labeling of the DBLP sample is complete.
+  Researcher labels are 51 same and 49 different; all 100 work labels are different.
+  The separate reviewed gold file has 200 labels and no blank or unsure entries.
+  The tracked original cohort remains unlabeled.
+  Evaluation on run `b8e7c970bf817bd9b92f1c546c5bd292` has zero pending labels.
+  For researchers, 47 of 47 accepted links are correct, recall is 47/51, and
+  coverage is 47/100 under the evaluator's definitions.
+  Paper precision, recall and F1 are undefined, with zero accepted coverage.
+  See `~/Documents/ScholarChain-review/p05-b5-evaluation-200.json` for raw metrics.
+  The work subset cannot estimate recall without labeled same-paper examples.
+  The 11-pair supplement has blank labels and awaits human review.
+  Typed normalized source inputs and predictions are also needed for scoring.
 - P05-B1, domain-engineer: J04's `SubjectIndexEntry` and `ExactPairConflict`
   envelopes are Hadoop-local and lack a shared core contract.
   Direct batch consumption and conflict-only pair enumeration are set aside.
@@ -251,7 +344,19 @@
   phase gate are parked pending content validation and a real reader regression.
 
 [Phase 4 and 5 gate packet](docs/agent-runs/phase-05/gate-packet.md)
-GATE: WAITING FOR HUMAN
+Phase 4 and 5 work is active.
+The shared gate will be presented again when ready.
+
+[p05-data]: docs/agent-runs/inbox/20261123T110031Z-dataset-engineer-P05-B5.md
+[p05-workbook]: docs/agent-runs/inbox/20261123T110336Z-entity-resolution-engineer-P05-B5.md
+[p04-domain-new]:
+  docs/agent-runs/inbox/20261123T111320Z-domain-engineer-P04-T8+T9-addendum.md
+[p04-driver-new]: docs/agent-runs/inbox/20261123T111230Z-hadoop-engineer-P04-T10.md
+[review20]: docs/agent-runs/phase-04/review-20-report.md
+[review21]: docs/agent-runs/phase-04/review-21-report.md
+[review22]: docs/agent-runs/phase-04/review-22-report.md
+[review23]: docs/agent-runs/phase-04/review-23-report.md
+[review24]: docs/agent-runs/phase-04/review-24-report.md
 
 ## Track 2
 

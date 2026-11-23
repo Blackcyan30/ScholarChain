@@ -1,6 +1,22 @@
 # Phase 4 and 5 gate packet
 
 Human ratification of the shared gate remains pending.
+On 2026-11-22 the human directed Track 1 to finish the open work in phases 4 and 5
+before phase 6.
+The human did not accept either phase with its open gaps.
+Checkpoint `47be1b7` records the earlier supported gate packet as historical evidence.
+Codex is carrying out the current repairs while the choice of harness and purchase,
+and final ratification of the D1 waiver wording, remain undecided.
+The human authorized P04-T7 damaged compressed and oversized input repairs, visible
+reject tests, and a real ORCID profile trace to the correct author.
+The human requested a source-binding recommendation and a full Hadoop run proposal.
+A dataset change has not been authorized.
+[Review 19](../phase-04/review-19-report.md) closed P04-B4 and left P04-B2 open.
+The follow-up repair was denied by automated screening and parked as P04-B13.
+The earlier P04-T7 full-check pass predates two new J02 regression tests.
+Three subsequent full checks failed those tests and produced no new passing marker.
+The [Track 1 status](../../../STATUS.md#parked) records the verbatim denial and
+unpark condition.
 Phase 4's supported checkpoint is `3579e1b`.
 The [Phase 4 report](../phase-04/phase-report.md) and
 [Phase 5 report](phase-report.md) distinguish supported scope from full gates.
@@ -67,8 +83,19 @@ Isolation rejects bare job directories in both CLIs, as
 [review 10](review-10-report.md) records.
 Unpark after implementing complete job-directory input and independent review.
 
-P05-B5 requires human labels for the 200 currently unlabeled gold pairs before
-independent quality evaluation.
+P05-B5 human labeling is complete for the 200 DBLP sample pairs in the external
+review workbook and reviewed gold file identified in [Track 1 status](../../../STATUS.md#track-1).
+The original tracked cohort remains unlabeled.
+All 100 paper labels are different, so this set cannot estimate same-paper recall.
+The local evaluation has zero pending labels.
+For researchers, 47 of 47 accepted links are correct, recall is 47/51, and
+coverage is 47/100 under the evaluator's definitions.
+Paper precision, recall and F1 are undefined, with zero accepted coverage.
+The raw output is `~/Documents/ScholarChain-review/p05-b5-evaluation-200.json`.
+An 11-pair paper supplement is ready for human review at
+`~/Documents/ScholarChain-review/phase-05-paper-match-supplement.xlsx`.
+The separate supplement has no labels or generated predictions yet.
+It needs typed normalized source inputs and predictions before scoring.
 P05-B4 requires authorization and setup for live-model validation.
 The local batch reported zero model calls in [review 06](review-06-report.md).
 The Spark and Scala recommendation requires Phase 6 runtime proof and any applicable

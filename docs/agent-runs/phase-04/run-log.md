@@ -206,3 +206,22 @@ The [initial two-run driver evidence][J09 driver evidence] is preserved.
 [r79]: 20261122T140032Z-hadoop-engineer-P04-T12.md
 [r80]: 20261122T140604Z-documentation-engineer-P04-T12.md
 [r81]: 20261122T141113Z-hadoop-engineer-P04-T12.md
+
+## Reopened Phase 4 analysis
+
+| Step | Role | Task | Harness | Model | End | Report | Status |
+|---|---|---|---|---|---|---|---|
+| 82 | domain | T8+T9 design | codex | terra/m | 02:01:07 | [r82] | COMPLETE |
+| 83 | dataset | T7 comparison | codex | terra/m | 02:01:19 | [r83] | COMPLETE |
+| 84 | hadoop | T7 repair | codex | terra/m | 02:06:50 | [r84] | COMPLETE |
+
+[r82]: 20261123T020107Z-domain-engineer-P04-T8-T9.md
+[r83]: 20261123T020119Z-dataset-engineer-P04-T7.md
+[r84]: 20261123T020650Z-hadoop-engineer-P04-T7.md
+
+The unchanged domain report names its inbox attachment.
+The [binding attachment](20261123T020107Z-domain-engineer-P04-T8-T9-binding.md)
+is filed here with it.
+
+P04-T7 fresh review, Codex, gpt-6.2-sol high: [review 19](review-19-report.md),
+REQUEST_CHANGES.
