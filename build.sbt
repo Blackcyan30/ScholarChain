@@ -207,9 +207,10 @@ lazy val storage = module("storage", "storage")
   .settings(
     // Storage owns the AWS adapters. The SDK's shaded JSON codec is internal to the SDK;
     // application JSON continues to use uPickle.
-    libraryDependencies ++= Seq("s3", "neptunedata", "dynamodb", "s3vectors").map { service =>
-      "software.amazon.awssdk" % service % V.awsSdk
-    }
+    libraryDependencies ++= Seq("s3", "neptunedata", "dynamodb", "s3vectors", "bedrockruntime")
+      .map { service =>
+        "software.amazon.awssdk" % service % V.awsSdk
+      }
   )
 
 lazy val rag = module("rag", "rag")
@@ -233,9 +234,8 @@ lazy val services = module("services", "services")
 // Both are separate projects with the same layout (testRootSettings) and both sit in the
 // root aggregate, so `check` runs them. Chosen over a single combined project so each
 // suite keeps its own folder, report and failure scope.
-// tests/integration and tests/end-to-end are deliberately NOT sbt projects: they need
-// live or emulated AWS or a running stack, so they run from scripts/, never in `check`.
-// test-engineer asks for a project here if one of them becomes AWS-free.
+// Live AWS tests have a separate configuration on contractTests, never selected by
+// ordinary Test/test or check. End-to-end tests remain outside the sbt projects.
 def blackBoxTests(id: String, folder: String): Project =
   Project(id, file(s"tests/$folder"))
     .dependsOn(core, hadoop, entityResolution, sparkAnalytics, storage, rag, services)
@@ -248,7 +248,19 @@ def blackBoxTests(id: String, folder: String): Project =
       publish / skip := true
     )
 
+lazy val AwsIntegration = config("awsIntegration") extend Test
+
 lazy val contractTests = blackBoxTests("contractTests", "contracts")
+  .configs(AwsIntegration)
+  .settings(inConfig(AwsIntegration)(Defaults.testSettings))
+  .settings(
+    AwsIntegration / unmanagedSourceDirectories :=
+      Seq((ThisBuild / baseDirectory).value / "tests" / "integration" / "scala"),
+    AwsIntegration / unmanagedResourceDirectories :=
+      Seq((ThisBuild / baseDirectory).value / "tests" / "integration" / "resources"),
+    // Share compiled offline helpers and fixtures, never Test's test task or sources.
+    AwsIntegration / dependencyClasspath ++= (Test / exportedProducts).value
+  )
 lazy val adversarialTests = blackBoxTests("adversarialTests", "adversarial")
 
 // Root: aggregates everything, so `test` and `Test/compile` cover all modules and the
