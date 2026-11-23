@@ -360,49 +360,46 @@ The shared gate will be presented again when ready.
 
 ## Track 2
 
-- Codex, branch `track-2`; the combined Phase 7 and 8 gate is ready for human review.
-- D5, 2026-11-22: future work uses one coherent work order per owner and group,
-  with about four jobs or components at most; retain every merged task ID.
-  Each merged task receives a sourced check, fresh review and commit.
-  Repairs retain the same owner and ID, with no lettered repair tasks.
-  Each report has at most one addendum; later evidence enters the next task report.
-  Work orders cite prior report paths without restating them.
-  Committed and already-running tasks are not split, redone or changed.
-- L1: repair blocker and major gate, correctness, provenance, idempotency or security
-  findings; record minor findings for Phase 11 and park a repeated finding.
-- G1 service limits and G4 Neptune CSV passed review in commits `1e6bf7d` and
-  `f1e2cfd`; [review](docs/agent-runs/phase-08/review-g1-g4-report.md).
-- P07-B3 resolved: the orchestrator recovered the kickoff prompt in both phase copies.
-  P07-B7 resolved by commit `9bbbb37`; the historical denials remain in the run log.
-- Shared changes include core schema-v1 exports, fixtures, module notes and SDK wiring.
-  Cross-track compatibility remains a human gate decision.
-- Final local check: 544 passed, three ignored; dedicated suite: one passed, four ignored.
-  [Check evidence](docs/agent-runs/phase-08/check-evidence.md#final-receipt-repair-check).
-- Phase 11: cover non-ASCII CSV and the P07-T6 link absent at revision `9bbbb37`.
-- G2 `2c0788a`, build `697ab3a` and G3 `581f389` passed local review and are committed.
-- Human direction: use a tiny useful proof of concept and minimize spend.
-  Later cloud work needs Terraform provisioning and one itemized cost approval;
-  use the smallest suitable instances if approved.
+- Codex, `track-2`; Phases 7/8 local scope approved and merged.
+  [Human decision](docs/agent-runs/phase-08/gate-decision-2026-11-23.md).
+- [C1-C20](docs/agent-runs/human-decisions-2026-11-23.md) govern this restart.
+  Reset check on `d500ea9` exited 0 with 10 project test runs at 07:05 CST.
+  Use the shared lock for full checks (C12/C20).
+- P08-B9 moves to Track 1 Phase 6 with fixture, consumer checks and any fixes.
+  Shared Phase 7/8 exports and loaders stay with Track 1 for this work.
+  Phase 9 may add only a necessary small shared change.
+- P08-B8 closed by checkpoint `fc0b07c`; P07-B2 and P08-B4/B5 are historical.
+  [Phase 11 follow-up](docs/agent-runs/phase-08/deferred.md).
 
-- P08-B6 and P08-B7 local implementations are closed by those commits and reviews.
-  See the [gate packet](docs/agent-runs/phase-08/gate-packet.md) for the review chain.
+### Phase 9 next
+
+[Phase prompt](docs/agent-runs/phase-09/prompt.md).
+
+- P09-T1, rag-engineer: typed planning, identity abstention, metrics and community.
+  Inputs: Phase 9 spec and existing graph/identity contracts.
+  Check: focused planning, ambiguity and exact-value tests, then shared-lock check.
+- P09-T2, rag-engineer: parameterized paths, semantic context and bounded evidence.
+  Inputs: T1 and Phase 7/8 ports.
+  Check: focused path, limits and provenance tests, then shared-lock check.
+- P09-T3, rag-engineer: synthesis, claim verification, workflow and audit.
+  Inputs: T1/T2 outputs.
+  Check: focused evidence, abstention and audit tests, then shared-lock check.
+- P09-T4, test-engineer: black-box benchmark and controls against published contracts.
+  Check: benchmark, separate graph/vector results, controls and shared-lock check.
+- Then Phase 10 REST and Phase 12 offline Terraform validation (C19).
 
 ### Parked
 
-- P07-B1: bounded live storage checks await Phase 15 authorization.
-- P07-B2: factory-engineer optional hook inspection remains denied.
-- P08-B1: measured vector ingestion awaits Phase 15 authorization.
-- P08-B2: live Bedrock awaits reviewed runner, profile, time and cost approval.
-- P08-B3: reconcile ambiguous vector writes with authorized destination readback.
-- P08-B4 and P08-B5: denied append-only evidence edits await human resolution.
-- P08-B8, human: restoration of the Phase 3 attachment was denied.
-  The identical attachment remains in `docs/agent-runs/phase-03/`.
-  [Denial](docs/agent-runs/inbox/20261122T113301Z-documentation-engineer-P08-T5-resume.md).
+- P07-B1: Phase 14/15 live storage readback needs deploy and cost approval.
+- P08-B1: live measured vector ingestion needs approved limits and budget.
+- P08-B2: live Bedrock needs a reviewed runner, profile, time and cost approval.
+- P08-B3: ambiguous vector writes need approved destination readback.
+- P08-B10, human: file Phase 7/8 `human-gate.md` and `commit.txt` for `14dd5e1`.
+  [Gate log format](docs/agent-runs/README.md#human-gatemd).
 
-- P08-B9, Track 1 and human: the consumer compatibility check awaits an actual
-  Phase 6 producer fixture and a human integration decision.
-  Track 1 head `47be1b7` has Phase 5 work and Spark placeholders, not that fixture.
+### Deadline plan (C11)
 
-[Combined human gate packet](docs/agent-runs/phase-08/gate-packet.md).
-
-GATE: WAITING FOR HUMAN
+- Due Nov 25 at 23:00 CST.
+  Nov 24 18:00 CST: gates, P08-B10, repo access and AWS approvals.
+  Nov 25 targets: report 17:00, demo 19:00, tag/SHA 21:00 CST.
+- [Phase hours, rubric and cut decisions](docs/agent-runs/phase-08/deadline-plan.md).
