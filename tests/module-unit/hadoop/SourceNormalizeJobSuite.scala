@@ -11,6 +11,7 @@ import scholarchain.core.model.{
   SourceWorkMetadata,
   SourceAuthorObservation,
   OrcidWorkAssertion,
+  OrcidWorkIdentifier,
   RejectRecord,
   RejectReason,
   RunManifest
@@ -46,6 +47,78 @@ class SourceNormalizeJobSuite extends munit.FunSuite:
     gzip.write(bytes)
     gzip.close()
     output.toByteArray
+
+  test("J02 normalizes supplementary ORCID DOI resolver characters without fabricating work IDs") {
+    val root = tempDir("j02-orcid-supplementary").toRealPath()
+    val input = root.resolve("input.xml")
+    val literal = "https://doi.org/10.1234/😀"
+    val escaped = "https://doi.org/10.1234/%F0%9F%98%80"
+    val identifiers = Vector(
+      OrcidWorkIdentifier("doi", literal, Some("self")),
+      OrcidWorkIdentifier("DOI", escaped, Some("self")),
+      OrcidWorkIdentifier("doi", "https://doi.org/10.1234/%Ｆ0%9F%98%80", Some("self")),
+      OrcidWorkIdentifier("ＤＯＩ", "10.1234/lookalike", Some("self")),
+      OrcidWorkIdentifier("doi", "10.1234/container", Some("part-of"))
+    )
+    val works = identifiers.zipWithIndex
+      .map { (identifier, index) =>
+        s"""<work:work-summary put-code="${index + 1}">
+         |  <common:external-ids><common:external-id>
+         |    <common:external-id-type>${identifier.kind}</common:external-id-type>
+         |    <common:external-id-value>${identifier.value}</common:external-id-value>
+         |    <common:external-id-relationship>${identifier.relationship.get}</common:external-id-relationship>
+         |  </common:external-id></common:external-ids>
+         |</work:work-summary>""".stripMargin
+      }
+      .mkString("\n")
+    Files.writeString(
+      input,
+      s"""<record:record xmlns:record="http://www.orcid.org/ns/record"
+         |  xmlns:common="http://www.orcid.org/ns/common" xmlns:work="http://www.orcid.org/ns/work"
+         |  xmlns:activities="http://www.orcid.org/ns/activities">
+         |  <common:orcid-identifier><common:path>0000-0002-1825-0097</common:path></common:orcid-identifier>
+         |  <activities:activities-summary>$works</activities:activities-summary>
+         |</record:record>""".stripMargin
+    )
+    val spec = SourceNormalizeJob.Spec(
+      new Path(input.toUri),
+      new Path(root.resolve("out").toUri),
+      "orcid",
+      "author",
+      "sample",
+      "test",
+      1,
+      IdHash.textHash("cfg")
+    )
+    val result = SourceNormalizeJob.run(spec, localConf(root))
+    assertEquals(result.counters.toMap.apply("ACCEPTED_RECORDS"), 1L)
+    val dir = Paths.get(result.jobDir.toUri)
+    val assertions = partLines(dir.resolve("assertions"))
+      .map { line =>
+        Wire.readValidated[OrcidWorkAssertion](line).fold(error => fail(error.message), identity)
+      }
+      .sortBy(_.putCode)
+    val workId = "work:doi:10.1234/😀"
+    assertEquals(assertions.map(_.identifiers.head), identifiers)
+    assertEquals(
+      assertions.map(_.workIds),
+      Vector(Vector(workId), Vector(workId), Vector.empty, Vector.empty, Vector.empty)
+    )
+    val authors = partLines(dir.resolve("authors")).map { line =>
+      Wire.readValidated[SourceAuthorObservation](line).fold(error => fail(error.message), identity)
+    }
+    assertEquals(authors.map(_.workIds), Vector(Vector(workId)))
+    assert(assertions.forall(_.provenance.runId == result.runId))
+    assertEquals(authors.head.provenance.sourceRecordIds, Vector("0000-0002-1825-0097"))
+    assertEquals(authors.head.provenance.policyVersion, Some("source-normalize-orcid-v2"))
+    val manifest = Wire
+      .readValidated[RunManifest](Files.readString(dir.resolve(JobSupport.ManifestFile)))
+      .fold(error => fail(error.message), identity)
+    assertEquals(manifest.parameters("policyVersion"), "source-normalize-orcid-v2")
+    val replay = SourceNormalizeJob.run(spec, localConf(root))
+    assert(replay.skipped)
+    assertEquals(replay.jobDir, result.jobDir)
+  }
 
   test("rejects a truncated later gzip member and keeps a valid neighboring profile") {
     val input = tempDir("j02-members-truncated")
@@ -375,6 +448,18 @@ class SourceNormalizeJobSuite extends munit.FunSuite:
         Wire.readValidated[T](s).fold(e => fail(e.message), identity)
       )
     val ow = job("datasets/samples/openalex/openalex-works.jsonl", "openalex", "work")
+    val written = ow.counters.toMap - "REJECTS_WRITTEN"
+    assertEquals(
+      written.filter((name, _) => name.endsWith("_WRITTEN")),
+      Map(
+        "AFFILIATIONS_WRITTEN" -> 61L,
+        "INSTITUTIONS_WRITTEN" -> 34L,
+        "MENTIONS_WRITTEN" -> 61L,
+        "METADATA_WRITTEN" -> 20L,
+        "TOPICS_WRITTEN" -> 60L,
+        "WORKS_WRITTEN" -> 20L
+      )
+    )
     val affiliation = rows[SourceWorkAffiliation](ow, "affiliations")
       .find(x => x.sourceRecordId == "W2143114052" && x.position == 0)
       .get

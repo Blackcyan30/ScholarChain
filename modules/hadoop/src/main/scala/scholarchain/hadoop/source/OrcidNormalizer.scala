@@ -7,7 +7,7 @@ import org.w3c.dom.Element
 import org.xml.sax.{InputSource, SAXParseException}
 import org.xml.sax.helpers.DefaultHandler
 import scala.util.control.NonFatal
-import scholarchain.core.ids.{ExternalIds, StableIds}
+import scholarchain.core.ids.{ExternalIds, OrcidWorkIdentifiers, StableIds}
 import scholarchain.core.model.*
 import scholarchain.hadoop.common.RunContext
 
@@ -152,12 +152,9 @@ object OrcidNormalizer:
             .distinct
           val workIds = workIdentifiers
             .filter(_.relationship.contains("self"))
-            .flatMap { i =>
-              i.kind.toLowerCase(java.util.Locale.ROOT) match
-                case "doi"   => StableIds.workId(SourceType.Crossref, i.value).toOption
-                case "arxiv" => StableIds.workId(SourceType.Arxiv, i.value).toOption
-                case _       => None
-            }
+            .flatMap(identifier =>
+              OrcidWorkIdentifiers.normalize(identifier).toOption.map(_.workId)
+            )
             .distinct
           OrcidWorkAssertion(
             OrcidWorkAssertion.id(id, code),

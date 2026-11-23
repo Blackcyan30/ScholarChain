@@ -42,7 +42,7 @@ Later jobs add their section and reuse the shared plumbing below.
 
 ## J01 DblpExtractJob (`scholarchain.hadoop.dblp.DblpExtractJob`)
 
-Job name `J01-dblp-extract`, policy version `dblp-extract-v1`.
+Job name `J01-dblp-extract`, policy version `dblp-extract-v2`.
 
 | Item | Contract |
 |---|---|
@@ -71,12 +71,13 @@ Job name `J01-dblp-extract`, policy version `dblp-extract-v1`.
 | Tests | `tests/module-unit/hadoop/`: `DblpXmlRecordReaderSuite`, `DblpXmlParserSuite`, `DblpExtractorSuite`, `CommonJobPlumbingSuite`, `DblpExtractJobSuite`. |
 
 Inputs must contain plain decompressed XML.
-Codec detection uses filename-based Hadoop detection and does not protect against a
-compressed file with a misleading name; P04-B12 tracks this limitation.
+The split scan refuses compressed paths identified by Hadoop and detects a gzip header
+even when the file has an XML suffix.
 
 ## J02 SourceNormalizeJob (`scholarchain.hadoop.source.SourceNormalizeJob`)
 
-Job name `J02-source-normalize`, policy `source-normalize-v1`.
+Job name `J02-source-normalize`, with policy `source-normalize-v1` for Crossref and
+OpenAlex and `source-normalize-orcid-v2` for ORCID.
 
 - `TextInputFormat` delivers byte offsets and JSON lines for Crossref and OpenAlex.
 - `WholeFileInputFormat` delivers offset zero and one complete UTF-8 ORCID XML profile per
@@ -116,6 +117,10 @@ Job name `J02-source-normalize`, policy `source-normalize-v1`.
   OpenAlex affiliations retain strings and author positions.
   ORCID employment ROR IDs are institution IDs, and other employer IDs use
   `organization:<source>` in the author observation.
+  ORCID retains the raw identifiers and relationships in its work assertions.
+  Valid self DOI and arXiv assertions contribute canonical work IDs to the work
+  assertion and author observation, including literal and escaped supplementary DOI
+  characters in resolver URLs.
   Crossref alternative IDs keep the `alternative-id` kind.
 - `SourceNormalizeJobSuite` runs each supported source and mode on checked-in samples
   and tests distinct selections and replays under one snapshot.
@@ -149,27 +154,28 @@ The `index/` directory exists even when no work has an exact identifier.
 ## J04 ExactIdentifierJoinJob
 
 Entry point `scholarchain.hadoop.link.ExactIdentifierJoinJob` runs two Hadoop jobs.
-Both stages use policy `exact-join-v3`, which changes their run IDs.
-The input is J03 `index/`, gzip JSON lines of `ExactIdentifierKey` v1.
-The first mapper keys work assertions by subject ID; the reducer groups those assertions.
-Under P04-B8, every author-mention assertion is copied unchanged to the first stage's
-`deferred/` output and counted as `DEFERRED_MENTION_ASSERTIONS`.
-No author-mention exact assertion enters the second stage or produces an exact candidate.
-The second mapper also rejects an author assertion if one appears in its input.
+Both stages use policy `exact-join-v4`.
+The primary mapper reads `ExactIdentifierKey` v1 gzip JSON lines from J03 `index/` and
+keys assertions by subject ID.
+An optional second mapper reads normalized `WorkRecord` JSON lines and emits bindings
+by subject ID when the work, author position and declared provenance agree.
+The subject reducer defers each mention assertion without an identical binding and
+counts it as `DEFERRED_MENTION_ASSERTIONS`.
+With no selected author works, the reducer defers all mention assertions.
 Duplicate identical assertions are counted, and distinct provenance assertions are retained.
 If one identifier family has conflicting values, the original keys go to `conflicts/`.
 If source provenance has multiple native IDs, an invalid native ID, or a work ID that
 disagrees with its source ID, the original keys go to `unresolved/` without matching.
 Distinct assertions for a bound subject remain conflicts even when one differs from its
 native identifier; a lone non-native assertion is unresolved.
-The v1 mention key does not carry an author position to verify its work association.
-Other subjects produce versioned `SubjectIndexEntry` v1 in `clean/`.
+The subject reducer writes `SubjectIndexEntry` v2 in `clean/` and attaches the verified
+author position when present.
 The second mapper keys the clean records by identifier family and normalized value.
+It checks the carried position and provenance before shuffling author assertions.
 The reducer compares the subjects' other asserted identifiers before producing a match.
 Conflicting subjects go to `ExactPairConflict` v1 in `conflicts/`, preserving both sides.
-Equal work identifiers with no contradictory shared family produce `MatchCandidate` v1 in
-`matches/` with `EXACT_IDENTIFIER` and feature `exactIdentifier=1`.
-These are evidence candidates, not merge decisions.
+Equal identifiers with no contradictory shared family produce work or researcher
+`MatchCandidate` v1 in `matches/` with `EXACT_IDENTIFIER` and `exactIdentifier=1`.
 Contradictions unavailable in the v1 inputs cannot be detected.
 Both reducers stream groups above `--max-block-size` to review output without expansion.
 The subject stage uses `conflicts/` for an oversized group and increments `OVERSIZE_BLOCKS`.
@@ -178,10 +184,16 @@ Both use hash partitioning on the complete key, no combiner, and `--reducers` (d
 Both write versioned rejects for invalid wire input and reconcile accepted and rejected counts.
 Counters include `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `REJECTED_RECORDS`,
 `SCHEMA_FAILURE_RECORDS`, `REJECTS_WRITTEN`, `DUPLICATE_RECORDS`, `CONFLICT_RECORDS`,
-`OVERSIZE_BLOCKS`, `DEFERRED_MENTION_ASSERTIONS` in the first stage, and
-`EXACT_MATCHES_WRITTEN` in the second stage.
+`OVERSIZE_BLOCKS`, `VERIFIED_MENTION_ASSERTIONS`, `DEFERRED_MENTION_ASSERTIONS`,
+`CLEAN_ASSERTIONS_WRITTEN` in the first stage, and `EXACT_MATCHES_WRITTEN` in the second.
 Each job has its own snapshot, run ID, gzip outputs, counters, manifest and completion marker.
 Its output base and run parameters follow the J03 layout; S3 prefixes are not yet fixed.
+Both stages record the index inventory version and location fingerprint.
+When author works are supplied, both record their selection and location
+fingerprints, inventory version and producer run and snapshot IDs.
+For the standalone CLI, pass `--author-work-input`, `--author-work-fingerprint`,
+`--author-work-run-ids` and `--author-work-snapshot-ids` together.
+Use comma-separated lists and pair run IDs with snapshot IDs by position.
 `LinkJobsSuite` tests local subject conflicts, cross-subject conflicts and exact candidates.
 
 ## J05 BlockingKeyJob
@@ -210,7 +222,9 @@ J03-J06 require `--input-fingerprint sha256:<64 lowercase hex>`.
 The caller must provide a digest identifying the exact selected immutable input, including
 its content or an equivalent immutable upstream run and output selection.
 It participates in the run ID and manifest; the job does not independently rehash input.
-J04 derives its second-stage fingerprint from the first-stage run and `clean/` selection.
+Standalone J04 derives its second-stage fingerprint from the first-stage run and `clean/`
+selection.
+The bounded driver verifies the persisted clean row counter and hashes the clean parts.
 The source-pair bucket fallback can amplify each author into up to 32 additional entries.
 
 ## J06 CandidateJoinJob
@@ -307,3 +321,93 @@ group or memory grows with a team and the quadratic cost is only output volume.
 The `--max-team-size` threshold defaults to 500.
 Teams above it are counted and copied to `oversize-teams/` as well as expanded.
 The threshold and policy both contribute to the run ID.
+
+## J09 GraphCandidateExportJob
+
+Entry point `scholarchain.hadoop.graphoutput.GraphCandidateExportJob` consumes explicit
+gzip or plain JSON line inputs using `TextInputFormat`.
+The mapper validates core wire records and keys each as `kind` and stable record key;
+malformed, invalid and unsupported records become versioned rejects.
+There is no combiner.
+`HashKeyPartitioner` partitions the whole key; the default is two reducers.
+The reducer writes every value unchanged to its typed named output, retaining duplicates.
+Outputs are `works`, `mentions`, `authorship`, `teams`, `pairs` (v3), `topics`,
+`institutions`, `metadata`, `affiliations`, `decisions`, and `rejects`.
+The reducer increments `ScholarChain.Export` by output kind.
+Input, accepted, rejected, schema failure and rejects written counters reconcile.
+Both shuffle and output use gzip.
+Paths follow the shared snapshot and run layout; S3 prefixes await infrastructure.
+Input fingerprint, input snapshot IDs and input run IDs participate in the run ID.
+The output snapshot label names the export path; input snapshot IDs are declared
+separately and recorded in the manifest.
+Completed output is skipped under the shared idempotency rule.
+Arguments: `--inputs` (comma separated), `--output-base`, `--snapshot-label`,
+`--code-version`, `--config-digest`, `--input-fingerprint`, and
+`--input-snapshot-ids` (comma separated); optional `--input-run-id` and `--reducers`.
+`StandaloneGraphExportSuite` covers the job in isolation.
+`GraphExportSuite` covers the job and local driver.
+
+## Bounded local driver
+
+`scholarchain.hadoop.graphoutput.LocalBoundedPipeline` takes `--input` and
+`--output-base`, with optional comma-separated `--extra-inputs` for typed enrichment.
+When extras are supplied, `--extra-snapshot-ids` supplies their input snapshot IDs.
+The four optional source flags are `--openalex-works`, `--openalex-authors`,
+`--crossref-works` and `--orcid-profiles`.
+Use `--<dataset>-snapshot-label` to override `sample` for any of those datasets or DBLP.
+
+- J01 and the work outputs of J02 feed per-source J03 jobs and a shared J05.
+- The J03 indexes and the producing normalized works feed both stages of J04.
+- J05 blocks feed J06, and J01 works feed J07 then J08.
+- J09 accepts J01 works and mentions, J07 teams and authorship, J08 pairs, J02's
+  supported typed partitions and extra typed rows supplied by the caller.
+- J02 keeps ORCID and OpenAlex author observations and ORCID work assertions in its own
+  outputs for later stages.
+  J04 and J06 write match candidates, and this driver does not turn them into decisions.
+
+The driver inventories local files and immediate visible directory entries before use.
+Hadoop ignores hidden entries and their descendants, and the driver does the same.
+Visible nested directories, explicit hidden inputs, duplicate files, symlinks in selected
+paths and glob metacharacters in local filenames are refused.
+Supply paths without `..`, commas or semicolons.
+Selections must stay immutable for the duration of a run.
+The driver hashes selected bytes and filenames for local source and downstream run IDs.
+J07 binds its normalized DBLP work inventory into its run identity, and J08 binds its
+publication team inventory into its own run identity.
+Before submitting a downstream job, it checks the consumed named output's gzip part
+files against its producer's persisted row counter.
+Missing or partial positive-count output fails, including the J03 index and J05 blocks.
+The driver materializes empty consumed partitions on the initial run when their count
+is zero.
+J09 checks every final partition against its wire contract and reconciles the saved
+accepted and reject totals against the actual gzip rows before reporting success.
+After each stage succeeds, the bounded driver atomically publishes a version 1
+`_local-output-receipt.json` in that stage directory.
+It records the relative snapshot, run and job path, the named output directories and
+SHA-256 digests of their gzip parts and the completion metadata.
+Each stage receipt is limited to 1 MiB.
+On replay the driver verifies that receipt before it reuses any stage, including
+reported outputs that have no downstream consumer.
+Hidden entries are ignored except for the receipt and the completion metadata.
+Pre-receipt outputs, interrupted stages and checksum mismatches fail in place.
+Use a fresh output base to rerun after one of these errors.
+The driver holds a local filesystem lock for the output base during the run.
+Each stage prints its run path, reducer count, elapsed time in milliseconds, counters
+and cache status.
+
+From the repository root, set `pipeline_output` to a fresh absolute directory with no
+symlink components, then run:
+
+```bash
+source toolchain/env.sh
+samples_dir="$(pwd -P)/datasets/samples"
+sbt -Dsbt.task.cpus=1 'set hadoop / Test / run / fork := true' "hadoop/Test/runMain \
+  scholarchain.hadoop.graphoutput.LocalBoundedPipeline \
+  --input $samples_dir/dblp/dblp-sample.xml --output-base $pipeline_output \
+  --openalex-works $samples_dir/openalex/openalex-works.jsonl \
+  --openalex-authors $samples_dir/openalex/openalex-authors.jsonl \
+  --crossref-works $samples_dir/crossref/crossref-works.jsonl \
+  --orcid-profiles $samples_dir/orcid"
+```
+
+Use the same output path to exercise reuse and a fresh path to compare typed output rows.

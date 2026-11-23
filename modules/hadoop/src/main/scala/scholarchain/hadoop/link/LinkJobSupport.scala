@@ -124,7 +124,7 @@ object LinkJobSupport:
     )
     val dir = OutputLayout(spec.outputBase, spec.snapshotId, runId).jobDir(name)
     val fs = dir.getFileSystem(base)
-    if !JobSupport.prepareOutput(fs, dir) then Result(runId, dir, true, Vector.empty)
+    if !JobSupport.prepareOutput(fs, dir, base) then Result(runId, dir, true, Vector.empty)
     else
       val conf = new Configuration(base)
       JobSupport.configureCompression(conf)

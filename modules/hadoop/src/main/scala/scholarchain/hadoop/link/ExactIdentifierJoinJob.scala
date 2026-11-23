@@ -219,10 +219,21 @@ object ExactIdentifierJoinJob:
       conf: Configuration = new Configuration(),
       authorWorks: Option[AuthorWorks] = None
   ): LinkJobSupport.Result =
+    runSelected(spec, conf, authorWorks, Vector.empty)
+
+  /** A source-specific J03 index can contribute to the same identifier join as the DBLP index. */
+  private[hadoop] def runSelected(
+      spec: LinkJobSupport.Spec,
+      conf: Configuration,
+      authorWorks: Option[AuthorWorks],
+      additionalIndexes: Vector[Path],
+      cleanFingerprint: LinkJobSupport.Result => Option[String] = _ => None
+  ): LinkJobSupport.Result =
     val subjectConf = new Configuration(conf)
     subjectConf.unset(AuthorWorkSourcesKey)
     val input = new SelectionInputFormat
-    lazy val indexFiles = input.files(Vector(spec.input), subjectConf)
+    val indexPaths = spec.input +: additionalIndexes
+    lazy val indexFiles = input.files(indexPaths, subjectConf)
     lazy val indexParameters = Map(
       "indexLocationsFingerprint" -> locationsFingerprint(indexFiles),
       "inputInventoryVersion" -> InputInventoryVersion
@@ -241,7 +252,7 @@ object ExactIdentifierJoinJob:
           IdHash.TextHashPattern.matches(selection.fingerprint),
           "invalid author-work fingerprint"
         )
-        val paths = spec.input +: selection.inputs
+        val paths = indexPaths ++ selection.inputs
         require(selection.inputs.nonEmpty, "author-work inputs required")
         require(paths.distinct == paths, "overlapping J04 inputs are not allowed")
         require(
@@ -282,6 +293,7 @@ object ExactIdentifierJoinJob:
       subjectConf,
       additional
     )
+    val fingerprint = cleanFingerprint(first).getOrElse(IdHash.textHash(first.runId + "/clean"))
     val clean = new Path(first.jobDir, "clean")
     val cleanFs = clean.getFileSystem(conf)
     cleanFs.mkdirs(clean)
@@ -294,7 +306,7 @@ object ExactIdentifierJoinJob:
     val second = subjectSpec.copy(
       input = clean,
       inputRunIds = subjectSpec.inputRunIds :+ first.runId,
-      inputFingerprint = IdHash.textHash(first.runId + "/clean")
+      inputFingerprint = fingerprint
     )
     LinkJobSupport.run(
       second,
@@ -483,6 +495,7 @@ object ExactIdentifierJoinJob:
             clean.foreach(e =>
               write("clean", Wire.write(SubjectIndexEntry(e, clean, authorPositions.get(e))))
             )
+            ctx.getCounter("ScholarChain", "CLEAN_ASSERTIONS_WRITTEN").increment(clean.size.toLong)
           else
             clean.foreach(e => write("unresolved", Wire.write(e)))
             ctx.getCounter("ScholarChain", "UNRESOLVED_ASSERTIONS").increment(clean.size)

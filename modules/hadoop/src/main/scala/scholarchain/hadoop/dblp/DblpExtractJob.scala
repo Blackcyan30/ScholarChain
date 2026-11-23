@@ -89,7 +89,7 @@ object DblpExtractJob:
     val layout = OutputLayout(spec.outputBase, spec.snapshotId, runId)
     val jobDir = layout.jobDir(JobName)
     val fs = jobDir.getFileSystem(baseConf)
-    if !JobSupport.prepareOutput(fs, jobDir) then
+    if !JobSupport.prepareOutput(fs, jobDir, baseConf) then
       Result(runId, jobDir, skipped = true, Vector.empty)
     else
       val conf = new Configuration(baseConf)

@@ -91,7 +91,8 @@ object CoauthorPairExpansionJob:
     val runId = spec.runId
     val jobDir = OutputLayout(spec.outputBase, spec.snapshotId, runId).jobDir(JobName)
     val fs = jobDir.getFileSystem(baseConf)
-    if !JobSupport.prepareOutput(fs, jobDir) then Result(runId, jobDir, true, Vector.empty)
+    if !JobSupport.prepareOutput(fs, jobDir, baseConf) then
+      Result(runId, jobDir, true, Vector.empty)
     else
       val conf = new Configuration(baseConf)
       JobSupport.configureCompression(conf)

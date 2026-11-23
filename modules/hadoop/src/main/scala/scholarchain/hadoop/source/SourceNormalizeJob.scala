@@ -1,5 +1,6 @@
 package scholarchain.hadoop.source
 
+import java.util.Locale
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.fs.Path
 import org.apache.hadoop.io.{LongWritable, NullWritable, Text}
@@ -20,6 +21,7 @@ import scholarchain.hadoop.common.*
 object SourceNormalizeJob:
   val JobName = "J02-source-normalize"
   val PolicyVersion = "source-normalize-v1"
+  private val OrcidPolicyVersion = "source-normalize-orcid-v2"
   val SourceKey = "scholarchain.source.kind"
   val ModeKey = "scholarchain.source.mode"
   val outputs = Vector(
@@ -34,6 +36,9 @@ object SourceNormalizeJob:
     "rejects"
   )
 
+  private[hadoop] def outputCounterName(name: String): String =
+    name.toUpperCase(Locale.ROOT) + "_WRITTEN"
+
   final case class Spec(
       input: Path,
       outputBase: Path,
@@ -46,6 +51,9 @@ object SourceNormalizeJob:
       attempt: Int = 1,
       maxFileBytes: Int = 16777216
   ):
+    private[SourceNormalizeJob] def policyVersion: String =
+      if source == "orcid" then OrcidPolicyVersion else PolicyVersion
+
     def snapshotId: String = StableIds
       .snapshotId(source, snapshotLabel)
       .fold(e => throw new IllegalArgumentException(e.message), identity)
@@ -54,7 +62,7 @@ object SourceNormalizeJob:
       val parameters = Map(
         "source" -> source,
         "mode" -> mode,
-        "policyVersion" -> PolicyVersion,
+        "policyVersion" -> policyVersion,
         "maxFileBytes" -> maxFileBytes.toString,
         "inputSelection" -> inputSelection.toString
       )
@@ -101,11 +109,11 @@ object SourceNormalizeJob:
     val id = manifest.runId
     val dir = OutputLayout(spec.outputBase, spec.snapshotId, id).jobDir(JobName)
     val fs = dir.getFileSystem(baseConf)
-    if !JobSupport.prepareOutput(fs, dir) then Result(id, dir, true, Vector.empty)
+    if !JobSupport.prepareOutput(fs, dir, baseConf) then Result(id, dir, true, Vector.empty)
     else
       val conf = new Configuration(baseConf)
       JobSupport.configureCompression(conf)
-      RunContext(id, spec.snapshotId, PolicyVersion, JobName).toConf(conf)
+      RunContext(id, spec.snapshotId, spec.policyVersion, JobName).toConf(conf)
       conf.set(SourceKey, spec.source)
       conf.set(ModeKey, spec.mode)
       conf.setInt("scholarchain.source.max.file.bytes", spec.maxFileBytes)
@@ -188,7 +196,7 @@ object SourceNormalizeJob:
     private def emit[T: RecordCodec](name: String, values: Vector[T], ctx: Ctx): Unit =
       values.foreach { value =>
         write(name, Wire.write(value))
-        ctx.getCounter("ScholarChain", name.toUpperCase + "_WRITTEN").increment(1)
+        ctx.getCounter(JobCounter.Group, outputCounterName(name)).increment(1)
       }
     override def map(offset: LongWritable, text: Text, ctx: Ctx): Unit =
       JobCounter.InputRecords.inc(ctx)

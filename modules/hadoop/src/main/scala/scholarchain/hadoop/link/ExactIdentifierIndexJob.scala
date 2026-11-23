@@ -96,7 +96,7 @@ object ExactIdentifierIndexJob:
       case _          => throw new IllegalArgumentException("unsupported dataset-id for work index")
     val dir = OutputLayout(spec.outputBase, spec.snapshotId, spec.runId).jobDir(JobName)
     val fs = dir.getFileSystem(baseConf)
-    if !JobSupport.prepareOutput(fs, dir) then Result(spec.runId, dir, true, Vector.empty)
+    if !JobSupport.prepareOutput(fs, dir, baseConf) then Result(spec.runId, dir, true, Vector.empty)
     else
       val conf = new Configuration(baseConf)
       JobSupport.configureCompression(conf)

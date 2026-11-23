@@ -121,7 +121,7 @@ object GraphCandidateExportJob:
     )
     val dir = OutputLayout(spec.outputBase, spec.snapshotId, spec.runId).jobDir(JobName)
     val fs = dir.getFileSystem(base)
-    if !JobSupport.prepareOutput(fs, dir) then Result(spec.runId, dir, true, Vector.empty)
+    if !JobSupport.prepareOutput(fs, dir, base) then Result(spec.runId, dir, true, Vector.empty)
     else
       val conf = new Configuration(base)
       JobSupport.configureCompression(conf)

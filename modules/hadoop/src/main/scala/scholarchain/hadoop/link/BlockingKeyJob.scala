@@ -3,7 +3,8 @@ package scholarchain.hadoop.link
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.io.{LongWritable, NullWritable, Text}
 import org.apache.hadoop.mapreduce.Mapper
-import org.apache.hadoop.mapreduce.lib.input.FileSplit
+import org.apache.hadoop.fs.Path
+import org.apache.hadoop.mapreduce.lib.input.{FileInputFormat, FileSplit, TextInputFormat}
 import org.apache.hadoop.mapreduce.lib.output.MultipleOutputs
 import scholarchain.core.ids.IdHash
 import scholarchain.core.model.*
@@ -129,6 +130,30 @@ object BlockingKeyJob:
 
   def run(spec: LinkJobSupport.Spec, conf: Configuration = new Configuration()) =
     LinkJobSupport.run(spec, JobName, Policy, classOf[BlockMapper], None, Vector("blocks"), conf)
+
+  private[hadoop] def runSelected(
+      spec: LinkJobSupport.Spec,
+      conf: Configuration,
+      additionalWorks: Vector[Path],
+      snapshotIds: Vector[String]
+  ): LinkJobSupport.Result =
+    LinkJobSupport.run(
+      spec,
+      JobName,
+      Policy,
+      classOf[BlockMapper],
+      None,
+      Vector("blocks"),
+      conf,
+      LinkJobSupport.AdditionalInputs(
+        snapshotIds,
+        configureInput = Some(job =>
+          FileInputFormat.setInputPaths(job, (spec.input +: additionalWorks)*)
+          job.setInputFormatClass(classOf[TextInputFormat])
+          job.setMapperClass(classOf[BlockMapper])
+        )
+      )
+    )
   def main(args: Array[String]): Unit = println(run(LinkJobSupport.parse(args)))
 
   final class BlockMapper extends Mapper[LongWritable, Text, NullWritable, Text]:

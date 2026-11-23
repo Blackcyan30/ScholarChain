@@ -26,6 +26,10 @@ object JobSupport:
     conf.setBoolean("mapreduce.output.fileoutputformat.compress", true)
     conf.set("mapreduce.output.fileoutputformat.compress.codec", GzipCodec)
 
+  def prepareOutput(fs: FileSystem, dir: Path, conf: Configuration): Boolean =
+    if conf.getBoolean(LocalOutputReceipt.Enabled, false) then LocalOutputReceipt.prepare(dir)
+    else prepareOutput(fs, dir)
+
   /** Idempotent output rule: a job directory is complete with `_SUCCESS`, counters and a validated
     * manifest bound to its job and run path. Returns false for a complete directory; otherwise
     * removes any partial directory left by an earlier attempt and returns true (run the job). The
