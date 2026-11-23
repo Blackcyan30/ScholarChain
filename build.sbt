@@ -23,6 +23,10 @@
 //   - Tests: MUnit only. No ScalaTest, specs2 or JUnit-style framework.
 //   - Logging: slf4j-api everywhere, one implementation (logback) in Runtime scope.
 
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.attribute.FileTime
+
 val V = Versions
 
 // Fail fast: compiling with --release N needs a full JDK (lib/ct.sym) of at least N. A
@@ -222,6 +226,37 @@ lazy val storage = module("storage", "storage")
 
 lazy val rag = module("rag", "rag")
   .dependsOn(core, storage)
+  .settings(
+    Compile / resourceGenerators += Def.task {
+      val root = (ThisBuild / baseDirectory).value.toPath.toRealPath()
+      val managed = (Compile / resourceManaged).value
+      val semantic = "prompts/schemas/semantic-context-v1.json"
+      val synthesis = Seq(
+        "prompts/runtime/answer-synthesis-v1.txt",
+        "prompts/schemas/answer-claims-v1.json"
+      )
+      // Older checkouts can package the semantic schema alone if both synthesis paths are absent.
+      val legacy = synthesis.forall(path => Files.notExists(root.resolve(path), NOFOLLOW_LINKS))
+      val required = if (legacy) Seq(semantic) else semantic +: synthesis
+      val resources = required.map { path =>
+        val source = root.resolve(path)
+        if (!Files.isRegularFile(source, NOFOLLOW_LINKS) || source.toRealPath() != source)
+          throw new MessageOnlyException(s"RAG packaging requires a regular canonical asset: $path")
+        (source.toFile, managed / path)
+      }
+      resources.map { case (source, target) =>
+        val destination = target.toPath
+        if (!target.isFile || Files.mismatch(source.toPath, destination) != -1L) {
+          val previousMtime = target.lastModified()
+          IO.copyFile(source, target)
+          // sbt's resource sync uses mtimes. A same-tick write must still invalidate it.
+          if (target.lastModified() == previousMtime)
+            Files.setLastModifiedTime(destination, FileTime.fromMillis(previousMtime + 1L))
+        }
+        target
+      }
+    }.taskValue
+  )
 
 // Only the service image runs a long-lived JVM that owns its logging, so the logback
 // implementation lives here, in Runtime scope. Hadoop and Spark jobs use the cluster's
