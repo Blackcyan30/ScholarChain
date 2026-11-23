@@ -360,8 +360,8 @@ The shared gate will be presented again when ready.
 
 ## Track 2
 
-- Codex, `track-2`. [Phase 7/8 gate][p08-gate].
-- [C1-C20](docs/agent-runs/human-decisions-2026-11-23.md). Shared `3888f54` via `4807b86`.
+- Codex, `track-2`. [C1-C20](docs/agent-runs/human-decisions-2026-11-23.md).
+- Shared `3888f54` via `4807b86`, Phase 10 build/probe/contracts and Track 2 memory.
 
 ```text
   C2 final (C14, record it verbatim in your STATUS.md section; after any compaction it
@@ -378,37 +378,29 @@ The shared gate will be presented again when ready.
     rollout file under ~/.codex/sessions (turn_context "model").
 ```
 
-### Phase 9
+### Phase 12
 
-P09-B1 closed on typed rerun. P09-B2 holds uncommitted drafts.
+P12-G1 approved at `9834ee1`. [Offline foundation evidence][p12].
+Active work (infra-engineer):
 
-### Phase 10
+- P12-T2: curated work version expiry and review.
+- P12-T3: EMR, ECS, workflow and scoped bootstrap integration.
+- P12-T4: release and bounded pipeline approval and result checks.
 
-Local REST scope reviewed. C20 1,240 passed, six ignored. [Report][p10].
-Shared changes: `build.sbt`, `project/check-packaged-prompts.jsh`, new contract files
-and the Track 2 `PROJECT_MEMORY.md` entry.
-
-```text
-under one gate at the end of phase 10,
-   then straight on to phase 12 (C18, C19).
-```
+Next: review the repairs, then offline fmt, backend-disabled init and validate.
 
 ### Parked
 
-- [P09-B2][p09-b2], rag-engineer: mixed ranking scope, await one more retry approval.
-- P10-B1, human: decide line 1655 scope for native JDK framing errors.
-- P10-B2: historical temporary cleanup denial. Assembly verified.
-- [P10-B3][p10], service-engineer: production entry point and adapters await P09/config.
-- [P08-B9][p08-gate] stays on Track 1. [P08-B10][gate] is human-owned evidence.
+- P12-B1, human: optional assertion denied. [Details][p12].
+- P12-B2, human: combined executable-mode/help check denied. [Details][p12].
+- P12-B3, human: cleanup source review denied. [Details][p12].
+- P12-B4, human: live plan and apply held under C19. [Details][p12].
+- Earlier open items P09-B2, P10-B1/B3 and P08-B10 are in the [combined gate][gate].
 
-Next Phase 12, infra-engineer: offline Terraform authoring, fmt check, init with
-backend disabled and validate. Live plan and apply stay parked.
 Due Nov 25 at 23:00 CST. [Deadline plan][deadline].
 
-[p08-gate]: docs/agent-runs/phase-08/gate-decision-2026-11-23.md
-[p09-b2]: docs/agent-runs/phase-09/run-log.md#p09-b2
-[p10]: docs/agent-runs/phase-10/phase-report.md
+[p12]: docs/agent-runs/phase-12/foundation-local.md
 [deadline]: docs/agent-runs/phase-08/deadline-plan.md
 [gate]: docs/agent-runs/phase-10/gate-packet-corrected.md
 
-[Combined Phase 9/10 human gate][gate]
+[Corrected Phase 9/10 human gate][gate], checkpoint `6fe6a8a`.

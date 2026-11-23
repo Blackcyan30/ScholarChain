@@ -161,7 +161,12 @@ The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
   Preserve the independent route groups and durable-success evidence visibility.
   P09-B2 and deployment configuration hold the live runtime binding.
   Continue offline Phase 12 without awaiting the combined gate.
-  [Phase 9/10 gate](docs/agent-runs/phase-10/gate-packet.md).
+  [Corrected Phase 9/10 gate](docs/agent-runs/phase-10/gate-packet-corrected.md).
+- Phase 12 foundation `9834ee1` uses a repo-local pinned Terraform and signed provider.
+  The course root defines locked S3 state and private two-AZ networking.
+  The foundation checks ran offline with $0 spend.
+  Review the assembled root offline before any later credentialed work.
+  [Foundation evidence](docs/agent-runs/phase-12/foundation-local.md).
 
 ## Open decisions
 
