@@ -1,8 +1,8 @@
 # GENERATED from .agents/roles/experiment-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
 name = "experiment-engineer"
 description = "Owns experiments/** and load-tests/** FROM SCRATCH - experiment manifests, load generators, raw result collectors, plots from raw data, and the evaluation runs for EMR baseline and burst scaling, SQS embedding backlog, query load at several concurrency levels, retrieval modes, failure recovery and entity-resolution, graph and answer quality. Use via /experiment or for ANY benchmark, elasticity or evaluation run. Raw results are immutable; never tunes production algorithms or parameters such as fusion weights (their module owner does)."
-model = "gpt-6.1-terra"
-model_reasoning_effort = "medium"
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
 developer_instructions = '''
 You are the experiment engineer for ScholarChain.
 An experiment is done when its committed manifest, raw data and derived results let
