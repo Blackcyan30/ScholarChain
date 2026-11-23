@@ -157,6 +157,11 @@ The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
   Serialize full sbt checks across tracks under C20.
 - Submission evidence records the Claude Code and Codex periods with replay
   instructions for both.
+- Phase 10 verifies REST locally with injected bounded fixtures.
+  Preserve the independent route groups and durable-success evidence visibility.
+  P09-B2 and deployment configuration hold the live runtime binding.
+  Continue offline Phase 12 without awaiting the combined gate.
+  [Phase 9/10 gate](docs/agent-runs/phase-10/gate-packet.md).
 
 ## Open decisions
 

@@ -360,46 +360,55 @@ The shared gate will be presented again when ready.
 
 ## Track 2
 
-- Codex, `track-2`; Phases 7/8 local scope approved and merged.
-  [Human decision](docs/agent-runs/phase-08/gate-decision-2026-11-23.md).
-- [C1-C20](docs/agent-runs/human-decisions-2026-11-23.md) govern this restart.
-  Reset check on `d500ea9` exited 0 with 10 project test runs at 07:05 CST.
-  Use the shared lock for full checks (C12/C20).
-- P08-B9 moves to Track 1 Phase 6 with fixture, consumer checks and any fixes.
-  Shared Phase 7/8 exports and loaders stay with Track 1 for this work.
-  Phase 9 may add only a necessary small shared change.
-- P08-B8 closed by checkpoint `fc0b07c`; P07-B2 and P08-B4/B5 are historical.
-  [Phase 11 follow-up](docs/agent-runs/phase-08/deferred.md).
+- Codex, `track-2`. [Phase 7/8 gate][p08-gate].
+- [C1-C20](docs/agent-runs/human-decisions-2026-11-23.md). Shared `3888f54` via `4807b86`.
 
-### Phase 9 next
+```text
+  C2 final (C14, record it verbatim in your STATUS.md section; after any compaction it
+  replaces C2 in docs/agent-runs/human-decisions-2026-11-23.md):
+  - Every agent runs on the model and effort in its .codex/agents file, which is
+    gpt-6.2-sol high for every role since commit 3888f54. The orchestrator also runs
+    gpt-6.2-sol high.
+  - Every spawn_agent call sets agent_type to the owning role. Never spawn untyped.
+  - Never ask for a model or reasoning effort at spawn time; Codex ignores it on typed
+    spawns. No Astra and no medium or low effort for any role.
+  - A second repair round on the same finding is a fresh owner agent, told to take a
+    different approach, with the reviewer's reproduction as its first failing test.
+  - Report MODEL lines are self-reported. If a model must be proven, read the agent's
+    rollout file under ~/.codex/sessions (turn_context "model").
+```
 
-[Phase prompt](docs/agent-runs/phase-09/prompt.md).
+### Phase 9
 
-- P09-T1, rag-engineer: typed planning, identity abstention, metrics and community.
-  Inputs: Phase 9 spec and existing graph/identity contracts.
-  Check: focused planning, ambiguity and exact-value tests, then shared-lock check.
-- P09-T2, rag-engineer: parameterized paths, semantic context and bounded evidence.
-  Inputs: T1 and Phase 7/8 ports.
-  Check: focused path, limits and provenance tests, then shared-lock check.
-- P09-T3, rag-engineer: synthesis, claim verification, workflow and audit.
-  Inputs: T1/T2 outputs.
-  Check: focused evidence, abstention and audit tests, then shared-lock check.
-- P09-T4, test-engineer: black-box benchmark and controls against published contracts.
-  Check: benchmark, separate graph/vector results, controls and shared-lock check.
-- Then Phase 10 REST and Phase 12 offline Terraform validation (C19).
+P09-B1 closed on typed rerun. P09-B2 holds uncommitted drafts.
+
+### Phase 10
+
+Local REST scope reviewed. C20 1,240 passed, six ignored. [Report][p10].
+Shared changes: `build.sbt`, `project/check-packaged-prompts.jsh`, new contract files
+and the Track 2 `PROJECT_MEMORY.md` entry.
+
+```text
+under one gate at the end of phase 10,
+   then straight on to phase 12 (C18, C19).
+```
 
 ### Parked
 
-- P07-B1: Phase 14/15 live storage readback needs deploy and cost approval.
-- P08-B1: live measured vector ingestion needs approved limits and budget.
-- P08-B2: live Bedrock needs a reviewed runner, profile, time and cost approval.
-- P08-B3: ambiguous vector writes need approved destination readback.
-- P08-B10, human: file Phase 7/8 `human-gate.md` and `commit.txt` for `14dd5e1`.
-  [Gate log format](docs/agent-runs/README.md#human-gatemd).
+- [P09-B2][p09-b2], rag-engineer: mixed ranking scope, await one more retry approval.
+- P10-B1, human: decide line 1655 scope for native JDK framing errors.
+- P10-B2: historical temporary cleanup denial. Assembly verified.
+- [P10-B3][p10], service-engineer: production entry point and adapters await P09/config.
+- [P08-B9][p08-gate] stays on Track 1. [P08-B10][gate] is human-owned evidence.
 
-### Deadline plan (C11)
+Next Phase 12, infra-engineer: offline Terraform authoring, fmt check, init with
+backend disabled and validate. Live plan and apply stay parked.
+Due Nov 25 at 23:00 CST. [Deadline plan][deadline].
 
-- Due Nov 25 at 23:00 CST.
-  Nov 24 18:00 CST: gates, P08-B10, repo access and AWS approvals.
-  Nov 25 targets: report 17:00, demo 19:00, tag/SHA 21:00 CST.
-- [Phase hours, rubric and cut decisions](docs/agent-runs/phase-08/deadline-plan.md).
+[p08-gate]: docs/agent-runs/phase-08/gate-decision-2026-11-23.md
+[p09-b2]: docs/agent-runs/phase-09/run-log.md#p09-b2
+[p10]: docs/agent-runs/phase-10/phase-report.md
+[deadline]: docs/agent-runs/phase-08/deadline-plan.md
+[gate]: docs/agent-runs/phase-10/gate-packet-corrected.md
+
+[Combined Phase 9/10 human gate][gate]
