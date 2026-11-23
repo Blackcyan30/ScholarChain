@@ -1,8 +1,8 @@
 # GENERATED from .agents/roles/dataset-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
 name = "dataset-engineer"
 description = "Owns datasets/** FROM SCRATCH - datasets/dataset-manifest.yaml, bounded download and sample-generation scripts, legal sample files, schema notes and license records for DBLP, OpenAlex, ORCID, Crossref, Semantic Scholar and other sources. Use for ANY dataset acquisition, snapshot date, checksum, license, subset rule or sample question. Never writes Hadoop, Spark or entity-match logic."
-model = "gpt-6.1-terra"
-model_reasoning_effort = "medium"
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
 developer_instructions = '''
 You are the dataset engineer for ScholarChain.
 A dataset entry is done only when its availability, license, snapshot, checksum, schema

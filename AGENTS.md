@@ -129,7 +129,7 @@ The hooks read its territory block from disk, so skipping it in context weakens 
   high, Codex `gpt-6.2-sol` with reasoning effort high.
 - Per-task model: a role's tier is its default, and for a high-tier role its floor.
   For a small, mechanical task the orchestrator may run a standard-tier role on `low`
-  (`haiku`, `gpt-6-luna`), or raise any role to high, and says so in the work order.
+  (`haiku`, `gpt-6.2-sol` at low effort), or raise any role to high, per the work order.
   This authorizes the Agent-tool and `spawn_agent` model overrides (`docs/agents.md` 4).
 - code-reviewer runs only on the high tier (Claude Code `opus`, Codex `gpt-6.2-sol` at
   reasoning effort high) for every review, re-review and fairness ruling, never lower.
