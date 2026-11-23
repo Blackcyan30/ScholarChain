@@ -1,0 +1,21 @@
+{
+  "recordType": "ExactIndexEntry",
+  "schemaVersion": 4,
+  "entryId": "evidence:26eb5ceb19100735f62f6d45e85ebfd7",
+  "idType": "ORCID",
+  "idValue": "0000-0001-7348-5625",
+  "subjectId": "mention:2c0606b37d7d58018d878d8d5dab7f4d",
+  "provenance": {
+    "sourceType": "OPENALEX",
+    "sourceRecordIds": [
+      "W1"
+    ],
+    "snapshotId": "snapshot:openalex:2026-10-14",
+    "runId": "run:866b57475e14f1b8ca5dec038a049749",
+    "policyVersion": "normalize-v1",
+    "promptVersion": null
+  },
+  "assertionRelationship": null,
+  "orcidAssertion": null,
+  "authorPosition": 0
+}
