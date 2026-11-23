@@ -69,8 +69,9 @@ class DblpXmlRecordReaderSuite extends munit.FunSuite:
 
   test("every possible two-way cut of the sample yields the same records exactly once") {
     val total = Files.size(sampleXml)
+    val conf = new Configuration(false)
     (1L until total).foreach { cut =>
-      val parts = readSplit(sampleXml, 0, cut) ++ readSplit(sampleXml, cut, total - cut)
+      val parts = readSplit(sampleXml, 0, cut, conf) ++ readSplit(sampleXml, cut, total - cut, conf)
       assertEquals(parts, sampleBaseline, s"cut at $cut")
     }
   }
