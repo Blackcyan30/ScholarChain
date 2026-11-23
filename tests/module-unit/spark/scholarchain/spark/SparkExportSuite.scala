@@ -5,6 +5,7 @@ import java.nio.file.{Files, Path}
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.HexFormat
+import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
 import munit.FunSuite
@@ -24,6 +25,9 @@ import scholarchain.core.validation.Validator
 import scholarchain.core.wire.{RecordCodec, Wire}
 
 final class SparkExportSuite extends FunSuite:
+  // The cold local Spark run checks rejection and a complete export in one case.
+  override val munitTimeout: Duration = 90.seconds
+
   private var spark: SparkSession = scala.compiletime.uninitialized
   private var root: Path = scala.compiletime.uninitialized
 
