@@ -74,6 +74,54 @@ Inputs must contain plain decompressed XML.
 Codec detection uses filename-based Hadoop detection and does not protect against a
 compressed file with a misleading name; P04-B12 tracks this limitation.
 
+## J02 SourceNormalizeJob (`scholarchain.hadoop.source.SourceNormalizeJob`)
+
+Job name `J02-source-normalize`, policy `source-normalize-v1`.
+
+- `TextInputFormat` delivers byte offsets and JSON lines for Crossref and OpenAlex.
+- `WholeFileInputFormat` delivers offset zero and one complete UTF-8 ORCID XML profile per
+  plain or gzip input file.
+  It reads concatenated gzip members in order and applies `--max-file-bytes` to their
+  total decompressed size (default 16 MiB, maximum 64 MiB).
+  Reader keys `-1`, `-2`, `-3`, `-4` and `-5` signal oversize, unsupported compression,
+  damaged gzip, a failed storage read and malformed UTF-8, respectively.
+  A reader failure uses offset zero in the reject location.
+- The mapper writes `(NullWritable, Text)` as versioned gzip JSON lines in `works/`,
+  `mentions/`, `metadata/`, `affiliations/`, `authors/`, `assertions/`,
+  `institutions/`, `topics/` and `rejects/`.
+  There is no combiner or partitioner and the job uses zero reducers.
+- Rejects carry input path and offset for malformed or unsupported records, missing
+  fields, invalid identifiers, schema failures, damaged gzip and storage read failures.
+  Malformed UTF-8 is rejected before XML parsing without a text excerpt.
+- Counters include `INPUT_RECORDS`, `ACCEPTED_RECORDS`, `REJECTED_RECORDS`,
+  `MALFORMED_RECORDS`, `UNSUPPORTED_RECORDS`, `MISSING_FIELD_RECORDS`,
+  `INVALID_IDENTIFIER_RECORDS` and `SCHEMA_FAILURE_RECORDS`.
+  Each output directory has a matching uppercase `_WRITTEN` counter.
+- The declared input path or Hadoop glob selects files in the snapshot and replaces any
+  inherited Hadoop input paths.
+  Outputs use `<output-base>/snapshot=<source>.<label>/run_id=<hex>/J02-source-normalize/`.
+  Infrastructure supplies S3 prefixes.
+  The manifest records the qualified path or glob as `parameters.inputSelection`.
+  That selector, source, mode, byte limit and policy all contribute to the run ID.
+  Selected files and glob membership are immutable within a snapshot.
+  Repeating a completed run with the same selector skips the output directory.
+- Required arguments are `--input`, `--output-base`, `--source`, `--mode`,
+  `--snapshot-label`, `--code-version`, `--config-version` and `--config-digest`.
+  `--attempt` and `--max-file-bytes` are optional.
+  Source and mode pairs are `crossref/work`, `openalex/work`, `openalex/author` and
+  `orcid/author`.
+- J03 reads work records, which include nested author mentions.
+  J09 can consume the normalized work, mention, topic, institution, metadata and
+  affiliation outputs.
+  OpenAlex affiliations retain strings and author positions.
+  ORCID employment ROR IDs are institution IDs, and other employer IDs use
+  `organization:<source>` in the author observation.
+  Crossref alternative IDs keep the `alternative-id` kind.
+- `SourceNormalizeJobSuite` runs each supported source and mode on checked-in samples
+  and tests distinct selections and replays under one snapshot.
+  Its ORCID cases cover truncated members, storage read failures, CRC failures,
+  30,000 empty members, the exact decompressed byte limit and malformed UTF-8.
+
 ## J03 ExactIdentifierIndexJob
 
 `scholarchain.hadoop.link.ExactIdentifierIndexJob` reads `WorkRecord` v1 JSON lines,
