@@ -2,6 +2,7 @@
 // jshell -q -R-Dscholarchain.test.jar=/path/to/artifact.jar \
 //     project/check-packaged-prompts.jsh
 // Add -R-Dscholarchain.test.semanticOnly=true for a legacy jar with only the schema.
+// Add -R-Dscholarchain.test.servicesAssembly=true for the assembled services jar.
 import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -9,6 +10,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipFile;
 
 int checkPackagedPrompts() {
@@ -49,9 +52,22 @@ int checkPackagedPrompts() {
         if (!packaged.equals(expected.stream().sorted().toList())) {
             throw new IOException("Unexpected prompt entries: " + packaged);
         }
+        if (Boolean.getBoolean("scholarchain.test.servicesAssembly")) {
+            var expectedNettyModules = Set.of(
+                "netty-buffer", "netty-codec", "netty-codec-http", "netty-codec-http2",
+                "netty-common", "netty-handler", "netty-resolver", "netty-transport",
+                "netty-transport-classes-epoll", "netty-transport-native-unix-common");
+            var version = loader.loadClass("io.netty.util.Version");
+            var identify = version.getMethod("identify", ClassLoader.class);
+            var modules = (Map<?, ?>) identify.invoke(null, loader);
+            if (!modules.keySet().containsAll(expectedNettyModules)) {
+                throw new IOException("Incomplete Netty version metadata: " + modules.keySet());
+            }
+            System.out.printf("Verified Netty version metadata for %d modules%n", modules.size());
+        }
         System.out.printf("Verified %d exact-byte prompt resources%n", expected.size());
         return 0;
-    } catch (IOException error) {
+    } catch (IOException | ReflectiveOperationException error) {
         System.err.println(error.getMessage());
         return 1;
     }

@@ -107,6 +107,8 @@ def packagingSettings(outDir: Def.Initialize[File]) = Seq(
     (path: String) =>
       path match {
         case PathList("META-INF", "services", _*) => MergeStrategy.concat
+        // Netty loads each module's distinct version properties through one classloader.
+        case "META-INF/io.netty.versions.properties" => MergeStrategy.concat
         case PathList("META-INF", xs @ _*)
             if xs.lastOption.exists(_.toLowerCase.matches(".*\\.(sf|dsa|rsa)")) =>
           MergeStrategy.discard
