@@ -557,3 +557,116 @@ This is `RunManifest.configDigest`.
 - No project dependency.
 
 Allowed by the boundary table in `AGENTS.md`; no module depends on `services`.
+
+## Phase 7 export contracts, schema version 1
+
+Source: `docs/agent-runs/phase-07/20261122T084110Z-domain-engineer-P07-T2-api.md`.
+Corrections are in `docs/agent-runs/phase-07/` in the attachment named
+`20261122T084700Z-domain-engineer-P07-T2-api-addendum.md`.
+Unicode and duplicate-edge corrections are in the same folder in
+`20261122T085300Z-domain-engineer-P07-T2-api-addendum.md`.
+The guarded semantic ID producer API is in the same folder in
+`20261122T085830Z-domain-engineer-P07-T2-api-addendum.md`.
+Each record below is in `scholarchain.core.model` and has a companion `RecordCodec`
+and `Validator`.
+`Wire.readValidated` checks the version 1 envelope and record invariants.
+The six golden JSON files in `tests/module-unit/core/resources/export-v1/` also form
+the small shared sample set for both tracks.
+
+Community IDs use the stable researcher ID of the lexicographically smallest member.
+The producer selects the representative per window and graph policy and ensures
+membership uniqueness.
+All windows are inclusive and require `windowStartYear <= windowEndYear`.
+Each record's provenance carries its source, run and policy or prompt version.
+
+- `CommunityMembership(communityId: String, researcherId: String,
+  windowStartYear: Int, windowEndYear: Int, provenance: Provenance)` records one member.
+  `communityId` identifies the representative and `researcherId` identifies the member.
+  The representative must sort no later than the member.
+- `CommunitySize(communityId: String, memberCount: Long, windowStartYear: Int,
+  windowEndYear: Int, provenance: Provenance)` records the distinct member count.
+  `communityId` is the representative and `memberCount` must be positive.
+- `CrossCommunityEdge(communityA: String, communityB: String,
+  coauthorEdgeIds: Vector[String], windowStartYear: Int, windowEndYear: Int,
+  provenance: Provenance)` records connections between two communities.
+  Endpoints are distinct representative IDs in canonical order.
+  `coauthorEdgeIds` is a nonempty, distinct list of supporting coauthor edge IDs.
+- `PathEvidence(evidenceId: String, researcherIds: Vector[String],
+  coauthorEdgeIds: Vector[String], sourceUri: String, windowStartYear: Int,
+  windowEndYear: Int, provenance: Provenance)` records an ordered path.
+  `evidenceId` follows `PathEvidence.stableId` described below.
+  The nonempty researcher list contains no duplicates and has one edge ID per hop.
+  Coauthor edge IDs cannot repeat.
+  `sourceUri` identifies the evidence source and must be nonblank.
+  The consumer must load referenced graph edges to verify endpoints and evidence.
+- `SemanticDocument(documentId: String, documentType: DocumentType, entityId: String,
+  sourceVersion: String, ordinal: Option[Int], windowStartYear: Int, windowEndYear: Int,
+  textHash: String, textS3Uri: String, sourcePointers: Vector[String],
+  provenance: Provenance)` references authoritative text in ordinary S3.
+  `documentType` classifies the semantic unit and `entityId` is its stable entity ID.
+  Researcher and community profiles use researcher IDs and paper abstracts use work IDs.
+  Path summaries use evidence IDs and topic-institution summaries use topic or
+  institution IDs.
+  `sourceVersion` identifies its source version and `ordinal` identifies a chunk when
+  present and must be nonnegative.
+  `sourceVersion` cannot contain U+001F.
+  `documentId` follows `SemanticDocument.stableId` using these fields and `textHash`.
+  `textHash` is `IdHash.textHash` of the NFC-normalized text.
+  `textS3Uri` points to the authoritative text.
+  `sourcePointers` identifies contributing sources and must be nonempty and distinct.
+- `LoadManifest(runId: String, destination: String, artifactUri: String,
+  contentHash: String, recordCount: Long, sourcePointers: Vector[String],
+  provenance: Provenance)` identifies a produced artifact.
+  `runId` identifies its producing run and must match `provenance.runId`.
+  `destination` is one of `NEPTUNE`, `DYNAMODB`, `S3_VECTORS` or `S3`.
+  `artifactUri` is the artifact's S3 URI and `contentHash` is its SHA-256 digest.
+  `recordCount` is nonnegative and `sourcePointers` is nonempty and distinct.
+
+String pointers must be nonblank.
+Hashes use `sha256:` followed by 64 lowercase hexadecimal digits.
+Text and artifact S3 URIs require a valid DNS-style bucket and nonempty object path.
+They cannot contain user info, a port, a query or a fragment.
+The path validator checks hop count and coauthor edge ID format without resolving edges.
+
+`PathEvidence.stableId(researcherIds, coauthorEdgeIds, sourceUri, windowStartYear,
+windowEndYear, policyVersion, promptVersion)` returns `evidence:` followed by
+`IdHash.digest` under `scholarchain/path-evidence/v1`.
+Its ordered fields are source URI, start year, end year, policy version or empty,
+prompt version or empty, researcher count, ordered researcher IDs, edge count and
+ordered coauthor edge IDs.
+Numbers are decimal strings and `IdHash.digest` uses the U+001F separator.
+The source URI and each supplied version cannot contain U+001F.
+`ExportHashFields.valid(value: String): Boolean` checks valid UTF-16 and rejects U+001F.
+`PathEvidence.stableId` throws `IllegalArgumentException` for invalid hash fields
+before hashing, including malformed UTF-16 in source URI, identifiers or versions.
+`Wire.readValidated` reports validation errors for invalid input before hashing.
+Semantic document IDs reject malformed UTF-16 in entity ID and source version before
+calling the existing chunk ID function.
+Valid supplementary Unicode characters remain accepted.
+
+`SemanticDocument.stableId(entityId: String, sourceVersion: String,
+documentType: DocumentType, ordinal: Option[Int], textHash: String): String` creates
+the document ID and rejects invalid inputs with `IllegalArgumentException`.
+The entity ID must have the kind accepted for the document type.
+The source version must be nonblank, valid UTF-16 and free of U+001F.
+The optional ordinal must be nonnegative and the text hash must follow the format above.
+For valid inputs, the function delegates to `StableIds.chunkId`, preserving the v1
+formula and existing golden IDs, including supplementary Unicode characters.
+`SemanticDocument.validEntity(documentType, entityId)` exposes the kind check.
+Validation computes the expected ID through the guarded producer API.
+
+### Parquet mapping
+
+Column names match Scala field names.
+The envelope has required UTF8 `BINARY` `recordType` and required `INT32`
+`schemaVersion`.
+Strings and enum wire values map to required UTF8 `BINARY`, `Int` to required `INT32`,
+`Long` to required `INT64`, and `Vector[String]` to a required `LIST` of required
+UTF8 `BINARY` elements.
+`ordinal` maps to optional `INT32`.
+`provenance` is a required struct with required UTF8 `sourceType` enum wire value,
+required `sourceRecordIds` list of required UTF8 strings, required UTF8 `runId`, and
+optional UTF8 `snapshotId`, `policyVersion` and `promptVersion`.
+The nested provenance fields identify the source dataset, source records, optional
+snapshot, producing run and policy or prompt version respectively.
+At least one of `policyVersion` and `promptVersion` must be nonblank.

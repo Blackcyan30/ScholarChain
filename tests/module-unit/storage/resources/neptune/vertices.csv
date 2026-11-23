@@ -1,0 +1,3 @@
+~id,~label,displayName:String(single),policyVersion:String(single),promptVersion:String(single),runId:String(single),snapshotId:String(single),sourceRecordIds:String(single),sourceType:String(single),orcid:String(single)
+"researcher:orcid:0000-0002-1825-0097","Researcher","Jane Smith","graph-v1","","run:535233386a6df95447b5b963f725c981","snapshot:dblp:2024-06-01","[""conf/kdd/SmithJ19""]","DBLP","0000-0002-1825-0097"
+"work:dblp:conf/kdd/SmithJ19","Work","Paper, ""One""","graph-v1","","run:535233386a6df95447b5b963f725c981","snapshot:dblp:2024-06-01","[""conf/kdd/SmithJ19""]","DBLP",""
