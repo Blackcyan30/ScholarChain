@@ -16,11 +16,15 @@ import scholarchain.services.http.{
   ApiError,
   ApiSuccess,
   Caller,
+  DependencyCircuit,
   QueryRoutes,
   QuerySubmission,
   RequestContext
 }
 import scholarchain.storage.dynamodb.DynamoStore
+
+private[services] enum QueryArtifactState:
+  case Pending, Published, Failed
 
 final class QueryService(
     execution: QueryExecution,
@@ -32,7 +36,8 @@ final class QueryService(
   private val sessions = new QuerySessions(store)
   private val workers = new QueryWorkers(settings)
   private val control = new QueryControl(settings)
-  private val circuit = new QueryCircuit(settings, clock)
+  private val circuit =
+    new DependencyCircuit(settings.circuitFailureThreshold, settings.circuitResetMs, clock)
 
   override def close(): Unit =
     workers.close()
@@ -157,8 +162,21 @@ final class QueryService(
 
   /** Ownership check for evidence and explain routes using the same durable query identity. */
   def authorizeQuery(queryId: String, context: RequestContext): Either[ApiError, Unit] =
+    ownedQuery(queryId, context).map(_ => ())
+
+  /** Query artifacts become visible only with the successful terminal result. */
+  private[services] def artifactState(
+      queryId: String,
+      context: RequestContext
+  ): Either[ApiError, QueryArtifactState] =
+    ownedQuery(queryId, context).map(_.session.state match
+      case JobState.SUCCEEDED                 => QueryArtifactState.Published
+      case JobState.FAILED                    => QueryArtifactState.Failed
+      case JobState.QUEUED | JobState.RUNNING => QueryArtifactState.Pending)
+
+  private def ownedQuery(queryId: String, context: RequestContext): Either[ApiError, SessionRow] =
     scope(context.caller).flatMap { owner =>
-      if StableIds.isQueryId(queryId) then load(queryId, owner).map(_ => ())
+      if StableIds.isQueryId(queryId) then load(queryId, owner)
       else Left(ApiError.NotFound)
     }
 

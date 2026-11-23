@@ -1,6 +1,5 @@
 package scholarchain.services.query
 
-import java.time.{Clock, Instant}
 import java.util.concurrent.{
   ArrayBlockingQueue,
   Future,
@@ -235,32 +234,3 @@ private[query] final class QueryWorkers(
   }
 
 /** Per-process breaker. Once open, only one probe can enter after the cooldown. */
-private[query] final class QueryCircuit(settings: QuerySettings, clock: Clock):
-  private var generation = 0L
-  private var failures = 0
-  private var retryAt: Option[Instant] = None
-  private var probing = false
-
-  def acquire(): Either[ApiError, Long] = synchronized {
-    retryAt match
-      case None                                                      => Right(generation)
-      case Some(next) if !probing && !clock.instant().isBefore(next) =>
-        probing = true
-        Right(generation)
-      case _ => Left(ApiError.Unavailable)
-  }
-
-  def complete(permit: Long, failed: Boolean): Unit = synchronized {
-    if permit == generation then
-      if failed then
-        failures += 1
-        if probing || failures >= settings.circuitFailureThreshold then
-          retryAt = Some(clock.instant().plusMillis(settings.circuitResetMs))
-          probing = false
-          generation += 1
-      else
-        if probing then generation += 1
-        failures = 0
-        probing = false
-        retryAt = None
-  }
