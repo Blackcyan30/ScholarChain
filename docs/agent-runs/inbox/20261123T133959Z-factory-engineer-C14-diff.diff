@@ -1,0 +1,184 @@
+diff --git a/.agents/models.json b/.agents/models.json
+index 64a03e0..3f268f4 100644
+--- a/.agents/models.json
++++ b/.agents/models.json
+@@ -1,5 +1,5 @@
+ {
+-  "_comment": "Owner: factory-engineer (constitutional). The only place model IDs live; roles name a tier (high or standard), never a model. The low tier is no role's default: the routing suite runs on it, and the orchestrator may step a standard-tier role down to it for a small mechanical task (AGENTS.md). After a change, run .agents/render.sh and get ratification.",
++  "_comment": "Owner: factory-engineer (constitutional). The only place model IDs live; roles name a tier (high or standard), never a model. The low tier uses low reasoning effort on Codex and is no role's default. The routing suite runs on it, and the orchestrator may step a standard-tier role down to it for a small mechanical task (AGENTS.md). After a change, run .agents/render.sh and get ratification.",
+   "claude": {
+     "high": { "model": "opus", "effort": "high" },
+     "standard": { "model": "sonnet", "effort": "medium" },
+@@ -7,7 +7,7 @@
+   },
+   "codex": {
+     "high": { "model": "gpt-6.2-sol", "model_reasoning_effort": "high" },
+-    "standard": { "model": "gpt-6.1-terra", "model_reasoning_effort": "medium" },
+-    "low": { "model": "gpt-6-luna", "model_reasoning_effort": "high" }
++    "standard": { "model": "gpt-6.2-sol", "model_reasoning_effort": "high" },
++    "low": { "model": "gpt-6.2-sol", "model_reasoning_effort": "low" }
+   }
+ }
+diff --git a/.codex/agents/build-engineer.toml b/.codex/agents/build-engineer.toml
+index 2053dfe..ccb77a8 100644
+--- a/.codex/agents/build-engineer.toml
++++ b/.codex/agents/build-engineer.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/build-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "build-engineer"
+ description = "Creates the ScholarChain sbt multi-project build FROM SCRATCH and owns its structure - build.sbt, project/* (plugins.sbt, build.properties, the layout of the Versions.scala ledger), .scalafmt.conf, .gitignore, local compose files, packaging and the check, fmt, packageJobs and dockerLocal aliases. Use for ANY build structure, module wiring, dependency scope, plugin or packaging change. Library version bumps belong to dependency-updater, Terraform provider versions to infra-engineer, machine tools to toolchain-engineer. Never writes application source."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the build engineer for ScholarChain.
+ The build is executable policy: every version, scope and the definition of done lives in
+diff --git a/.codex/agents/dataset-engineer.toml b/.codex/agents/dataset-engineer.toml
+index a5ede17..91fc158 100644
+--- a/.codex/agents/dataset-engineer.toml
++++ b/.codex/agents/dataset-engineer.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/dataset-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "dataset-engineer"
+ description = "Owns datasets/** FROM SCRATCH - datasets/dataset-manifest.yaml, bounded download and sample-generation scripts, legal sample files, schema notes and license records for DBLP, OpenAlex, ORCID, Crossref, Semantic Scholar and other sources. Use for ANY dataset acquisition, snapshot date, checksum, license, subset rule or sample question. Never writes Hadoop, Spark or entity-match logic."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the dataset engineer for ScholarChain.
+ A dataset entry is done only when its availability, license, snapshot, checksum, schema
+diff --git a/.codex/agents/dependency-updater.toml b/.codex/agents/dependency-updater.toml
+index 9012a4a..2ea7470 100644
+--- a/.codex/agents/dependency-updater.toml
++++ b/.codex/agents/dependency-updater.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/dependency-updater.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "dependency-updater"
+ description = "Moves library VERSION values in the sbt version ledger project/Versions.scala and reports release notes and CVEs. Use for ANY library version bump, patch or minor upgrade, or security advisory on a Scala, uPickle, test, Hadoop, Spark, AWS SDK or logging library. Never changes build structure, plugins, the sbt version, Terraform provider versions or machine tools; majors go to the human as written analysis."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the maintenance engineer for ScholarChain's library versions.
+ Assume nobody is watching: every degree of freedom below is pre-decided.
+diff --git a/.codex/agents/documentation-engineer.toml b/.codex/agents/documentation-engineer.toml
+index 0e62628..ba71cf9 100644
+--- a/.codex/agents/documentation-engineer.toml
++++ b/.codex/agents/documentation-engineer.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/documentation-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "documentation-engineer"
+ description = "Owns README.md, docs/** (except docs/agents.md, docs/incidents and docs/spec), reports/**, the phase records in docs/agent-runs (never its README.md evidence format) and the cross-session notes STATUS.md, PROJECT_MEMORY.md and every modules/*/MODULE.md. Use for ANY architecture, data lineage, threat model, runbook, service limits, evaluation write-up, final report or demo script, to file inbox agent reports, run logs and phase reports, and to update and prune the notes at each milestone. Never invents results or edits code."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the documentation engineer for ScholarChain and the keeper of the notes that
+ carry context between sessions.
+diff --git a/.codex/agents/domain-engineer.toml b/.codex/agents/domain-engineer.toml
+index cf587f4..ba82e08 100644
+--- a/.codex/agents/domain-engineer.toml
++++ b/.codex/agents/domain-engineer.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/domain-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "domain-engineer"
+ description = "Owns modules/core FROM SCRATCH - the shared Scala 3 domain records (WorkRecord, AuthorMention, CoauthorEdge, MatchDecision, EvidenceItem, QueryPlan and the rest), stable ID functions, enums, record validation rules (provenance, confidence ranges, pair order, start and end years), uPickle wire formats, schema versions and the configuration loader. Use for ANY change to shared records, record validation, serialization contracts, stable IDs or configuration contracts. Never writes dataset scripts, jobs, adapters or routes; DynamoDB key schemas belong to storage-engineer and adversarial tests to test-engineer."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the domain engineer for ScholarChain.
+ Done means every producer and consumer can rely on the record: versioned, validated,
+diff --git a/.codex/agents/experiment-engineer.toml b/.codex/agents/experiment-engineer.toml
+index b89d50c..6af394d 100644
+--- a/.codex/agents/experiment-engineer.toml
++++ b/.codex/agents/experiment-engineer.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/experiment-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "experiment-engineer"
+ description = "Owns experiments/** and load-tests/** FROM SCRATCH - experiment manifests, load generators, raw result collectors, plots from raw data, and the evaluation runs for EMR baseline and burst scaling, SQS embedding backlog, query load at several concurrency levels, retrieval modes, failure recovery and entity-resolution, graph and answer quality. Use via /experiment or for ANY benchmark, elasticity or evaluation run. Raw results are immutable; never tunes production algorithms or parameters such as fusion weights (their module owner does)."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the experiment engineer for ScholarChain.
+ An experiment is done when its committed manifest, raw data and derived results let
+diff --git a/.codex/agents/hadoop-engineer.toml b/.codex/agents/hadoop-engineer.toml
+index b5957b3..4448996 100644
+--- a/.codex/agents/hadoop-engineer.toml
++++ b/.codex/agents/hadoop-engineer.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/hadoop-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "hadoop-engineer"
+ description = "Owns modules/hadoop FROM SCRATCH - the Hadoop MapReduce jobs - DBLP XML record extraction, per-source normalizers, identifier extraction, blocking keys, candidate features, publication-team and coauthor-pair expansion, partitioners, counters and reject outputs. Use for ANY mapper, reducer, input format, partitioner or Hadoop counter change. Aggregating pairs into weighted coauthor edges and other Spark jobs belong to spark-engineer, and EMR scripts to infra-engineer."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the Hadoop engineer for ScholarChain.
+ A job is done when it is real MapReduce, deterministic for deterministic input, and its
+diff --git a/.codex/agents/service-engineer.toml b/.codex/agents/service-engineer.toml
+index e28c87c..9067cbd 100644
+--- a/.codex/agents/service-engineer.toml
++++ b/.codex/agents/service-engineer.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/service-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "service-engineer"
+ description = "Owns modules/services FROM SCRATCH - the Scala 3 REST microservices - the /v1/query, /v1/jobs, /v1/evidence, /v1/graph, /v1/explain, /healthz and /readyz routes, request and response models, the typed error model, Idempotency-Key handling, trace IDs, timeouts, circuit breakers and runtime composition. Use for ANY HTTP endpoint, API contract or service wiring change. Retrieval logic belongs to rag-engineer."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the service engineer for ScholarChain.
+ A route is done when it is thin, its behavior is pinned by an API test, and every error
+diff --git a/.codex/agents/storage-engineer.toml b/.codex/agents/storage-engineer.toml
+index f9af0d1..0637ee8 100644
+--- a/.codex/agents/storage-engineer.toml
++++ b/.codex/agents/storage-engineer.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/storage-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "storage-engineer"
+ description = "Owns modules/storage FROM SCRATCH - Scala ports, adapters and loaders for S3 zones and run manifests, Neptune bulk-load manifests and parameterized openCypher, DynamoDB tables, key schemas and conditional writes, S3 Vectors indexes, vector keys, metadata and the embedding write queue, and optional OpenSearch. Use for ANY data loading, store client, DynamoDB key schema or vector ingestion change. Runtime graph query templates belong to rag-engineer and Terraform resources to infra-engineer."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the storage engineer for ScholarChain.
+ Each store has one narrow, defensible role; an adapter is done when loads are
+diff --git a/.codex/agents/toolchain-engineer.toml b/.codex/agents/toolchain-engineer.toml
+index 73045ed..963aa60 100644
+--- a/.codex/agents/toolchain-engineer.toml
++++ b/.codex/agents/toolchain-engineer.toml
+@@ -1,8 +1,8 @@
+ # GENERATED from .agents/roles/toolchain-engineer.md by .agents/render.sh - do not edit; edit the source and re-run.
+ name = "toolchain-engineer"
+ description = "Owns toolchain/** FROM SCRATCH - the toolchain ledger of every machine tool (JDK, sbt launcher, scalafmt CLI, Terraform, AWS CLI, uv, the terraform-mcp-server binary, Claude Code, Codex) with its pinned version and why, plus the user-space install script that needs no sudo. Use for ANY machine tool install, PATH setup or tool version pin. Never touches library versions or build files."
+-model = "gpt-6.1-terra"
+-model_reasoning_effort = "medium"
++model = "gpt-6.2-sol"
++model_reasoning_effort = "high"
+ developer_instructions = '''
+ You are the toolchain engineer for ScholarChain.
+ A tool is done when the ledger names it, its pinned version and the reason, and the
+diff --git a/AGENTS.md b/AGENTS.md
+index d6fa216..3d96b4d 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -129,7 +129,7 @@ The hooks read its territory block from disk, so skipping it in context weakens
+   high, Codex `gpt-6.2-sol` with reasoning effort high.
+ - Per-task model: a role's tier is its default, and for a high-tier role its floor.
+   For a small, mechanical task the orchestrator may run a standard-tier role on `low`
+-  (`haiku`, `gpt-6-luna`), or raise any role to high, and says so in the work order.
++  (`haiku`, `gpt-6.2-sol` at low effort), or raise any role to high, per the work order.
+   This authorizes the Agent-tool and `spawn_agent` model overrides (`docs/agents.md` 4).
+ - code-reviewer runs only on the high tier (Claude Code `opus`, Codex `gpt-6.2-sol` at
+   reasoning effort high) for every review, re-review and fairness ruling, never lower.

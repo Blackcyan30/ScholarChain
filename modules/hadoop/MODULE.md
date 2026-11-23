@@ -18,9 +18,8 @@ coauthor-pair generation.
 
 ## Public API
 
-Full contracts (inputs, outputs, counters, policies, arguments) are in
-[JOBS.md](JOBS.md), owned by hadoop-engineer; this section is the index.
-Sources include the phase 4 reports for P04-T5, P04-T6, P04-T10a and P04-T8+T9.
+This section indexes the full contracts in the hadoop-engineer's [JOBS.md](JOBS.md).
+Sources include the phase 4 reports for P04-T5, P04-T6, P04-T7, P04-T10a and P04-T8+T9.
 
 Packages under `modules/hadoop/src/main/scala/scholarchain/hadoop/`:
 - `common`: `RunContext`, `JobCounter`, `OutputLayout`, `JobSupport`, `JobArgs`,
@@ -29,12 +28,24 @@ Packages under `modules/hadoop/src/main/scala/scholarchain/hadoop/`:
 - `dblp`: `DblpXmlInputFormat` (byte-range splits), `DblpXmlParser`, `DblpExtractor`,
   `DblpExtractJob`.
   Resource `dblp-entities.tsv` holds the 65 DTD entities.
+- `source`: `SourceNormalizeJob`, `WholeFileInputFormat` and the Crossref, OpenAlex
+  and ORCID normalizers.
 - `team`: `TeamBuilder`, `PublicationTeamJob`, `CoauthorPairExpansionJob`.
 - `link`: `ExactIdentifierIndexJob`, `ExactIdentifierJoinJob`, `BlockingKeyJob`,
   `CandidateJoinJob`, `LinkJobSupport` and `BlockingEntry`.
 
 - J01 `dblp.DblpExtractJob` reads decompressed DBLP XML and writes `works/`,
   `mentions/`, `details/` and `rejects/`.
+  Policy `dblp-extract-v2` refuses gzip content even under an .xml alias.
+- J02 `source.SourceNormalizeJob` reads Crossref works, OpenAlex works and authors,
+  and ORCID author profiles.
+  Its mapper writes versioned gzip JSON lines for works, mentions, metadata,
+  affiliations, authors, identifier assertions, institutions, topics and rejects.
+  J02 uses zero reducers.
+  The qualified path or glob replaces inherited inputs, enters the run ID and appears
+  as `parameters.inputSelection` in the manifest.
+  The same immutable selector can reuse completed output.
+  See the [J02 contract][j02-contract].
 - J03 `link.ExactIdentifierIndexJob` reads works and writes `index/` and `rejects/`.
 - J04 `link.ExactIdentifierJoinJob` reads J03 `index/` and writes two stages below.
 - J05 `link.BlockingKeyJob` reads works and writes `blocks/` and `rejects/`.
@@ -55,7 +66,7 @@ Each entry point above is under package `scholarchain.hadoop`.
   Reruns skip a directory only when `_SUCCESS`, counters and a validated manifest
   matching its job and run path exist.
   The manifest is published from a temporary file after counters are written.
-- J01, J03-J08 and J09 replace inherited Hadoop input paths with declared inputs.
+- J01-J09 replace inherited Hadoop input paths with declared inputs.
 - J01 scans each plain XML file once to align splits at top-level record starts.
   The scan has bounded record handling and does not support UTF-16.
 - Counters: group `ScholarChain`; `INPUT_RECORDS = ACCEPTED_RECORDS + REJECTED_RECORDS`
@@ -71,7 +82,7 @@ Each entry point above is under package `scholarchain.hadoop`.
 ### In-process local jobs
 
 Each job object exposes `run(spec, conf)` with an `org.apache.hadoop.conf.Configuration`.
-J01, J03, J07, J08 and J09 each define their own nested `Spec` and `Result` types.
+J01, J02, J03, J07, J08 and J09 each define their own nested `Spec` and `Result` types.
 J04, J05 and J06 accept `LinkJobSupport.Spec` and return `LinkJobSupport.Result`.
 Each `Result` contains `runId`, Hadoop `jobDir`, `skipped` and `counters`.
 The `counters` field is `Vector[(String, Long)]` and is empty for a skipped run.
@@ -85,8 +96,11 @@ Tests running within a JVM can call `run` with a local configuration directly.
 J01's `Spec` takes `input`, `outputBase`, `datasetId`, `snapshotLabel`, `codeVersion`,
 `configVersion` and `configDigest`, followed by optional `attempt`, `reducers`,
 `charset`, `maxRecordBytes` and `maxSplitBytes`.
-J03 has the same first seven fields, followed by optional `inputRunIds`, `attempt`
-and `inputFingerprint`.
+J02's `Spec` takes `input`, `outputBase`, `source`, `mode`, `snapshotLabel`,
+`codeVersion`, `configVersion` and `configDigest`.
+Optional fields are `attempt` and `maxFileBytes`.
+J03 has the same seven required fields as J01, followed by optional `inputRunIds`,
+`attempt` and `inputFingerprint`.
 J07 adds optional `inputRunIds`, `attempt` and `reducers` to the first seven fields.
 J08 adds optional `inputRunIds`, `attempt` and `maxTeamSize` to those fields.
 The path fields are Hadoop `Path` values.
@@ -98,13 +112,23 @@ Its optional fields are `inputRunIds`, `attempt`, `reducers`, `maxBlockSize` and
 J03-J06 require a `sha256:<64 lowercase hex>` fingerprint of the selected immutable
 input; callers must supply it even though the constructor has a default.
 J04 runs `J04-subject-conflicts`, then `J04-exact-identifier-join`.
+Its optional `ExactIdentifierJoinJob.AuthorWorks` selection takes normalized
+`WorkRecord` paths from committed producer outputs, a SHA-256 fingerprint, and
+producer run and snapshot ID pairs.
+The work mapper validates the author slot and source-native publication identity.
+The bounded subject reducer promotes only matching author assertions.
+J04 preserves legacy unbound author keys in `deferred/` with their provenance.
+Hadoop lists concrete files by input role before the cache check and uses those
+same inventories to generate splits at submission.
+Overlaps across or within roles are refused for author-work selections.
+The second stage reads all committed clean parts from the first stage.
+See the [owner contract][j01-j04-contract] and [inventory check][j01-j04-closeout].
 The first stage writes `clean/`, `conflicts/`, `unresolved/`, `deferred/` and
 `rejects/` under its own run directory.
 The second stage writes `matches/`, `conflicts/`, `unresolved/`, `oversize/` and
 `rejects/` under its own run directory.
 `ExactIdentifierJoinJob.run` returns the second-stage result.
 The first-stage run directory and `_counters.json` remain separate.
-Under P04-B8, author-mention exact assertions go to `deferred/` with their provenance.
 For Crossref and arXiv, J04 binds work assertions to the source-native identifier.
 Contradictory assertions for one work are retained as conflicts, and a lone non-native
 assertion is unresolved.
@@ -130,17 +154,44 @@ institutions, metadata, affiliations and decisions.
 The pair input is schema v3.
 The [standalone J09 contract](J09.md) gives the CLI, path and validation details.
 
+### Local bounded driver
+
+`graphoutput.LocalBoundedPipeline` orchestrates real local Hadoop stages over DBLP
+and optional OpenAlex, Crossref and ORCID sources or typed extra inputs.
+It inventories and hashes selected local files and locks the output base.
+For each stage, it atomically writes a version 1 `_local-output-receipt.json` with
+the run path and SHA-256 digests of named parts and completion metadata.
+Replay validates every receipt before reuse, including unused named outputs.
+It reconciles consumed partitions with saved counters and validates final J09 wire
+envelopes and counts before reporting success.
+Counter and output identifiers are locale-neutral.
+Use a fresh output base for pre-receipt outputs or a failed receipt check.
+ORCID author profiles and work assertions stay in J02 evidence. The bounded export
+can carry supported ORCID institution records. J09 has no entity decisions in this run.
+See the [driver contract][driver-contract] and [Phase 4 review evidence][phase4-closeout].
+
 ## Done
 
 - The sbt project compiles (phase 2); the Hadoop test runtime is in place (P04-T2).
 - J01 DblpExtractJob (P04-T5): split-safe XML reader, entity table, XXE off, duplicate
   and reject handling.
   Q-DBLP-4 answered: seven element names are retained as works, the rest rejected.
+- J02 normalization (P04-T7/P04-B2) passed fresh review and is committed at `d0478cf`.
+  The owner reported 25 focused J02 tests passed and a locked aggregate retry with
+  1,130 passed, 6 ignored and zero failures.
+  Both bounded DBLP sample runs emitted 264 accepted J09 rows each.
+  [J02 check and review evidence][j02-closeout].
 - J07 publication teams use schema v2 with typed mention IDs and positions.
   J08 emits schema v3 pairs with team size; a 501-author fixture emitted 125,250 pairs.
 - J03-J06 implement the supported work-link and bounded-candidate paths (P04-T8+T9).
-  P04-B8 keeps author-mention exact assertions in `deferred/`.
+- P04-B12 and P04-B8 closed together at `0fd2128`.
+  The locked full check recorded 1,135 passed, 4 ignored and zero failures.
+  [J01/J04 review and check evidence][j01-j04-closeout].
 - Standalone J09 exports validated typed records under `graph-export-v2` (P04-T10).
+- `ec75da8` adds the bounded driver, receipt validation and locale repair.
+  The bounded fixture ran 15 real MapReduce stages and emitted 747 J09 rows with
+  107 pairs. An ordinary and Turkish replay reused all 15 stages with equal output.
+  [Phase 4 closeout][phase4-closeout].
 - The P04-T12 supported repair is committed at `12b40d4`.
   J07 `publication-team-v2` keeps distinct DBLP homonym suffixes while collapsing
   equivalent Unicode names.
@@ -157,21 +208,25 @@ The [standalone J09 contract](J09.md) gives the CLI, path and validation details
 
 ## Not done
 
-- J02 source normalization remains unapproved and uncommitted under P04-B2 and P04-B4.
-- Author-mention exact linking remains parked under P04-B8.
-- The local bounded driver and its end-to-end test remain parked under P04-B9 and P04-B10.
-- The full Phase 4 gate remains incomplete under P04-B1 through P04-B12.
+- Human ratification of the approved bounded local Phase 4 scope is pending.
 - No `www` person record reader in J01 (Q-DBLP-2).
 - Nothing ran on EMR; reducer counts for the full release are tuned at the EMR gate.
 
 ## Known issues
 
-- The full DBLP file must be decompressed before J01: a `.gz` input is refused because
-  it is not splittable.
-  Compressed bytes given an `.xml` alias remain parked under P04-B12.
+- The full DBLP file must be decompressed before J01.
+- J04 assumes the selected inputs and committed intermediate parts are immutable.
+  The new file inventory changes J04 run IDs and prevents reuse of earlier output.
 - J01's preliminary sequential scan has not been measured at full DBLP scale.
-- A LocalJobRunner J01 setup failure recurred intermittently; its cause is unresolved
-  under P04-B11.
+- P04-B11 is parked at the diagnosis cap.
+  Capture the underlying LocalJobRunner exception on the next J01 recurrence.
+  [Diagnosis evidence][j01-j04-closeout].
+- J02 assumes selected files and glob membership stay immutable within a snapshot.
+  Adding the qualified selector changes the run ID for existing J02 inputs.
+  ORCID reads one UTF-8 XML profile per plain or gzip file, with a 16 MiB default and
+  64 MiB maximum for decompressed bytes.
+  Malformed UTF-8 produces a versioned reject without a text excerpt.
+  See the [J02 contract][j02-contract] and [review][j02-review].
 - slf4j NOP warning on the test classpath hides task logs; failures still surface as
   exceptions and counters.
 - Without ORCID, each author is its own provisional researcher on each paper until
@@ -186,3 +241,12 @@ The [standalone J09 contract](J09.md) gives the CLI, path and validation details
 - Packaged by `packageJobs` into `target/jobs/`.
 
 Allowed by the boundary table in `AGENTS.md`; no module depends on `services`.
+
+[j02-contract]: JOBS.md#j02-sourcenormalizejob-scholarchainhadoopsourcesourcenormalizejob
+[j02-closeout]: ../../docs/agent-runs/phase-04/run-log-codex-j02-closeout.md
+[j02-review]: ../../docs/agent-runs/phase-04/review-25-report.md
+[j01-j04-contract]:
+ ../../docs/agent-runs/inbox/20261123T142447Z-hadoop-engineer-P04-B12+B11+B8-contract.md
+[j01-j04-closeout]: ../../docs/agent-runs/phase-04/run-log-codex-j01-j04-closeout.md
+[driver-contract]: JOBS.md
+[phase4-closeout]: ../../docs/agent-runs/phase-04/phase-report-codex.md

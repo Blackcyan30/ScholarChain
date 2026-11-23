@@ -7,7 +7,7 @@ The owner is entity-resolution-engineer; documentation-engineer owns this file.
 
 ## Public API
 
-The current API is described in the
+The committed baseline API is described in the
 [P05-T2+T3 attachment][api].
 `ResolutionPolicy` evaluates a core `MatchCandidate` using a run, optional subject
 evidence, and optional typed exact work evidence.
@@ -104,27 +104,29 @@ Typed shared work keys and their policy evidence are supported.
 The P05-B3 isolation preserves scores and exact identity paths while returning
 `UNRESOLVED` and disabling adjudication for parked researcher acceptance cases.
 The supported source scope was approved and committed at `ac0c387`.
+The committed P05-T4 and P05-T5 baseline provides a local adjudication port, batch
+outputs, review queue and offline evaluation harness. [Baseline evidence][batch-api].
 
 ## Not done
 
-P05-T4 and P05-T5 provide a local adjudication port, batch outputs, review queue and
-offline evaluation harness ([evidence][batch-api]).
 The live model adapter and cloud calls have not been implemented (P05-B4).
-The 200 gold candidates have null labels and require human labeling (P05-B5).
-The reported real cohort has no precision, recall, F1 or sensitivity result.
-The attachment's labeled fixture metrics are test results, not cohort quality metrics.
-Hadoop-local J04 envelopes lack a shared core contract for direct batch consumption.
+The checked-in candidate cohort remains unlabeled.
+This checkpoint stages the separate 200-label evaluation Markdown as auditable evidence.
+Entity candidate Scala and tests remain uncommitted and unaccepted.
+See the [Phase 5 evidence addendum][phase5-evidence].
 
 ## Known issues
 
-P05-B1, P05-B3 and P05-B7 are recorded in [Track 1 status](../../STATUS.md#parked).
-Unapproved profile and mention exact evidence remains parked under P04-B6 to P04-B8.
+The candidate failed the review on P05-B7 after five repairs.
+Both candidate CLIs reject a valid regular `export/candidates` beside `_SUCCESS`.
+See the [reproduction][p05-b7] for the candidate finding.
 
 ## Dependencies
 
 The sbt project is `entityResolution` and depends on `core`.
-The supported policy uses the tracked core `ExactIdentifierKey` v1.
-Untracked `ExactIndexEntry` and `ExactLinkEvidence` are outside that scope.
+The committed policy consumes core `ExactIdentifierKey` v1.
+Adoption of the committed `ExactIndexEntry` and `ExactLinkEvidence` contracts is
+outside the baseline API.
 `packageJobs` packages it into `target/jobs/`.
 Unit tests live under `tests/module-unit/entity-resolution/`.
 
@@ -132,3 +134,6 @@ Unit tests live under `tests/module-unit/entity-resolution/`.
 [isolation]: ../../docs/agent-runs/phase-05/run-log.md
 [batch-api]: ../../docs/agent-runs/phase-05/run-log.md
 [review]: ../../docs/agent-runs/phase-05/review-06-report.md
+[phase5-evidence]:
+ ../../docs/agent-runs/phase-05/phase-report-codex-evidence-addendum.md
+[p05-b7]: ../../docs/agent-runs/phase-05/run-log-codex-p05-b7.md

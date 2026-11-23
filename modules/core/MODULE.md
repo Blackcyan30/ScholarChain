@@ -112,7 +112,8 @@ T8 (work order P03-T8b) changed the HOCON parser, `loadFromProcess`, the DBLP ke
     text alongside the source work ID and provenance.
   - `SourceWorkAffiliation` v1 keeps source affiliation strings for a work and mention
     position with provenance, without resolving institution identity.
-    These source-observation contracts are committed; their J02 producer remains parked.
+    J02 writes these contracts in the approved bounded local scope through `ec75da8`.
+    `d0478cf` committed the normalizer. [J02 contract](../hadoop/JOBS.md).
   - `CoauthorEdge(edgeId, researcherA, researcherB, jointPublicationCount: Long,
     firstCollaborationYear: Int, lastCollaborationYear: Int,
     representativeWorkIds: Vector[String], windowStartYear: Int,
@@ -188,6 +189,24 @@ Files: `PipelineEnums.scala`, `PipelineRecords.scala`.
   `exactIdentifierKey` and `rejectRecord` (IdMismatch is checked).
 - Frozen examples: `tests/module-unit/core/resources/wire/{MatchCandidate,
   ExactIdentifierKey,RejectRecord}.v1.json`.
+
+#### Source-bound exact link records (P04-T8+T9)
+
+- `ExactIndexEntry` v4 binds an identifier assertion to its native source record.
+  Work and author-mention assertions derive identity from the native key and, for
+  a mention, its zero-based author position.
+  Source author and ORCID item entries validate their corresponding native IDs.
+  Embedded ORCID assertions validate derived work IDs against normalized self claims.
+  `ExactIndexEntry.fromV1` adapts a legacy `ExactIdentifierKey` value.
+- `ExactLinkEvidence` v5 holds two ordered index entries, `MATCH` or `CONFLICT`,
+  and derived provenance referencing both entries.
+  It records evidence for downstream policy. That policy owns merge decisions.
+- `OrcidWorkIdentifiers.normalize` returns a canonical DOI or arXiv identifier and
+  work ID, or a typed rejection for invalid input.
+  The caller evaluates the ORCID relationship. The helper uses locale-neutral casing.
+- The codecs accept `ExactIndexEntry` v4 and `ExactLinkEvidence` v5.
+  Earlier wire fixtures are retained for rejection tests.
+  [Domain owner evidence][exact-link-evidence].
 
 ### Package `scholarchain.core.ids`
 
@@ -596,6 +615,12 @@ This is `RunManifest.configDigest`.
   At P04-T6d `sbt check` was green with 103 core tests and 708 contract tests.
 - `PublicationTeam` no longer needs positions packed into provenance
   (`<position>:<mentionId>`); J07 and J08 switched to v2 in P04-T6b.
+- `a2e7ec6` added the source-bound exact-link contracts, shared ORCID helper and wire
+  fixtures. The owner recorded 27 focused and 152 core passes.
+  [Domain owner evidence][exact-link-evidence].
+
+[exact-link-evidence]:
+ ../../docs/agent-runs/inbox/20261123T160522Z-domain-engineer-P04-T8+T9.md
 
 ## Not done
 

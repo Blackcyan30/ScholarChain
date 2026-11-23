@@ -130,10 +130,16 @@ The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
 
 ### Track 1
 
-- Codex, `~/dev/ScholarChain-t1`, branch `track-1`; phases 4 and 5 (one gate),
-  then 6 and 12 (Terraform authored and validated only).
-  The human waived the fixed-harness rule for the 2026-11-22 switch.
-- Owns the Spark and Scala decision and the Python normalizer carried items.
+- Codex, `~/dev/ScholarChain-t1`, branch `track-1`.
+  Claude Code ran the early phases until its usage limit.
+  Codex is primary under [C1-C20](docs/agent-runs/human-decisions-2026-11-23.md).
+- Final C14 in [Track 1 status](STATUS.md#track-1) permanently supersedes C2.
+  The ratified model-floor commit is `3888f54acf39fb90f8605eeb88ff304b6e306150`.
+- C19 orders Phase 4 and 5 repairs and their joint gate, then Phase 6.
+  Track 2 now owns offline Phase 12 Terraform authorship and validation.
+- Track 1 owns the Spark and Scala decision and the Python normalizer carried items.
+  It owns the real Phase 6 producer fixture for P08-B9 compatibility with Track 2.
+  [Restart log](docs/agent-runs/phase-04/run-log-codex-restart.md).
 
 ### Track 2
 
