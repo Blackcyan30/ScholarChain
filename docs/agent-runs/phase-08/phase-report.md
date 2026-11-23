@@ -1,7 +1,8 @@
 # Phase 08 report
 
-Status: pending the combined human gate, with G2 and G3 parked.
-G2 task isolation remains unmet under P08-B6; G3 receipt recovery is under P08-B7.
+Status: local G2, G3 and build repairs are reviewed and committed.
+[G3 review](review-g3-reopened-01-report.md) identifies a second-interrupt defect.
+P08-B6 and P08-B7 identify the earlier isolation and receipt findings.
 The [check evidence](check-evidence.md) distinguishes the 525-pass committed source
 check from the 538-pass candidate worktree check.
 
@@ -26,7 +27,12 @@ No live Bedrock or AWS ingestion was run.
 P08-B1 parks the bounded vector ingestion, P08-B2 parks live Bedrock calls and P08-B3
 parks real-service reconciliation of unknown or interrupted writes.
 P08-B4 parks a denied formatting edit while preserving the original move list.
-P08-B6 parks G2 task isolation and its uncommitted candidate suite and runbook.
+P08-B6 records the earlier G2 isolation finding and candidate suite and runbook.
+The reopened work and later offline checks are recorded in
+[check evidence](check-evidence.md#reopened-local-candidates).
+The [resumed check](check-evidence.md#resumed-local-check) covers the G3 repair.
+The [final check](check-evidence.md#final-receipt-repair-check) covers the final repair.
+The [final G3 review](review-g3-reopened-03-report.md) approved the local scope.
 The combined gate packet records commands, evidence and decisions.
 
 ## Evidence index

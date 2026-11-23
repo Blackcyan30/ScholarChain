@@ -1,6 +1,6 @@
 # Phases 07 and 08 pending human review packet
 
-This packet is pending human review, with G2 and G3 conditions unmet.
+The local G2, G3 and build repairs passed review and are committed.
 No final ratification is recorded here.
 
 - [Phase 7 report](../phase-07/phase-report.md) records the local storage work.
@@ -9,26 +9,26 @@ No final ratification is recorded here.
 - [G2 initial review](review-g2-01-report.md) records two major findings.
 - [G2 re-review](review-g2-02-report.md) closes cleanup and repeats task isolation.
 - [G3 final re-review](review-g3-05-report.md) records the open receipt defect.
+- [Reopened G3 review](review-g3-reopened-01-report.md) requests a cleanup repair.
+- [Reopened G2 review](review-g2-reopened-report.md) approves isolation and records
+  its stop hook; [build review](review-build-reopened-report.md) approves the build.
+- [Final G3 review](review-g3-reopened-03-report.md) approves the receipt repair.
 
 ## Parked work and decisions
 
-- P08-B6, build-engineer with test-engineer: the G2 candidate suite and runbook remain
-  uncommitted because ordinary `sbt check` can select live cases via inherited JVM flags.
-  Candidate paths are `tests/contracts/scholarchain/contracts/AwsStorageIntegrationSuite.scala`
-  and `tests/integration/aws-storage-scala-phase15.md`.
-  Create a separate live build task isolated from ordinary checks, even with inherited
-  JVM flags, then run an offline regression and obtain a fresh independent review.
-  The [re-review](review-g2-02-report.md) records the recurring finding.
-- P08-B7, storage-engineer: a cancelled failure-receipt write can leave a reserved
-  job without its receipt, as shown by the [final review](review-g3-05-report.md).
-  Recover the exact failure receipt and verify replay before independent approval.
-  The uncommitted candidate paths are `build.sbt`,
-  `modules/storage/src/main/scala/scholarchain/storage/dynamodb/DynamoStore.scala`,
-  `modules/storage/src/main/scala/scholarchain/storage/embeddings/EmbeddingBatch.scala`,
-  `modules/storage/src/main/scala/scholarchain/storage/embeddings/BedrockTitanEmbedder.scala`,
-  `tests/module-unit/storage/scholarchain/storage/dynamodb/DynamoStoreSuite.scala`,
-  `tests/module-unit/storage/scholarchain/storage/embeddings/EmbeddingBatchSuite.scala`,
-  and `tests/module-unit/storage/scholarchain/storage/embeddings/BedrockTitanEmbedderSuite.scala`.
+P08-B6 and P08-B7 were reopened as local G2 and G3 work.
+G2, build and G3 were committed as `2c0788a`, `697ab3a` and `581f389`.
+P08-B6 and P08-B7 are closed for local implementation; live checks remain parked.
+The [later checks](check-evidence.md#reopened-local-candidates) report 542 passes
+and three ignored in ordinary checks, and one pass and four ignored in the dedicated
+profile-unset suite.
+The [resumed check](check-evidence.md#resumed-local-check) includes the G3 repair and
+reports 543 passed and three ignored, plus one pass and four ignored in the dedicated
+profile-unset suite.
+
+- P08-B9, Track 1 and human: the consumer compatibility check awaits an actual Phase 6
+  producer fixture and a human integration decision.
+  Track 1 head `47be1b7` is Phase 5 with Spark placeholders; no fixture is available.
 - P08-B8, human: a Phase 3 inbox restoration was denied by the ownership hook.
   The byte-identical attachment remains under `docs/agent-runs/phase-03/`.
   The [report](../inbox/20261122T113301Z-documentation-engineer-P08-T5-resume.md)
@@ -55,6 +55,8 @@ The separate candidate worktree check reported 538 passed and seven ignored.
 The latter includes the uncommitted G2 and G3 candidates and is not a committed check.
 The [G3 candidate report](../inbox/20261122T112749Z-storage-engineer-P08-G3.md)
 records its check; no live AWS execution was performed.
+The [final local check](check-evidence.md#final-receipt-repair-check) reports 544
+passed and three ignored, and one passed and four ignored in the dedicated suite.
 
 ## Phase 15 preparation
 
@@ -62,14 +64,17 @@ The [bounded Python storage readback](../../../tests/integration/storage-phase15
 describes the approved profile, fixtures and its guarded command.
 The [vector experiment preparation](../../../experiments/phase15-vector-ingestion/README.md)
 describes offline preflight and the future guarded execution entry point.
-The Scala G2 command in its untracked runbook is a candidate pending P08-B6 isolation.
+The reviewed Scala G2 runbook and dedicated configuration are committed.
 No AWS calls or cost-bearing runs were authorized for this local work.
 No live ingestion measurements were produced.
+The human requests one itemized approval for any later useful paid proof of concept,
+with Terraform-only provisioning and minimum suitable capacity.
 
 ## Cross-track decision
 
 Before integration, compare Track 1 Phase 6 Spark outputs with Track 2 schema-v1 core
 exports, including identifiers, Parquet mappings and fixtures.
+The local consumer check awaits an actual Track 1 Phase 6 output fixture.
 Resolve any contract mismatches between the owning agents before accepting the merge.
 
 ## Phase 11 review items

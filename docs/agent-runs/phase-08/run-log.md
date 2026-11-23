@@ -95,3 +95,24 @@ G3 receipt recovery is parked as P08-B7 after its final review round.
 The denied Phase 3 restoration is parked as P08-B8.
 The [gate packet](gate-packet.md) links the findings and unpark conditions.
 The [check evidence](check-evidence.md) separates committed and candidate checks.
+
+## Reopened local candidates
+
+The human reopened G2 isolation and G3 receipt recovery.
+The [test report](../inbox/20261123T020114Z-test-engineer-P08-G2.md),
+[storage report](../inbox/20261123T015845Z-storage-engineer-P08-G3.md) and
+[build addendum](../inbox/20261123T020129Z-build-engineer-P08-G2-G3-addendum.md)
+record the candidate work.
+The [later local checks](check-evidence.md#reopened-local-candidates) are offline.
+The [reopened G3 review](review-g3-reopened-01-report.md) requests changes for a
+second interrupt during cleanup.
+The [G2 review](review-g2-reopened-report.md) approves isolation while recording its
+stop hook, and the [build review](review-build-reopened-report.md) approves the build.
+G2 and build were committed as `2c0788a` and `697ab3a` respectively.
+The [G3 owner addendum](../inbox/20261123T020546Z-storage-engineer-P08-G3-addendum.md)
+reports a cleanup repair; fresh independent review is running.
+The [resumed local check](check-evidence.md#resumed-local-check) covers the candidates.
+The [second G3 re-review](review-g3-reopened-02-report.md) found exception provenance.
+The [final G3 review](review-g3-reopened-03-report.md) approved its repair, committed
+as `581f389`.
+The [final local check](check-evidence.md#final-receipt-repair-check) passed offline.

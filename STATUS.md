@@ -48,7 +48,7 @@ none.
 
 ## Track 2
 
-- Codex, branch `track-2`, pending the combined Phase 7 and 8 human gate.
+- Codex, branch `track-2`; the combined Phase 7 and 8 gate is ready for human review.
 - D5, 2026-11-22: future work uses one coherent work order per owner and group,
   with about four jobs or components at most; retain every merged task ID.
   Each merged task receives a sourced check, fresh review and commit.
@@ -64,11 +64,16 @@ none.
   P07-B7 resolved by commit `9bbbb37`; the historical denials remain in the run log.
 - Shared changes include core schema-v1 exports, fixtures, module notes and SDK wiring.
   Cross-track compatibility remains a human gate decision.
-- Committed source at `1e6bf7d`: 525 passed, three ignored.
-  Candidate worktree: 538 passed, seven ignored.
-  [Check evidence](docs/agent-runs/phase-08/check-evidence.md).
+- Final local check: 544 passed, three ignored; dedicated suite: one passed, four ignored.
+  [Check evidence](docs/agent-runs/phase-08/check-evidence.md#final-receipt-repair-check).
 - Phase 11: cover non-ASCII CSV and the P07-T6 link absent at revision `9bbbb37`.
-- G2 and G3 candidate code, tests and build changes remain uncommitted.
+- G2 `2c0788a`, build `697ab3a` and G3 `581f389` passed local review and are committed.
+- Human direction: use a tiny useful proof of concept and minimize spend.
+  Later cloud work needs Terraform provisioning and one itemized cost approval;
+  use the smallest suitable instances if approved.
+
+- P08-B6 and P08-B7 local implementations are closed by those commits and reviews.
+  See the [gate packet](docs/agent-runs/phase-08/gate-packet.md) for the review chain.
 
 ### Parked
 
@@ -78,16 +83,14 @@ none.
 - P08-B2: live Bedrock awaits reviewed runner, profile, time and cost approval.
 - P08-B3: reconcile ambiguous vector writes with authorized destination readback.
 - P08-B4 and P08-B5: denied append-only evidence edits await human resolution.
-- P08-B6, build-engineer and test-engineer: isolate live cases in a separate task.
-  Verify ordinary checks remain offline with JVM flags, then obtain fresh review.
-  [Review](docs/agent-runs/phase-08/review-g2-02-report.md).
-- P08-B7, storage-engineer: recover the exact interrupted failure receipt.
-  Verify replay and obtain fresh review.
-  [Review](docs/agent-runs/phase-08/review-g3-05-report.md).
 - P08-B8, human: restoration of the Phase 3 attachment was denied.
   The identical attachment remains in `docs/agent-runs/phase-03/`.
   [Denial](docs/agent-runs/inbox/20261122T113301Z-documentation-engineer-P08-T5-resume.md).
 
-[Pending human gate packet](docs/agent-runs/phase-08/gate-packet.md).
+- P08-B9, Track 1 and human: the consumer compatibility check awaits an actual
+  Phase 6 producer fixture and a human integration decision.
+  Track 1 head `47be1b7` has Phase 5 work and Spark placeholders, not that fixture.
+
+[Combined human gate packet](docs/agent-runs/phase-08/gate-packet.md).
 
 GATE: WAITING FOR HUMAN

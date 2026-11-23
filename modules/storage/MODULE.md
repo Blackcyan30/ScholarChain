@@ -234,6 +234,13 @@ Source version and text pointer do not change this work identity.
 The vector key remains pointer-bound, and a skip returns the originally published key.
 Failed work may retry up to the configured limit through a new revision.
 Recorded terminal results recover if the work-state update was interrupted.
+For definitive failures with zero port attempts, interrupted receipt recording retries
+the same immutable receipt at most three times and restores the interruption flag.
+The owner reports cleanup continues across jobs after a second interruption, preserving
+the primary exception and exposing exhausted recovery as a suppressed exception.
+An unrecorded reservation stays in progress on replay.
+The final [review](../../docs/agent-runs/phase-08/review-g3-reopened-03-report.md)
+approved the local recovery, including preservation of the original interruption.
 In-progress or unknown reservations are quarantined for future reconciliation.
 If a transient submission is followed by a definitive rejection, the outcome stays
 `Unknown` because the earlier attempt may have written.
@@ -254,11 +261,15 @@ supported under the legacy key rule above.
 `VectorStore.bucket` and `supportsFilter(field)` expose the configuration.
 NDJSON ingestion derives enabled identity selectors except path-end selectors, which
 are absent from the core path document.
-No production Bedrock adapter or unknown-outcome reconciliation exists yet.
+`BedrockTitanEmbedder.create(builder, config)` builds a Titan V2 embedder from an SDK
+builder and `BedrockEmbeddingConfig`.
+It validates NFC input and response dimensions and bounds throttling retries.
+The adapter and its SDK wiring passed local review.
+Unknown-outcome reconciliation is not implemented.
 Live vector limits and Bedrock remain parked under P07-B5 and P08-B2.
 The infra-engineer report `20261122T100311Z-infra-engineer-P08-B1.md` records an
 offline Phase 15 preflight whose live execution remains blocked pending the reviewed
-runner and real Bedrock adapter.
+  runner and live authorization.
 Offline preparation commits are `e8390cd`, `d3c3dc3` and `625a400`.
 
 ## Verification and open work
@@ -284,7 +295,8 @@ It would also need an entry in `packageJobs` (`build.sbt`, packaging comment).
 ## Dependencies
 
 - Project: `core`.
-- AWS SDK Java v2 clients `s3`, `neptunedata`, `dynamodb` and `s3vectors`, version 2.59.7.
+- AWS SDK Java v2 clients `s3`, `neptunedata`, `dynamodb`, `s3vectors` and
+  `bedrockruntime`, version 2.59.7.
   The SDK brings shaded Jackson protocol machinery transitively.
   The build report notes an slf4j eviction warning requiring runtime validation.
 - Bundled into the services jar through `rag` and `services`; it is not a job jar.
