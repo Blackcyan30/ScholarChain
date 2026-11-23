@@ -7,6 +7,15 @@ import scholarchain.core.wire.Wire
 import scholarchain.storage.dynamodb.*
 import scholarchain.storage.s3.*
 import scholarchain.storage.vectors.*
+import java.lang.reflect.{InvocationHandler, Method, Proxy}
+import java.util.concurrent.{CountDownLatch, TimeUnit}
+import software.amazon.awssdk.core.SdkBytes
+import software.amazon.awssdk.core.exception.AbortedException
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient
+import software.amazon.awssdk.services.bedrockruntime.model.{
+  InvokeModelResponse,
+  ThrottlingException
+}
 
 class EmbeddingBatchSuite extends FunSuite:
   private val modelVersion = "model@v1#2"
@@ -50,14 +59,44 @@ class EmbeddingBatchSuite extends FunSuite:
     var rows = Map.empty[TableKey, StoredItem]
     var failFinish = false
     var replayFinish = false
-    def get(key: TableKey): Option[StoredItem] = synchronized(rows.get(key))
+    var abortSecondWorkRead: Option[CountDownLatch] = None
+    var workReads = 0
+    var interruptReceipt = false
+    var commitReceipt = false
+    var receiptFailures = 0
+    var receiptWrites = 0
+    def get(key: TableKey): Option[StoredItem] = synchronized {
+      require(!Thread.currentThread().isInterrupted, "interrupted DynamoDB call")
+      if key.sort == "embedding-work-v1" then
+        workReads += 1
+        if workReads == 2 && abortSecondWorkRead.nonEmpty then
+          abortSecondWorkRead.get.countDown()
+          try Thread.sleep(60000)
+          catch
+            case e: InterruptedException =>
+              Thread.currentThread().interrupt()
+              throw AbortedException.create("reservation interrupted", e)
+      rows.get(key)
+    }
     def putIfAbsent(item: StoredItem): Boolean = synchronized {
+      require(!Thread.currentThread().isInterrupted, "interrupted DynamoDB call")
+      if item.key.sort.startsWith("embedding#") then receiptWrites += 1
+      if receiptFailures > 0 && item.key.sort.startsWith("embedding#") then
+        receiptFailures -= 1
+        Thread.currentThread().interrupt()
+        throw AbortedException.create("receipt unavailable", new InterruptedException())
+      if interruptReceipt && item.key.sort.startsWith("embedding#") then
+        interruptReceipt = false
+        if commitReceipt then rows += item.key -> item
+        Thread.currentThread().interrupt()
+        throw AbortedException.create("receipt interrupted", new InterruptedException())
       if rows.contains(item.key) then false
       else
         rows += item.key -> item
         true
     }
     def putIfRevision(item: StoredItem, expected: Long): Boolean = synchronized {
+      require(!Thread.currentThread().isInterrupted, "interrupted DynamoDB call")
       if failFinish && item.key.sort == "embedding-work-v1" then
         failFinish = false
         throw IllegalStateException("interrupted finishing work")
@@ -99,6 +138,7 @@ class EmbeddingBatchSuite extends FunSuite:
     var calls = 0
     var fail = false
     var failureMessage = "model failed"
+    var providerAttempts = 1
     var version: String = EmbeddingBatchSuite.this.modelVersion
     var outputs = Vector.empty[Vector[Float]]
     def modelVersion: String = version
@@ -106,6 +146,9 @@ class EmbeddingBatchSuite extends FunSuite:
       calls += 1
       if fail then throw IllegalStateException(failureMessage)
       if outputs.isEmpty then Vector(1.0f, 0.0f) else outputs(calls - 1)
+    override def embedCounted(text: String, onAttempt: () => Unit): Vector[Float] =
+      (1 to providerAttempts).foreach(_ => onAttempt())
+      embed(text)
 
   private def setup(
       failFinish: Boolean = false,
@@ -136,6 +179,447 @@ class EmbeddingBatchSuite extends FunSuite:
         BatchLimits(4, 100, 2)
       )
     (batch, objects, ledger, port, model)
+
+  test("interrupted second reservation read aborts before vector writes") {
+    val (_, objects, _, _, _) = setup()
+    val dynamo = new MemoryDynamo
+    val entered = new CountDownLatch(1)
+    dynamo.abortSecondWorkRead = Some(entered)
+    val ledger = new DynamoStore(dynamo)
+    val port = new MemoryVectors
+    val model = new FakeEmbedder
+    val vectors = new VectorStore(port, "vectors", VectorPolicy(2, 4096, 2, 1, 10, 8192, Set.empty))
+    val batch = new EmbeddingBatch(
+      objects,
+      objects,
+      ledger,
+      vectors,
+      model,
+      Set("example"),
+      BatchLimits(4, 100, 2)
+    )
+    val second = document.copy(windowStartYear = document.windowStartYear + 1)
+    val manifest = EmbeddingManifest(
+      document.provenance.runId,
+      Vector(EmbeddingJob(document, Map.empty), EmbeddingJob(second, Map.empty))
+    )
+    @volatile var interrupted = false
+    val worker = new Thread(() =>
+      try { batch.run(manifest); () }
+      catch case _: InterruptedException => interrupted = Thread.currentThread().isInterrupted
+    )
+    worker.start()
+    assert(entered.await(5, TimeUnit.SECONDS))
+    worker.interrupt()
+    worker.join(5000)
+    assert(!worker.isAlive)
+    assert(interrupted)
+    assertEquals(port.calls, 0)
+    val receipt = ledger
+      .embeddingAttempt(document.provenance.runId, batch.workIdentity(document, modelVersion), 1)
+      .get
+    assertEquals(receipt.status, "FAILED")
+    assertEquals(receipt.portAttempts, 0)
+    assertEquals(
+      batch.run(manifest).map(_.status),
+      Vector(JobStatus.Published, JobStatus.Published)
+    )
+  }
+
+  test("pending interruption after successful embedding prevents vector writes") {
+    val (_, objects, ledger, port, _) = setup()
+    val model = new FakeEmbedder:
+      override def embed(text: String): Vector[Float] =
+        val result = super.embed(text)
+        Thread.currentThread().interrupt()
+        result
+    val vectors = new VectorStore(port, "vectors", VectorPolicy(2, 4096, 2, 1, 10, 8192, Set.empty))
+    val batch = new EmbeddingBatch(
+      objects,
+      objects,
+      ledger,
+      vectors,
+      model,
+      Set("example"),
+      BatchLimits(4, 100, 2)
+    )
+    val manifest =
+      EmbeddingManifest(document.provenance.runId, Vector(EmbeddingJob(document, Map.empty)))
+    @volatile var interrupted = false
+    val worker = new Thread(() =>
+      try { batch.run(manifest); () }
+      catch case _: InterruptedException => interrupted = Thread.currentThread().isInterrupted
+    )
+    worker.start()
+    worker.join(5000)
+    assert(!worker.isAlive)
+    assert(interrupted)
+    assertEquals(port.calls, 0)
+    assertEquals(
+      ledger
+        .embeddingAttempt(document.provenance.runId, batch.workIdentity(document, modelVersion), 1)
+        .get
+        .status,
+      "FAILED"
+    )
+  }
+
+  test("interrupted Bedrock backoff records both unwritten reservations for retry") {
+    interruptionCase(false)
+  }
+
+  test("interrupted failure receipt retains exact outcome before and after commit") {
+    for committed <- Vector(false, true) do
+      val (_, objects, _, port, _) = setup()
+      val dynamo = new MemoryDynamo
+      val ledger = new DynamoStore(dynamo)
+      val model = new FakeEmbedder:
+        override def embed(text: String): Vector[Float] =
+          calls += 1
+          if calls == 2 then
+            dynamo.interruptReceipt = true
+            dynamo.commitReceipt = committed
+            throw IllegalStateException("specific failure")
+          Vector(1.0f, 0.0f)
+      val vectors =
+        new VectorStore(port, "vectors", VectorPolicy(2, 4096, 2, 1, 10, 8192, Set.empty))
+      val batch = new EmbeddingBatch(
+        objects,
+        objects,
+        ledger,
+        vectors,
+        model,
+        Set("example"),
+        BatchLimits(4, 100, 2)
+      )
+      val second = document.copy(windowStartYear = document.windowStartYear + 1)
+      val manifest = EmbeddingManifest(
+        document.provenance.runId,
+        Vector(EmbeddingJob(document, Map.empty), EmbeddingJob(second, Map.empty))
+      )
+      @volatile var interrupted = false
+      val worker = new Thread(() =>
+        try { batch.run(manifest); () }
+        catch case _: InterruptedException => interrupted = Thread.currentThread().isInterrupted
+      )
+      worker.start()
+      worker.join(5000)
+      assert(!worker.isAlive)
+      assert(interrupted)
+      assertEquals(port.calls, 0)
+      val receipt = ledger
+        .embeddingAttempt(
+          document.provenance.runId,
+          batch.workIdentity(second, model.modelVersion),
+          1
+        )
+        .get
+      assertEquals(receipt.failure, Some("specific failure"))
+      assertEquals(receipt.embeddingAttempts, 1)
+      assertEquals(
+        batch.run(manifest).map(_.status),
+        Vector(JobStatus.Published, JobStatus.Published)
+      )
+      assertEquals(port.calls, 1)
+      assertEquals(
+        ledger.embeddingAttempt(
+          document.provenance.runId,
+          batch.workIdentity(second, model.modelVersion),
+          1
+        ),
+        Some(receipt)
+      )
+  }
+
+  test("receipt recovery stops after bounded failures and preserves interruption") {
+    val (_, objects, _, port, _) = setup()
+    val dynamo = new MemoryDynamo
+    val ledger = new DynamoStore(dynamo)
+    val model = new FakeEmbedder:
+      override def embed(text: String): Vector[Float] =
+        dynamo.receiptFailures = 10
+        throw IllegalStateException("failure")
+    val vectors = new VectorStore(port, "vectors", VectorPolicy(2, 4096, 2, 1, 10, 8192, Set.empty))
+    val batch = new EmbeddingBatch(
+      objects,
+      objects,
+      ledger,
+      vectors,
+      model,
+      Set("example"),
+      BatchLimits(4, 100, 2)
+    )
+    @volatile var interrupted = false
+    val worker = new Thread(() =>
+      try {
+        batch.run(
+          EmbeddingManifest(document.provenance.runId, Vector(EmbeddingJob(document, Map.empty)))
+        );
+        ()
+      } catch case _: InterruptedException => interrupted = Thread.currentThread().isInterrupted
+    )
+    worker.start()
+    worker.join(5000)
+    assert(!worker.isAlive)
+    assert(interrupted)
+    assertEquals(dynamo.receiptWrites, 4)
+    assertEquals(port.calls, 0)
+    assertEquals(
+      batch
+        .run(
+          EmbeddingManifest(document.provenance.runId, Vector(EmbeddingJob(document, Map.empty)))
+        )
+        .head
+        .status,
+      JobStatus.InProgress
+    )
+  }
+
+  test("repeated interruption cleans every prepared reservation independently") {
+    for exhausted <- Vector(false, true) do
+      val (_, objects, _, port, _) = setup()
+      val dynamo = new MemoryDynamo
+      val ledger = new DynamoStore(dynamo)
+      val model = new FakeEmbedder:
+        override def embed(text: String): Vector[Float] =
+          calls += 1
+          if calls == 4 then
+            if exhausted then dynamo.receiptFailures = 4
+            else dynamo.interruptReceipt = true
+            Thread.currentThread().interrupt()
+          Vector(1.0f, 0.0f)
+      val vectors =
+        new VectorStore(port, "vectors", VectorPolicy(2, 4096, 2, 1, 10, 8192, Set.empty))
+      val batch = new EmbeddingBatch(
+        objects,
+        objects,
+        ledger,
+        vectors,
+        model,
+        Set("example"),
+        BatchLimits(4, 100, 2)
+      )
+      val docs =
+        (0 until 4).map(i => document.copy(windowStartYear = document.windowStartYear + i)).toVector
+      val manifest =
+        EmbeddingManifest(document.provenance.runId, docs.map(EmbeddingJob(_, Map.empty)))
+      @volatile var caught: Option[(String, Boolean)] = None
+      @volatile var failure: Option[InterruptedException] = None
+      val worker = new Thread(() =>
+        try { batch.run(manifest); () }
+        catch
+          case e: InterruptedException =>
+            failure = Some(e)
+            caught = Some((e.getMessage, Thread.currentThread().isInterrupted))
+      )
+      worker.start()
+      worker.join(5000)
+      assert(!worker.isAlive)
+      assertEquals(caught, Some(("embedding batch interrupted", true)))
+      if exhausted then
+        assert(
+          failure.get.getSuppressed.exists(
+            _.getSuppressed.exists(_.getMessage.contains("recovery exhausted"))
+          )
+        )
+      assertEquals(port.calls, 0)
+      val receipts = docs.map(doc =>
+        ledger.embeddingAttempt(
+          document.provenance.runId,
+          batch.workIdentity(doc, model.modelVersion),
+          1
+        )
+      )
+      assertEquals(
+        receipts.map(_.map(_.failure)),
+        if exhausted then
+          Vector(
+            None,
+            Some(Some("embedding interrupted")),
+            Some(Some("embedding interrupted")),
+            Some(Some("embedding interrupted"))
+          )
+        else Vector.fill(4)(Some(Some("embedding interrupted")))
+      )
+      assert(receipts.flatten.forall(r => r.embeddingAttempts == 1 && r.portAttempts == 0))
+      val replay = batch.run(manifest).map(_.status)
+      assertEquals(
+        replay,
+        if exhausted then
+          Vector(
+            JobStatus.InProgress,
+            JobStatus.Published,
+            JobStatus.Published,
+            JobStatus.Published
+          )
+        else Vector.fill(4)(JobStatus.Published)
+      )
+      assertEquals(port.submitted.flatten.size, if exhausted then 3 else 4)
+  }
+
+  test("SDK abort with interrupt flag records both unwritten reservations for retry") {
+    interruptionCase(true)
+  }
+
+  test("cancelled embedding remains the primary exception if its receipt is interrupted") {
+    for sdkAbort <- Vector(false, true) do
+      val (_, objects, _, port, _) = setup()
+      val dynamo = new MemoryDynamo
+      val ledger = new DynamoStore(dynamo)
+      val original = new InterruptedException("original cancellation")
+      val model = new FakeEmbedder:
+        override def embed(text: String): Vector[Float] =
+          calls += 1
+          if calls == 2 then
+            dynamo.interruptReceipt = true
+            if sdkAbort then
+              Thread.currentThread().interrupt()
+              throw AbortedException.create("original SDK abort", original)
+            throw original
+          Vector(1.0f, 0.0f)
+      val vectors =
+        new VectorStore(port, "vectors", VectorPolicy(2, 4096, 2, 1, 10, 8192, Set.empty))
+      val batch = new EmbeddingBatch(
+        objects,
+        objects,
+        ledger,
+        vectors,
+        model,
+        Set("example"),
+        BatchLimits(4, 100, 2)
+      )
+      val second = document.copy(windowStartYear = document.windowStartYear + 1)
+      val docs = Vector(document, second)
+      val manifest =
+        EmbeddingManifest(document.provenance.runId, docs.map(EmbeddingJob(_, Map.empty)))
+      @volatile var caught: Option[InterruptedException] = None
+      @volatile var flag = false
+      val worker = new Thread(() =>
+        try { batch.run(manifest); () }
+        catch
+          case e: InterruptedException =>
+            caught = Some(e)
+            flag = Thread.currentThread().isInterrupted
+      )
+      worker.start()
+      worker.join(5000)
+      assert(!worker.isAlive && flag)
+      if sdkAbort then assertEquals(caught.get.getCause.getMessage, "original SDK abort")
+      else assert(caught.get eq original)
+      assert(caught.get.getSuppressed.exists(_.getMessage == "failure receipt interrupted"))
+      assertEquals(port.calls, 0)
+      docs.foreach { doc =>
+        val receipt = ledger
+          .embeddingAttempt(
+            document.provenance.runId,
+            batch.workIdentity(doc, model.modelVersion),
+            1
+          )
+          .get
+        assertEquals(receipt.failure, Some("embedding interrupted"))
+        assertEquals(receipt.embeddingAttempts, 1)
+      }
+      assertEquals(
+        batch.run(manifest).map(_.status),
+        Vector(JobStatus.Published, JobStatus.Published)
+      )
+      assertEquals(port.submitted.flatten.size, 2)
+  }
+
+  private def interruptionCase(sdkAbort: Boolean): Unit = {
+    val (_, objects, ledger, port, _) = setup()
+    val second = document.copy(windowStartYear = document.windowStartYear + 1)
+    val entered = new CountDownLatch(1)
+    var calls = 0
+    val client = Proxy
+      .newProxyInstance(
+        classOf[BedrockRuntimeClient].getClassLoader,
+        Array(classOf[BedrockRuntimeClient]),
+        new InvocationHandler:
+          override def invoke(proxy: Object, method: Method, args: Array[Object]): Object =
+            if method.getName == "invokeModel" then
+              calls += 1
+              if calls != 2 then
+                val body = ujson.Obj("embedding" -> ujson.Arr.from(Vector.fill(256)(0.5)))
+                InvokeModelResponse
+                  .builder()
+                  .body(SdkBytes.fromUtf8String(ujson.write(body)))
+                  .build()
+              else if sdkAbort then
+                entered.countDown()
+                try Thread.sleep(60000)
+                catch
+                  case e: InterruptedException =>
+                    Thread.currentThread().interrupt()
+                    throw AbortedException.create("request interrupted", e)
+                throw IllegalStateException("expected interruption")
+              else throw ThrottlingException.builder().message("throttled").build()
+            else throw UnsupportedOperationException(method.getName)
+      )
+      .asInstanceOf[BedrockRuntimeClient]
+    val embedder = new BedrockTitanEmbedder(
+      client,
+      BedrockEmbeddingConfig(dimensions = 256),
+      _ => { entered.countDown(); Thread.sleep(60000) }
+    )
+    val vectors =
+      new VectorStore(port, "vectors", VectorPolicy(2, 4096, 256, 1, 10, 8192, Set.empty))
+    val batch = new EmbeddingBatch(
+      objects,
+      objects,
+      ledger,
+      vectors,
+      embedder,
+      Set("example"),
+      BatchLimits(4, 100, 2)
+    )
+    val manifest = EmbeddingManifest(
+      document.provenance.runId,
+      Vector(EmbeddingJob(document, Map.empty), EmbeddingJob(second, Map.empty))
+    )
+    @volatile var interrupted = false
+    val worker = new Thread(() =>
+      try { batch.run(manifest); () }
+      catch case _: InterruptedException => interrupted = Thread.currentThread().isInterrupted
+    )
+    worker.start()
+    assert(entered.await(5, TimeUnit.SECONDS))
+    worker.interrupt()
+    worker.join(5000)
+    assert(!worker.isAlive)
+    assert(interrupted)
+    assertEquals(port.calls, 0)
+    for doc <- Vector(document, second) do
+      val receipt = ledger
+        .embeddingAttempt(doc.provenance.runId, batch.workIdentity(doc, embedder.modelVersion), 1)
+        .get
+      assertEquals(receipt.status, "FAILED")
+      assertEquals(receipt.portAttempts, 0)
+      assertEquals(receipt.embeddingAttempts, 1)
+    assertEquals(
+      batch.run(manifest).map(_.status),
+      Vector(JobStatus.Published, JobStatus.Published)
+    )
+    assertEquals(port.calls, 1)
+  }
+
+  test("embedding provider attempts are durable for success and exhausted failure") {
+    for failed <- Vector(false, true) do
+      val (batch, _, ledger, _, model) = setup()
+      model.providerAttempts = 3
+      model.fail = failed
+      val result = batch
+        .run(
+          EmbeddingManifest(document.provenance.runId, Vector(EmbeddingJob(document, Map.empty)))
+        )
+        .head
+      assertEquals(result.status, if failed then JobStatus.Failed else JobStatus.Published)
+      val receipt = ledger
+        .embeddingAttempt(document.provenance.runId, batch.workIdentity(document, modelVersion), 1)
+        .get
+      assertEquals(receipt.embeddingAttempts, 3)
+      assertEquals(receipt.portAttempts, if failed then 0 else 1)
+  }
 
   test("successful work is published once and replay skips embedding") {
     val (batch, _, _, port, model) = setup()

@@ -32,6 +32,9 @@ import scholarchain.storage.vectors.{VectorIndex, VectorInput, VectorStore}
 trait Embedder:
   def modelVersion: String
   def embed(normalizedText: String): Vector[Float]
+  def embedCounted(normalizedText: String, onAttempt: () => Unit): Vector[Float] =
+    onAttempt()
+    embed(normalizedText)
 
 final case class EmbeddingJob(document: SemanticDocument, attributes: Map[String, String])
 final case class EmbeddingManifest(runId: String, jobs: Vector[EmbeddingJob]):
@@ -194,7 +197,8 @@ final class EmbeddingBatch(
       input: VectorInput,
       logical: String,
       row: StoredItem,
-      state: WorkState
+      state: WorkState,
+      embeddingAttempts: Int
   )
 
   /** The load artifact is UTF-8 NDJSON of schema-versioned SemanticDocument records. */
@@ -237,14 +241,40 @@ final class EmbeddingBatch(
     val jobs = manifest.jobs
     require(jobs != null && jobs.size <= limits.maxJobs, "manifest exceeds configured bound")
     val results = Array.fill[Option[JobResult]](jobs.size)(None)
-    val pending = Vector.newBuilder[Prepared]
+    val pending = scala.collection.mutable.ArrayBuffer.empty[Prepared]
     val seen = scala.collection.mutable.Set.empty[String]
-    jobs.zipWithIndex.foreach { (job, position) =>
-      prepare(job, seen) match
-        case Left(result) => results(position) = Some(result)
-        case Right(p)     => pending += p.copy(position = position)
-    }
-    pending.result().groupBy(p => index(p.job.document)).foreach { (idx, entries) =>
+    def cancel(primary: InterruptedException): Nothing =
+      Thread.interrupted()
+      try
+        pending.foreach { p =>
+          try
+            val result = record(p, ("FAILED", Some("embedding interrupted")), 0)
+            if result.status == JobStatus.Unknown then
+              primary.addSuppressed(new IllegalStateException(s"${p.logical}: ${result.detail}"))
+          catch
+            case e: InterruptedException => primary.addSuppressed(e)
+            case NonFatal(e)             => primary.addSuppressed(e)
+          finally Thread.interrupted()
+        }
+      finally Thread.currentThread().interrupt()
+      throw primary
+    try
+      jobs.zipWithIndex.foreach { (job, position) =>
+        prepare(job, seen) match
+          case Left(result) => results(position) = Some(result)
+          case Right(p)     => pending += p.copy(position = position)
+        if Thread.currentThread().isInterrupted then
+          throw new InterruptedException("embedding batch interrupted")
+      }
+      if Thread.currentThread().isInterrupted then
+        throw new InterruptedException("embedding batch interrupted")
+    catch
+      case e: InterruptedException                             => cancel(e)
+      case NonFatal(e) if Thread.currentThread().isInterrupted =>
+        val interrupted = new InterruptedException("embedding batch interrupted")
+        interrupted.initCause(e)
+        cancel(interrupted)
+    pending.toVector.groupBy(p => index(p.job.document)).foreach { (idx, entries) =>
       val response = try Right(vectors.write(idx, entries.map(_.input)))
       catch case NonFatal(e) => Left(detail(e))
       entries.foreach { p =>
@@ -304,7 +334,9 @@ final class EmbeddingBatch(
       )
       val logical = workIdentity(doc, model)
       Right((doc, model, vectorKey, logical))
-    catch case NonFatal(e) => Left(JobResult(None, JobStatus.Failed, detail(e)))
+    catch
+      case NonFatal(e) if Thread.currentThread().isInterrupted => throw e
+      case NonFatal(e) => Left(JobResult(None, JobStatus.Failed, detail(e)))
 
     preflight match
       case Left(failure)                           => Left(failure)
@@ -328,28 +360,54 @@ final class EmbeddingBatch(
             case Left(status) =>
               Left(JobResult(key, status, "work reserved or attempt limit reached"))
             case Right((row, state)) =>
+              var embeddingAttempts = 0
+              def cancelCurrent(primary: InterruptedException): Nothing =
+                Thread.interrupted()
+                val placeholder = VectorInput(doc, model, Vector.empty, job.attributes)
+                try
+                  val result = record(
+                    Prepared(0, job, placeholder, logical, row, state, embeddingAttempts),
+                    ("FAILED", Some("embedding interrupted")),
+                    0
+                  )
+                  if result.status == JobStatus.Unknown then
+                    primary.addSuppressed(new IllegalStateException(s"$logical: ${result.detail}"))
+                catch
+                  case e: InterruptedException => primary.addSuppressed(e)
+                  case NonFatal(e)             => primary.addSuppressed(e)
+                throw primary
               try
+                val inputText = text(doc)
+                val embedding = embedder.embedCounted(inputText, () => embeddingAttempts += 1)
                 Right(
                   Prepared(
                     0,
                     job,
-                    VectorInput(doc, model, embedder.embed(text(doc)), job.attributes),
+                    VectorInput(doc, model, embedding, job.attributes),
                     logical,
                     row,
-                    state
+                    state,
+                    embeddingAttempts
                   )
                 )
               catch
+                case e: InterruptedException                             => cancelCurrent(e)
+                case NonFatal(e) if Thread.currentThread().isInterrupted =>
+                  val interrupted = new InterruptedException("embedding interrupted")
+                  interrupted.initCause(e)
+                  cancelCurrent(interrupted)
                 case NonFatal(e) =>
                   val placeholder = VectorInput(doc, model, Vector.empty, job.attributes)
                   Left(
                     record(
-                      Prepared(0, job, placeholder, logical, row, state),
+                      Prepared(0, job, placeholder, logical, row, state, embeddingAttempts),
                       ("FAILED", Some(detail(e))),
                       0
                     )
                   )
-        } catch case NonFatal(e) => Left(JobResult(key, JobStatus.Unknown, detail(e)))
+        } catch
+          case NonFatal(e) if Thread.currentThread().isInterrupted => throw e
+          case NonFatal(e) => Left(JobResult(key, JobStatus.Unknown, detail(e)))
 
   private def record(p: Prepared, outcome: (String, Option[String]), portAttempts: Int): JobResult =
     val doc = p.job.document
@@ -367,9 +425,36 @@ final class EmbeddingBatch(
         doc.sourcePointers,
         portAttempts,
         vectorKey,
-        selectors(p.job)
+        selectors(p.job),
+        p.embeddingAttempts
       )
-      val recorded = ledger.recordEmbeddingAttempt(attempt)
+      def recoverInterruptedReceipt(cause: Throwable): Nothing =
+        Thread.interrupted()
+        var done = false
+        try
+          var remaining = 3
+          while remaining > 0 && !done do
+            remaining -= 1
+            try done = ledger.recordEmbeddingAttempt(attempt) != WriteResult.Conflict
+            catch
+              case _: InterruptedException => Thread.interrupted()
+              case NonFatal(_)             => Thread.interrupted()
+        finally Thread.currentThread().interrupt()
+        val interrupted = new InterruptedException("failure receipt interrupted")
+        interrupted.initCause(cause)
+        if !done then
+          interrupted.addSuppressed(
+            new IllegalStateException(s"${p.logical}: failure receipt recovery exhausted")
+          )
+        throw interrupted
+      val recorded = try ledger.recordEmbeddingAttempt(attempt)
+      catch
+        case e: InterruptedException if outcome._1 == "FAILED" && portAttempts == 0 =>
+          recoverInterruptedReceipt(e)
+        case NonFatal(e)
+            if outcome._1 == "FAILED" && portAttempts == 0 &&
+              Thread.currentThread().isInterrupted =>
+          recoverInterruptedReceipt(e)
       if recorded == WriteResult.Conflict then throw IllegalStateException("attempt conflict")
       if outcome._1 == "SUCCEEDED" then
         if ledger.markEmbeddingPublished(doc.provenance.runId, p.logical, p.state.attempt) ==

@@ -67,6 +67,32 @@ class DynamoStoreSuite extends munit.FunSuite:
     }
   }
 
+  test("legacy attempts without embedding retry counts decode and replay") {
+    val port = new MemoryPort
+    val store = new DynamoStore(port)
+    val entry = EmbeddingAttempt(
+      "run",
+      "vector",
+      "sha256:" + "a" * 64,
+      "model-v1",
+      1,
+      "FAILED",
+      Some("timeout"),
+      Vector("s3://source/item")
+    )
+    store.claimEmbedding("vector", entry.textHash, entry.modelVersion)
+    val key = TableKey.runLedger("run", "embedding#dmVjdG9y#1")
+    val json = ujson.read(scholarchain.core.wire.StrictJson.write(entry)).obj
+    json.remove("embeddingAttempts")
+    port.force(StoredItem(key, ujson.write(ujson.Obj.from(json)), 1, None))
+    assertEquals(store.embeddingAttempt("run", "vector", 1), Some(entry))
+    assertEquals(store.recordEmbeddingAttempt(entry), WriteResult.Replayed)
+    assertEquals(
+      store.recordEmbeddingAttempt(entry.copy(embeddingAttempts = 1)),
+      WriteResult.Conflict
+    )
+  }
+
   test("attempts and publication stay bound to their immutable identity") {
     val store = new DynamoStore(new MemoryPort)
     val hash = "sha256:" + "a" * 64

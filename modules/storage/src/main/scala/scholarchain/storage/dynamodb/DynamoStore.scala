@@ -58,7 +58,8 @@ final case class EmbeddingAttempt(
     sourcePointers: Vector[String],
     portAttempts: Int = 0,
     storedVectorKey: String = "",
-    selectors: Map[String, String] = Map.empty
+    selectors: Map[String, String] = Map.empty,
+    embeddingAttempts: Int = 0
 ) derives ReadWriter
 
 /** Optimistic, strongly consistent record access. The caller provides validated payloads. */
@@ -132,6 +133,7 @@ final class DynamoStore(port: DynamoPort):
     )
     require(Set("SUCCEEDED", "FAILED", "UNKNOWN").contains(entry.status), "invalid status")
     require(entry.portAttempts >= 0, "invalid vector port attempt count")
+    require(entry.embeddingAttempts >= 0, "invalid embedding attempt count")
     require(
       entry.storedVectorKey != null && ExportHashFields.valid(entry.storedVectorKey),
       "invalid stored vector key"
@@ -185,9 +187,13 @@ final class DynamoStore(port: DynamoPort):
   def recordEmbeddingAttempt(entry: EmbeddingAttempt): WriteResult =
     validateAttempt(entry)
     if !claimMatches(entry) then return WriteResult.Conflict
-    createReserved(
+    val result = createReserved(
       StoredItem(attemptKey(entry.runId, entry.vectorKey, entry.attempt), write(entry), 1, None)
     )
+    if result == WriteResult.Conflict &&
+      embeddingAttempt(entry.runId, entry.vectorKey, entry.attempt).contains(entry)
+    then WriteResult.Replayed
+    else result
 
   def embeddingAttempt(runId: String, vectorKey: String, attempt: Int): Option[EmbeddingAttempt] =
     val key = attemptKey(runId, vectorKey, attempt)
