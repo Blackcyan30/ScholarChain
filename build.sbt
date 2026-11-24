@@ -188,6 +188,10 @@ lazy val hadoop = module("hadoop", "hadoop")
 lazy val entityResolution = module("entityResolution", "entity-resolution")
   .dependsOn(core)
   .settings(packagingSettings(jarsDir))
+  .settings(
+    // The optional live adjudicator needs the SDK in its job jar.
+    libraryDependencies += "software.amazon.awssdk" % "bedrockruntime" % V.awsSdk
+  )
 
 // Spark compatibility: OPEN BLOCKING PROBLEM, not a mitigated risk. Scala 3 can consume
 // only Scala 2.13 artifacts (CrossVersion.for3Use2_13), and Scala 3 code needs the 2.13

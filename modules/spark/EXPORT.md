@@ -1,4 +1,4 @@
-# Local temporal collaboration export
+# Temporal collaboration export
 
 `scholarchain.spark.SparkExportMain` reads a completed Hadoop J09
 `graph-export-v2` directory, with optional version 1 MatchDecision files.
@@ -66,6 +66,48 @@ Writes take place below a sibling staging directory on a shared POSIX filesystem
 then publish by atomic rename.
 The local bucket name defines object addresses for offline replay.
 The command does not upload the exported files.
+
+## Bounded EMR workflow publication
+
+The workflow passes a completed J09 S3 directory and its pinned manifest checksum
+in `--j09-manifest-sha256`.
+It also passes `--input-inventory` with a concrete S3 object URI and
+`--input-inventory-sha256` with the approved checksum of that exact object.
+All input checksum arguments use 64 lowercase hexadecimal digits.
+The inventory is a schema version 1 JSON object with fields `schemaVersion`,
+`j09`, and `decisions`.
+Each `j09` entry has a relative `path` and `sha256` for the J09 `_SUCCESS`,
+`_run-manifest.json`, and every part file in a consumed partition.
+Each `decisions` entry has a concrete `uri` and `sha256`, and the URIs must match
+`--decisions` exactly.
+An empty `decisions` array is valid for a run without external decision files.
+
+The driver verifies and stages at most 256 files and 64 MiB of input bytes.
+The J09 manifest checksum must match both the inventory and the staged bytes.
+The staged file contents come from the same stream used for SHA-256 verification.
+Spark reads only the verified copies and retains compressed file extensions.
+The run manifest records the original decision URIs and hashes, the inventory URI
+and checksum, and the driver-observed Spark, Scala, JVM and Hadoop versions.
+Use `--output-root` with a cluster-shared `hdfs:///` directory for staging and
+`--publish-root` with `s3://<bucket>/pipeline-work/<workflow-run>/spark/` for output.
+The publication bucket must match `--bucket`.
+
+Executors produce the Parquet and replay files on HDFS.
+The driver streams each staged file to the workflow prefix and checks its SHA-256
+by reading the uploaded bytes back.
+This publication path is for a bounded workflow and performs one copy at a time.
+The resulting base URI includes `run_id=<digest>/window=<start>-<end>/`.
+Every manifest and embedded artifact URI uses that physical S3 base.
+The driver writes `_publication-index.ndjson` after the data and export metadata.
+The root `_SUCCESS` marker contains `sha256:<digest>` and a newline, and is written
+last, after the driver checks the uploaded publication index.
+Ignore `_SUCCESS` files inside individual Spark output partitions.
+
+Only one writer should publish to a workflow prefix at a time.
+A completed run is reusable after checking the root marker, inventory, object
+checksums and run manifest.
+Incomplete output is never accepted or overwritten, and a retry uses a fresh
+workflow prefix.
 
 ## Graph and analytics
 

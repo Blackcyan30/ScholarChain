@@ -264,3 +264,71 @@ To make it permanent: factory-engineer prepares a constitutional diff that adds 
 the orchestrator entry in docs/agents.md and to the gate packet format in
 docs/agent-runs/README.md, for my ratification at the next gate.   Record C21 and follow it from your next report on.
 ```
+
+## C22 review discipline
+
+```text
+C22 review discipline. The bar is "meets the spec and the rubric and is correct on
+realistic inputs", not the safest or most hardened possible code.
+1. The first review is the full review. It finds everything it will ever raise about
+   the code under review, in one pass.
+2. A re-review may raise only: a. an open finding the repair did not close, or
+   b. a regression the repair diff itself caused. Anything else about code that
+   existed at the first review is deferred and does not block, unless it is a
+   blocker: data loss, a security or secret leak, a wrong graded result, or a spec
+   gate item failing.
+3. Severity is judged on realistic inputs for this assignment. Hostile, unlikely or
+   contrived inputs are minor unless the spec or rubric names them (malformed DBLP
+   XML, Unicode, duplicate DOIs, giant teams and prompt injection are named).
+4. Fix everything from the first review in one batch: the first repair round fixes
+   every finding of the full review, minor ones and nits included, when each fix is
+   small and inside the reviewed code. A finding that needs a redesign is deferred.
+   Only a blocker, a major or a regression can open another round. A minor fix that
+   the re-review finds incomplete is noted and deferred; it never opens a round alone.
+5. The adversarial probe of a repair stays inside the repair diff.
+6. A repair starts from the reviewer's reproduction as a failing test. If the
+   reviewer cannot give one, the finding is not a blocker or major.
+7. After 3 rounds on one task, stop and give me a C21 brief for that task with your
+   recommendation (accept, defer or one more round).
+8. Deferred items: never defer a finding that touches a shared contract, data format,
+   core record or public API; fix it now. Before each phase gate, the owning agent
+   (never me) runs one deferred sweep for that phase without asking me anything:
+   re-check each item against the current code and close stale ones with a note,
+   fix the rest in one batch, each from a failing test, with the full sbt check and
+   one review. A deferred fix that causes a regression is reverted and logged as a
+   known limitation, not looped. Leftovers go to phase 11. Anything open at
+   submission that does not cost marks goes in the final report as a known
+   limitation. The gate brief gives me one line: how many were fixed, closed as stale
+   and logged as limitations. Ask me only about an item that could cost marks.
+Every review report labels each finding NEW, CARRIED or REGRESSION. A NEW finding in a
+re-review is rejected and logged as deferred.
+```
+
+## C23 build queue first
+
+```text
+C23 build queue first. infra-engineer adds scripts/locked-check.sh, and every sbt run
+goes through it (full check, module tests, packaging), never sbt directly. It waits in
+a queue on /tmp/scholarchain-sbt.lock and prints its position, stores the holder's PID
+and clears the lock if that process is dead, waits while macOS memory_pressure reports
+warn or critical, runs source toolchain/env.sh and the given sbt target, then always
+releases the lock. Waiting in the queue is never a BLOCKED-ON. Agents call it as one
+plain command and use plain commands only, with no $(...), loops or chained steps.
+Reads, git and terraform validate stay outside the queue. Test it for two callers
+queueing, a stale lock from a dead PID, and waiting under memory pressure.
+```
+
+## C24 serial mode
+
+```text
+C24 serial mode. Token and time budget is tight. At most one doc commit per task
+group, merge and gate commands under 5 lines, the C21 reviewer only for gate briefs,
+and a fresh session per phase (the spec asks for it): at each phase end, after the
+milestone update, tell me to start a fresh session and give me the one-line kickoff.
+Routing: at session start read the docs/agents.md section 1 ownership map and the
+section 2 territory block once and keep them in context. Before every spawn, find the
+owner of each file the task will touch and spawn that role, typed. A task that spans
+owners is split into one work order per owner. Never send a file to a role that does
+not own it; that is what caused most ownership denials so far.
+The C21 Obsidian copy is confirmed: write it without asking me.
+```

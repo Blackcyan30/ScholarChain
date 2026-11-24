@@ -208,16 +208,10 @@ object ResolutionBatch:
 
   private def scoreEvidence(pair: PairKey, result: ResolutionResult): Option[ScoreEvidence] =
     val features = result.decision.features
-    def positive(key: String): Boolean = features.get(key).exists(_ > 0)
     for
       lower <- features.get("matchScore")
       upper <- features.get("matchScoreUpperBound")
-    yield
-      // Document the exact support predicate used by the checked-in scoring policy. The
-      // evaluator consumes these observations without using the matching policy.
-      val canAccept = pair.kind == CandidateKind.Work && positive("titleSimilarity") &&
-        (positive("authorOrder") || positive("authorOverlap") || positive("citationOverlap"))
-      ScoreEvidence(lower, upper, canAccept)
+    yield ScoreEvidence(lower, upper, ScoreSupport.canAccept(pair.kind, features))
 
   private[entityresolution] def sequence[A, B](
       values: IterableOnce[A]

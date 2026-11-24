@@ -67,7 +67,8 @@ object GraphCandidateExportJob:
       fingerprint: String,
       inputSnapshotIds: Vector[String],
       reducers: Int = 2,
-      attempt: Int = 1
+      attempt: Int = 1,
+      sourceInputSha256: Option[String] = None
   ):
     val snapshotId = StableIds
       .snapshotId("dblp", snapshotLabel)
@@ -76,11 +77,12 @@ object GraphCandidateExportJob:
       inputSnapshotIds.nonEmpty && inputSnapshotIds.forall(StableIds.isSnapshotId),
       "input snapshot IDs must be non-empty and valid"
     )
+    require(sourceInputSha256.forall(_.matches("[0-9a-f]{64}")), "invalid source SHA-256")
     val parameters = Map(
       "policyVersion" -> Policy,
       "inputFingerprint" -> fingerprint,
       "outputSnapshotId" -> snapshotId
-    )
+    ) ++ sourceInputSha256.map("sourceInputSha256" -> _)
     val runId = StableIds.runId(
       JobName,
       codeVersion,

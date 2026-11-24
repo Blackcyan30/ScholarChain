@@ -1,12 +1,16 @@
 package scholarchain.spark
 
+import java.io.RandomAccessFile
+import java.net.URI
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.HexFormat
+import java.util.zip.GZIPOutputStream
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
+import scala.util.Using
 
 import munit.FunSuite
 import org.apache.hadoop.conf.Configuration
@@ -171,6 +175,55 @@ final class SparkExportSuite extends FunSuite:
 
   private def decisions(file: Path, values: MatchDecision*): Path =
     Files.writeString(file, values.map(Wire.write(_)).mkString("", "\n", "\n"), UTF_8)
+
+  private def cloudSpec(input: Path, selected: Vector[Path] = Vector.empty): SparkExportMain.Spec =
+    def checksum(path: Path): String = sha(path).stripPrefix("sha256:")
+    val inventory = root.resolve(s"${input.getFileName}-inventory.json")
+    val rows = Using.resource(Files.walk(input)) { paths =>
+      paths.iterator.asScala
+        .filter(p => Files.isRegularFile(p))
+        .map { file =>
+          ujson.Obj("path" -> input.relativize(file).toString, "sha256" -> checksum(file))
+        }
+        .toVector
+    }
+    Files.writeString(
+      inventory,
+      ujson.write(
+        ujson.Obj(
+          "schemaVersion" -> 1,
+          "j09" -> ujson.Arr.from(rows),
+          "decisions" -> ujson.Arr.from(selected.map { file =>
+            ujson.Obj("uri" -> file.toUri.toASCIIString, "sha256" -> checksum(file))
+          })
+        )
+      ),
+      UTF_8
+    )
+    SparkExportMain.Spec(
+      input.toUri.toASCIIString,
+      "hdfs:///cloud-staging",
+      "fixture",
+      window,
+      2,
+      "test",
+      decisionPaths = selected.map(_.toUri.toASCIIString),
+      publishRoot = Some("s3://fixture/pipeline-work/cloud-test/spark/"),
+      j09ManifestSha256 = Some(checksum(input.resolve("_run-manifest.json"))),
+      inputInventory = Some(inventory.toUri.toASCIIString),
+      inputInventorySha256 = Some(checksum(inventory))
+    )
+
+  private def cloudRun(
+      spec: SparkExportMain.Spec,
+      staging: Path,
+      published: Path
+  ): SparkExportMain.Result = SparkExportMain.runCloud(
+    spark,
+    spec,
+    new HadoopPath(staging.toUri),
+    new HadoopPath(published.toUri)
+  )
 
   private def runExport(
       directory: Path,
@@ -569,6 +622,148 @@ final class SparkExportSuite extends FunSuite:
     assertEquals(provenance.getRepetition, REQUIRED)
     assertEquals(provenance.getType("sourceRecordIds").getRepetition, REQUIRED)
     assertEquals(provenance.getType("snapshotId").getRepetition, OPTIONAL)
+  }
+
+  test("cloud publication exposes verified files under the workflow prefix") {
+    val w = work("conf/test/PublishedPair", 2011, "A", "B")
+    val input = fixture("cloud-input", Vector(w))
+    val workPart = input.resolve("works/part-00000")
+    Using.resource(
+      new GZIPOutputStream(Files.newOutputStream(workPart.resolveSibling("part-00000.gz")))
+    ) { out =>
+      Files.copy(workPart, out)
+    }
+    Files.delete(workPart)
+    val link = decision(w.authors.head.mentionId, researcher(w.authors.head), MatchOutcome.Accepted)
+    val accepted = decisions(root.resolve("cloud-accepted.jsonl"), link)
+    val staging = root.resolve("cloud-staging")
+    val published = root.resolve("cloud-published")
+    val prefix = "s3://fixture/pipeline-work/cloud-test/spark"
+    val spec = cloudSpec(input, Vector(accepted))
+    def runExport() = cloudRun(spec, staging, published)
+    val result = runExport()
+    val runPart = s"run_id=${result.runManifest.runId.stripPrefix("run:")}"
+    val output = published.resolve(runPart).resolve("window=2010-2012")
+    assertEquals(result.baseUri, s"$prefix/$runPart/window=2010-2012")
+    assert(Files.isRegularFile(output.resolve("_SUCCESS")))
+    assert(Files.isRegularFile(output.resolve("_publication-index.ndjson")))
+    val selected = ujson.read(result.runManifest.parameters("decisionArtifacts")).arr.head
+    assertEquals(selected("uri").str, accepted.toUri.toASCIIString)
+    assertEquals(selected("sha256").str, sha(accepted))
+    assert(result.runManifest.inputRunIds.contains(decisionRun))
+    assertEquals(result.runManifest.parameters("sparkVersion"), spark.version)
+    Vector("scalaVersion", "javaVersion", "hadoopVersion").foreach { name =>
+      assert(result.runManifest.parameters(name).nonEmpty)
+    }
+    val artifacts = result.manifests.filter(_.destination != "NEPTUNE").map { manifest =>
+      assert(manifest.artifactUri.startsWith(result.baseUri + "/"))
+      val artifact = output.resolve(manifest.artifactUri.stripPrefix(result.baseUri + "/"))
+      assertEquals(sha(artifact), manifest.contentHash)
+      artifact
+    }
+    assertEquals(runExport(), result)
+    Files.delete(artifacts.head)
+    intercept[IllegalArgumentException](runExport())
+    Files.delete(output.resolve("_SUCCESS"))
+    val error = intercept[IllegalArgumentException](runExport())
+    assert(error.getMessage.contains("incomplete cloud export"))
+    assert(!Files.exists(output.resolve("_SUCCESS")))
+  }
+
+  test("cloud publication rejects a mismatched J09 manifest before writing output") {
+    val input = fixture("cloud-pinned-input", Vector(work("conf/test/Pinned", 2011, "A")))
+    val staging = root.resolve("cloud-pinned-staging")
+    val published = root.resolve("cloud-pinned-output")
+    val spec = cloudSpec(input).copy(j09ManifestSha256 = Some("0" * 64))
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, staging, published)
+    }
+    assert(error.getMessage.contains("J09 manifest SHA-256 mismatch"))
+    assert(!Files.exists(published))
+  }
+
+  test("cloud publication rejects a changed J09 part under the same manifest") {
+    val w = work("conf/test/ReplacedJ09", 2011, "A")
+    val input = fixture("cloud-replaced-j09", Vector(w))
+    val spec = cloudSpec(input)
+    write(input.resolve("works"), Vector(w.copy(year = Some(2012))))
+    val published = root.resolve("cloud-replaced-j09-output")
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, root.resolve("cloud-replaced-j09-stage"), published)
+    }
+    assert(error.getMessage.contains("works/part-00000"))
+    assert(error.getMessage.contains("SHA-256 mismatch"))
+    assert(!Files.exists(published))
+  }
+
+  test("cloud publication rejects changed decision bytes with the same provenance") {
+    val w = work("conf/test/ReplacedDecision", 2011, "A")
+    val input = fixture("cloud-replaced-decision", Vector(w))
+    val link = decision(w.authors.head.mentionId, researcher(w.authors.head), MatchOutcome.Accepted)
+    val accepted = decisions(root.resolve("cloud-replaced-accepted.jsonl"), link)
+    val spec = cloudSpec(input, Vector(accepted))
+    decisions(accepted, link.copy(confidence = 0.8))
+    val published = root.resolve("cloud-replaced-decision-output")
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, root.resolve("cloud-replaced-decision-stage"), published)
+    }
+    assert(error.getMessage.contains(accepted.getFileName.toString))
+    assert(error.getMessage.contains("SHA-256 mismatch"))
+    assert(!Files.exists(published))
+  }
+
+  test("cloud publication fails on an unlisted consumed object") {
+    val w = work("conf/test/Unlisted", 2011, "A")
+    val input = fixture("cloud-unlisted", Vector(w))
+    val spec = cloudSpec(input)
+    Files.copy(input.resolve("works/part-00000"), input.resolve("works/part-00001"))
+    val published = root.resolve("cloud-unlisted-output")
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, root.resolve("cloud-unlisted-stage"), published)
+    }
+    assert(error.getMessage.contains("unlisted J09 part"))
+    assert(!Files.exists(published))
+  }
+
+  test("cloud publication rejects duplicate, traversal and oversized inventory selections") {
+    val input = fixture("cloud-malformed", Vector(work("conf/test/Malformed", 2011, "A")))
+    val spec = cloudSpec(input)
+    val inventory = Path.of(URI.create(spec.inputInventory.get))
+    val original = Files.readString(inventory)
+    val published = root.resolve("cloud-malformed-output")
+    val staging = root.resolve("cloud-malformed-stage")
+    def reject(extraRows: Vector[ujson.Value], expected: String): Unit =
+      val document = ujson.read(original)
+      document("j09").arr ++= extraRows
+      Files.writeString(inventory, ujson.write(document), UTF_8)
+      val pinned = spec.copy(inputInventorySha256 = Some(sha(inventory).stripPrefix("sha256:")))
+      val error = intercept[IllegalArgumentException](cloudRun(pinned, staging, published))
+      assert(error.getMessage.contains(expected))
+      assert(!Files.exists(published))
+
+    reject(Vector(ujson.read(original)("j09").arr.head), "duplicate path")
+    reject(
+      Vector(ujson.Obj("path" -> "works/../outside", "sha256" -> ("0" * 64))),
+      "invalid J09 part path"
+    )
+    reject(
+      Vector.fill(256)(ujson.Obj("path" -> "works/part-12345", "sha256" -> ("0" * 64))),
+      "too many cloud input objects"
+    )
+  }
+
+  test("cloud publication rejects a source file that grows beyond the staging byte cap") {
+    val input = fixture("cloud-oversized", Vector(work("conf/test/Oversized", 2011, "A")))
+    val spec = cloudSpec(input)
+    Using.resource(new RandomAccessFile(input.resolve("works/part-00000").toFile, "rw")) {
+      _.setLength(64L * 1024L * 1024L + 1L)
+    }
+    val published = root.resolve("cloud-oversized-output")
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, root.resolve("cloud-oversized-stage"), published)
+    }
+    assert(error.getMessage.contains("cloud input exceeds byte limit"))
+    assert(!Files.exists(published))
   }
 
   test("the export enriches collaboration metrics on a triangle with a tail and isolates") {

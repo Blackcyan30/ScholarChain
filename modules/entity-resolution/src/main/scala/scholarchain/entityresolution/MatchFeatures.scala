@@ -1,11 +1,12 @@
 package scholarchain.entityresolution
 
 import scholarchain.core.model.{AuthorMention, CandidateKind, MatchCandidate, SourceType}
-import MatchEvidence.Side
+import MatchEvidence.{Side, authorIds}
 import MatchNormalization.{compatibleName, fullName, name, title, tokens}
 
 private[entityresolution] object MatchFeatures:
   final case class Observations(values: Map[String, Double], exactBibliography: Boolean)
+  val WrongAuthorSlot = "authorIdentifierBoundToOtherSlot"
 
   private val Reliability = Map(
     SourceType.Crossref -> 1.0,
@@ -40,12 +41,12 @@ private[entityresolution] object MatchFeatures:
 
   private def same[T](a: T, b: T): Double = if a == b then 1.0 else 0.0
 
+  private def comparableAuthorIds(a: AuthorMention, b: AuthorMention): Vector[(String, String)] =
+    val right = authorIds(b).toMap
+    authorIds(a).flatMap((family, value) => right.get(family).map(value -> _))
+
   private def authorCompatibility(a: AuthorMention, b: AuthorMention): (Boolean, Boolean) =
-    val comparableIds = Vector(
-      (a.orcid, b.orcid),
-      (a.openAlexAuthorId, b.openAlexAuthorId),
-      (a.dblpPersonKey, b.dblpPersonKey)
-    ).collect { case (Some(x), Some(y)) => (x, y) }
+    val comparableIds = comparableAuthorIds(a, b)
     if comparableIds.exists(_ != _) then (false, false)
     else
       val exact = comparableIds.exists(_ == _)
@@ -54,6 +55,58 @@ private[entityresolution] object MatchFeatures:
         exact ||
           (fullName(a.rawName) && fullName(b.rawName) && compatibleName(a.rawName, b.rawName))
       )
+
+  private def coauthorOverlap(
+      left: Vector[AuthorMention],
+      right: Vector[AuthorMention],
+      excludedLeft: Set[Int],
+      excludedRight: Set[Int]
+  ): Double =
+    def byId(peers: Vector[AuthorMention]) =
+      peers.flatMap(a => authorIds(a).map(_ -> a)).groupMap(_._1)(_._2)
+    def byName(peers: Vector[AuthorMention]) =
+      peers.filter(a => fullName(a.rawName)).groupBy(a => name(a.rawName))
+
+    val leftIds = byId(left)
+    val rightIds = byId(right)
+    val sharedIds = leftIds.keySet intersect rightIds.keySet
+    val exactPairs = sharedIds.toVector.flatMap { key =>
+      (leftIds(key), rightIds(key)) match
+        case (Vector(a), Vector(b)) if authorCompatibility(a, b)._2 =>
+          Some(a.position -> b.position)
+        case _ => None
+    }.distinct
+    val exactByRight = exactPairs.groupMap(_._2)(_._1)
+    val exact = exactPairs.groupMap(_._1)(_._2).iterator.count {
+      case (leftPos, Vector(rightPos)) =>
+        exactByRight(rightPos).size == 1 && !excludedLeft(leftPos) && !excludedRight(rightPos)
+      case _ => false
+    }
+
+    // Slots with comparable exact matches cannot fall back to names if the ID evidence is
+    // contradictory or ambiguous. Name-only matches must be unique on both source bylines.
+    val leftReserved = sharedIds.iterator.flatMap(leftIds).map(_.position).toSet
+    val rightReserved = sharedIds.iterator.flatMap(rightIds).map(_.position).toSet
+    val rightNames = byName(right)
+    val named = byName(left).iterator.count {
+      case (key, Vector(a)) if !leftReserved(a.position) && !excludedLeft(a.position) =>
+        rightNames.get(key).exists {
+          case Vector(b) =>
+            !rightReserved(b.position) && !excludedRight(b.position) && authorCompatibility(a, b)._2
+          case _ => false
+        }
+      case _ => false
+    }
+    val matched = exact + named
+    val total = left.size + right.size - matched
+    if total == 0 then 0.0 else matched.toDouble / total
+
+  private def wrongSlots(peers: Vector[AuthorMention], opposite: AuthorMention): Set[Int] =
+    val selectedIds = authorIds(opposite).toSet
+    peers.iterator
+      .filter(peer => authorIds(peer).exists(selectedIds.contains))
+      .map(_.position)
+      .toSet
 
   def observe(candidate: MatchCandidate, left: Side, right: Side): Observations =
     val values = Map.newBuilder[String, Double]
@@ -93,17 +146,21 @@ private[entityresolution] object MatchFeatures:
           values += "nameSimilarity" -> jaccard(tokens(laName).toSet, tokens(raName).toSet)
           values += "initialsCompatible" -> (if compatibleName(la.rawName, ra.rawName) then 1.0
                                              else 0.0)
-        val coauthorsA = x.authors.iterator
-          .filterNot(_.position == la.position)
-          .map(a => name(a.rawName))
-          .filter(_.nonEmpty)
-          .toSet
-        val coauthorsB = y.authors.iterator
-          .filterNot(_.position == ra.position)
-          .map(a => name(a.rawName))
-          .filter(_.nonEmpty)
-          .toSet
-        values += "coauthorOverlap" -> jaccard(coauthorsA, coauthorsB)
+        val coauthorsA = x.authors.filterNot(_.position == la.position)
+        val coauthorsB = y.authors.filterNot(_.position == ra.position)
+        val wrongSlotsA = wrongSlots(coauthorsA, ra)
+        val wrongSlotsB = wrongSlots(coauthorsB, la)
+        // The opposite selected slot on the same byline is part of the pair.
+        val sameWork = x.workId == y.workId
+        if wrongSlotsA.exists(pos => !sameWork || pos != ra.position) ||
+          wrongSlotsB.exists(pos => !sameWork || pos != la.position)
+        then values += WrongAuthorSlot -> 1.0
+        values += "coauthorOverlap" -> coauthorOverlap(
+          coauthorsA,
+          coauthorsB,
+          wrongSlotsA,
+          wrongSlotsB
+        )
         if la.institutionIds.nonEmpty && ra.institutionIds.nonEmpty then
           values += "affiliationCompatibility" -> jaccard(
             la.institutionIds.toSet,

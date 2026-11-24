@@ -1,0 +1,1332 @@
+diff --git a/infra/terraform/environments/course/course.tfvars.example b/infra/terraform/environments/course/course.tfvars.example
+--- a/infra/terraform/environments/course/course.tfvars.example
++++ b/infra/terraform/environments/course/course.tfvars.example
+@@ -10,3 +10,16 @@
+ enable_private_egress = false
+ enable_public_ingress = false
+ ingress_ipv4_cidrs    = []
++
++# A null bounded_pipeline leaves cluster creation disabled.
++#
++# A Hadoop-only proof selects source_key, source_etag, and hadoop_jar.
++# A Spark-only proof selects spark instead of those three fields.
++# Stage a reviewed, complete J09 export in the curated bucket at
++# bounded/j09/<snapshot_label>/ and pin its manifest ETag and SHA-256.
++# Pin _input-inventory.json by SHA-256 so Spark copies and verifies each input.
++# The course bucket policy allows only create-only writes to this input prefix.
++# Upload the release JAR with a full-object SHA-256 and pin its Base64 value.
++# Optional Phase 5 inputs are the four outcome JSONL files at phase5/ below
++# that prefix. Plan their ETags and SHA-256 digests before launching.
++# Neither proof generates J02-J09 or Phase 5 output from raw inputs.
+diff --git a/infra/terraform/environments/course/data.tf b/infra/terraform/environments/course/data.tf
+--- a/infra/terraform/environments/course/data.tf
++++ b/infra/terraform/environments/course/data.tf
+@@ -34,7 +34,8 @@
+   neptune_endpoint         = one(aws_neptune_cluster.graph[*].endpoint)
+ 
+   pipeline_immutable_objects = {
+-    raw = ["${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*"]
++    raw     = ["${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*"]
++    curated = ["${aws_s3_bucket.lake["curated"].arn}/bounded/j09/*"]
+     artifact = [
+       "${aws_s3_bucket.lake["artifact"].arn}/releases/*/jobs/*",
+       "${aws_s3_bucket.lake["artifact"].arn}/releases/*/bootstrap/*",
+diff --git a/infra/terraform/environments/course/data_access.tf b/infra/terraform/environments/course/data_access.tf
+--- a/infra/terraform/environments/course/data_access.tf
++++ b/infra/terraform/environments/course/data_access.tf
+@@ -11,10 +11,13 @@
+     for stage in ["hadoop", "spark"] :
+     "${aws_s3_bucket.lake["curated"].arn}/${local.emr_pipeline_work_prefix}/*/${stage}/*"
+   ]
+-  emr_input_object_arns = [
++  emr_input_object_arns = concat([
++    "${aws_s3_bucket.lake["artifact"].arn}/releases/*/jobs/*",
++    ], local.pipeline_spark == null ? [
+     "${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*",
+-    "${aws_s3_bucket.lake["artifact"].arn}/releases/*/jobs/*",
+-  ]
++    ] : [
++    "${aws_s3_bucket.lake["curated"].arn}/${local.pipeline_j09_key}*",
++  ])
+   emr_log_object_arn = "${aws_s3_bucket.lake["log"].arn}/emr/*"
+ }
+ 
+diff --git a/infra/terraform/environments/course/emr.tf b/infra/terraform/environments/course/emr.tf
+--- a/infra/terraform/environments/course/emr.tf
++++ b/infra/terraform/environments/course/emr.tf
+@@ -2,16 +2,26 @@
+   description = "Approved EMR execution inputs. Null disables cluster creation."
+   type = object({
+     revision        = string
+-    source_key      = string
+-    source_etag     = string
++    source_key      = optional(string)
++    source_etag     = optional(string)
+     snapshot_label  = string
+-    hadoop_jar      = string
++    hadoop_jar      = optional(string)
+     ebs_kms_key_arn = string
+     bootstrap       = optional(string)
+     spark = optional(object({
+-      jar        = string
+-      main_class = string
+-      arguments  = list(string)
++      jar                    = string
++      jar_checksum_sha256    = string
++      j09_manifest_etag      = string
++      j09_manifest_sha256    = string
++      input_inventory_sha256 = string
++      start_year             = number
++      end_year               = number
++      comparison_end_year    = optional(number)
++      phase5 = optional(object({
++        manifest_sha256 = string
++        object_etags    = map(string)
++        outcome_sha256  = map(string)
++      }))
+     }))
+   })
+   default = null
+@@ -19,25 +29,59 @@
+   validation {
+     condition = var.bounded_pipeline == null ? true : (
+       can(regex("^[a-f0-9]{40}$", var.bounded_pipeline.revision)) &&
+-      can(regex("^bounded/dblp/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+[.]xml$", var.bounded_pipeline.source_key)) &&
+-      can(regex("^[a-f0-9]{32}(-[1-9][0-9]*)?$", var.bounded_pipeline.source_etag)) &&
+       can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$", var.bounded_pipeline.snapshot_label)) &&
+-      can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]jar$", var.bounded_pipeline.hadoop_jar)) &&
+       can(regex("^arn:aws:kms:${var.region}:${var.aws_account_id}:key/[a-f0-9-]{36}$", var.bounded_pipeline.ebs_kms_key_arn)) &&
+       (var.bounded_pipeline.bootstrap == null || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]sh$", var.bounded_pipeline.bootstrap)))
+     )
+-    error_message = "Pin the approved small DBLP XML object, ETag, released JAR, revision and regional EBS key."
++    error_message = "Pin the release revision, snapshot and regional EBS key."
+   }
+ 
+   validation {
+-    condition = try(var.bounded_pipeline.spark, null) == null ? true : (
++    condition = var.bounded_pipeline == null ? true : var.bounded_pipeline.spark == null ? (
++      can(regex("^bounded/dblp/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+[.]xml$", var.bounded_pipeline.source_key)) &&
++      can(regex("^[a-f0-9]{32}(-[1-9][0-9]*)?$", var.bounded_pipeline.source_etag)) &&
++      can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]jar$", var.bounded_pipeline.hadoop_jar))
++      ) : (
++      var.bounded_pipeline.source_key == null &&
++      var.bounded_pipeline.source_etag == null &&
++      var.bounded_pipeline.hadoop_jar == null &&
++      can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$", var.bounded_pipeline.snapshot_label)) &&
+       can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]jar$", var.bounded_pipeline.spark.jar)) &&
+-      can(regex("^scholarchain[.]spark[.][A-Za-z0-9_.]+$", var.bounded_pipeline.spark.main_class)) &&
+-      length(var.bounded_pipeline.spark.arguments) <= 24 && alltrue([
+-        for argument in var.bounded_pipeline.spark.arguments : length(argument) <= 512 && can(regex("^[[:print:]]+$", argument))
++      can(regex("^[A-Za-z0-9+/]{43}=$", var.bounded_pipeline.spark.jar_checksum_sha256)) &&
++      can(regex("^[a-f0-9]{32}(-[1-9][0-9]*)?$", var.bounded_pipeline.spark.j09_manifest_etag)) &&
++      can(regex("^[a-f0-9]{64}$", var.bounded_pipeline.spark.j09_manifest_sha256)) &&
++      can(regex("^[a-f0-9]{64}$", var.bounded_pipeline.spark.input_inventory_sha256)) &&
++      floor(var.bounded_pipeline.spark.start_year) == var.bounded_pipeline.spark.start_year &&
++      floor(var.bounded_pipeline.spark.end_year) == var.bounded_pipeline.spark.end_year &&
++      var.bounded_pipeline.spark.start_year >= 1000 &&
++      var.bounded_pipeline.spark.end_year <= 9999 &&
++      var.bounded_pipeline.spark.start_year <= var.bounded_pipeline.spark.end_year &&
++      (var.bounded_pipeline.spark.comparison_end_year == null ? true : (
++        floor(var.bounded_pipeline.spark.comparison_end_year) == var.bounded_pipeline.spark.comparison_end_year &&
++        var.bounded_pipeline.spark.comparison_end_year >= var.bounded_pipeline.spark.start_year &&
++        var.bounded_pipeline.spark.comparison_end_year < var.bounded_pipeline.spark.end_year
++      ))
++    )
++    error_message = "Choose a pinned DBLP/J01 proof or a pinned J09/Spark proof with a valid window."
++  }
++
++  validation {
++    condition = try(var.bounded_pipeline.spark.phase5, null) == null ? true : (
++      can(regex("^[a-f0-9]{64}$", var.bounded_pipeline.spark.phase5.manifest_sha256)) &&
++      toset(keys(var.bounded_pipeline.spark.phase5.object_etags)) == toset([
++        "run-manifest.json", "accepted.jsonl", "rejected.jsonl", "unresolved.jsonl", "conflict.jsonl",
++      ]) &&
++      toset(keys(var.bounded_pipeline.spark.phase5.outcome_sha256)) == toset([
++        "accepted.jsonl", "rejected.jsonl", "unresolved.jsonl", "conflict.jsonl",
++      ]) &&
++      alltrue([for etag in values(var.bounded_pipeline.spark.phase5.object_etags) :
++        can(regex("^[a-f0-9]{32}(-[1-9][0-9]*)?$", etag))
++      ]) &&
++      alltrue([for digest in values(var.bounded_pipeline.spark.phase5.outcome_sha256) :
++        can(regex("^[a-f0-9]{64}$", digest))
+       ])
+     )
+-    error_message = "The optional Spark entry point must be an approved ScholarChain job with bounded arguments."
++    error_message = "Pin the Phase 5 manifest and all four outcome objects by ETag and SHA-256."
+   }
+ }
+ 
+@@ -48,8 +92,16 @@
+   pipeline_log_uri   = "s3://${aws_s3_bucket.lake["log"].bucket}/emr/"
+   pipeline_work_uri  = "s3://${aws_s3_bucket.lake["curated"].bucket}/${local.emr_pipeline_work_prefix}/"
+   pipeline_artifacts = local.pipeline_on ? "releases/${var.bounded_pipeline.revision}" : null
+-  pipeline_hadoop    = local.pipeline_on ? "${local.pipeline_artifacts}/jobs/${var.bounded_pipeline.hadoop_jar}" : null
+   pipeline_spark     = try(var.bounded_pipeline.spark, null)
++  pipeline_spark_jar = local.pipeline_spark == null ? null : "${local.pipeline_artifacts}/jobs/${local.pipeline_spark.jar}"
++  pipeline_hadoop    = local.pipeline_on && local.pipeline_spark == null ? "${local.pipeline_artifacts}/jobs/${var.bounded_pipeline.hadoop_jar}" : null
++  pipeline_j09_key   = local.pipeline_spark == null ? null : "bounded/j09/${var.bounded_pipeline.snapshot_label}/"
++  pipeline_j09_uri   = local.pipeline_spark == null ? null : "s3://${aws_s3_bucket.lake["curated"].bucket}/${local.pipeline_j09_key}"
++  pipeline_phase5    = try(local.pipeline_spark.phase5, null)
++  pipeline_decisions = local.pipeline_phase5 != null ? [
++    for name, digest in local.pipeline_phase5.outcome_sha256 : "phase5/${name}"
++    if digest != sha256("")
++  ] : []
+   pipeline_bootstrap = try(var.bounded_pipeline.bootstrap, null)
+   pipeline_bootstrap_key = local.pipeline_bootstrap == null ? null : (
+     "${local.pipeline_artifacts}/bootstrap/${local.pipeline_bootstrap}"
+diff --git a/infra/terraform/environments/course/workflow.tf b/infra/terraform/environments/course/workflow.tf
+--- a/infra/terraform/environments/course/workflow.tf
++++ b/infra/terraform/environments/course/workflow.tf
+@@ -8,24 +8,37 @@
+ locals {
+   pipeline_runs_enabled  = local.pipeline_on && var.pipeline_accepts_new_runs && !var.course_cleanup_enabled
+   pipeline_error_cleanup = [{ ErrorEquals = ["States.ALL"], Next = "TerminateFailed" }]
+-  pipeline_hadoop_args_before = local.pipeline_on ? [
++  pipeline_hadoop_args_before = local.pipeline_hadoop != null ? [
+     "--input", "s3://${aws_s3_bucket.lake["raw"].bucket}/${var.bounded_pipeline.source_key}",
+     "--output-base",
+   ] : []
+-  pipeline_hadoop_args_after = local.pipeline_on ? [
++  pipeline_hadoop_args_after = local.pipeline_hadoop != null ? [
+     "--snapshot-label", var.bounded_pipeline.snapshot_label,
+     "--code-version", var.bounded_pipeline.revision,
+     "--config-version", "1",
+     "--config-digest", "sha256:${sha256(jsonencode(var.bounded_pipeline))}",
+     "--reducers", "1", "--max-record-bytes", "1048576", "--max-split-bytes", "8388608",
+   ] : []
+-  pipeline_spark_args = local.pipeline_spark == null ? [] : [
++  pipeline_spark_args = local.pipeline_spark == null ? [] : concat([
+     "spark-submit", "--master", "yarn", "--deploy-mode", "cluster",
+-    "--class", local.pipeline_spark.main_class,
++    "--class", "scholarchain.spark.SparkExportMain",
+     "--conf", "spark.dynamicAllocation.enabled=false",
+     "--num-executors", "2", "--executor-cores", "1", "--executor-memory", "2g",
+-    "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_artifacts}/jobs/${local.pipeline_spark.jar}",
+-  ]
++    "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_spark_jar}",
++    "--j09", local.pipeline_j09_uri,
++    "--j09-manifest-sha256", local.pipeline_spark.j09_manifest_sha256,
++    "--input-inventory", "${local.pipeline_j09_uri}_input-inventory.json",
++    "--input-inventory-sha256", local.pipeline_spark.input_inventory_sha256,
++    "--bucket", aws_s3_bucket.lake["curated"].bucket,
++    "--start-year", tostring(local.pipeline_spark.start_year),
++    "--end-year", tostring(local.pipeline_spark.end_year),
++    "--partitions", "2", "--code-version", var.bounded_pipeline.revision,
++    ], length(local.pipeline_decisions) == 0 ? [] : [
++    "--decisions", join(",", [for suffix in local.pipeline_decisions : "${local.pipeline_j09_uri}${suffix}"]),
++    ], local.pipeline_spark.comparison_end_year == null ? [] : [
++    "--comparison-start-year", tostring(local.pipeline_spark.start_year),
++    "--comparison-end-year", tostring(local.pipeline_spark.comparison_end_year),
++  ])
+   pipeline_terminate = {
+     Type           = "Task"
+     Resource       = "arn:aws:states:::elasticmapreduce:terminateCluster.sync"
+@@ -54,30 +67,10 @@
+         runId        = "{% $states.input.runId %}"
+         workKey      = "{% '${local.emr_pipeline_work_prefix}/' & $states.input.runId & '/hadoop/' %}"
+         hadoopOutput = "{% '${local.pipeline_work_uri}' & $states.input.runId & '/hadoop/' %}"
+-        sparkOutput  = "{% '${local.pipeline_work_uri}' & $states.input.runId & '/spark/' %}"
++        sparkWorkKey = "{% '${local.emr_pipeline_work_prefix}/' & $states.input.runId & '/spark/' %}"
+         nodePolls    = 0
+       }
+-      Next = "HeadBoundedInput"
+-    }
+-    HeadBoundedInput = {
+-      Type     = "Task"
+-      Resource = "arn:aws:states:::aws-sdk:s3:headObject"
+-      Arguments = {
+-        Bucket  = aws_s3_bucket.lake["raw"].bucket
+-        Key     = var.bounded_pipeline.source_key
+-        IfMatch = "\"${var.bounded_pipeline.source_etag}\""
+-      }
+-      TimeoutSeconds = 20
+-      Catch          = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
+-      Next           = "CheckInputSize"
+-    }
+-    CheckInputSize = {
+-      Type = "Choice"
+-      Choices = [{
+-        Condition = "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 67108864 %}"
+-        Next      = "CreateCluster"
+-      }]
+-      Default = "InvalidInput"
++      Next = local.pipeline_spark == null ? "HeadBoundedInput" : "HeadJ09Manifest"
+     }
+     InvalidInput = { Type = "Fail", Error = "ApprovedInputUnavailableOrOversize" }
+     CreateCluster = {
+@@ -85,8 +78,8 @@
+       Resource = "arn:aws:states:::elasticmapreduce:createCluster"
+       Arguments = merge({
+         Name                  = "{% '${local.pipeline_name}-' & $runId %}"
+-        ReleaseLabel          = "emr-7.14.0"
+-        Applications          = [{ Name = "Hadoop" }, { Name = "Spark" }]
++        ReleaseLabel          = local.pipeline_spark == null ? "emr-7.14.0" : "emr-spark-8.2.0"
++        Applications          = local.pipeline_spark == null ? [{ Name = "Hadoop" }] : [{ Name = "Spark" }]
+         LogUri                = local.pipeline_log_uri
+         ServiceRole           = aws_iam_role.emr_service[0].name
+         JobFlowRole           = aws_iam_instance_profile.emr_ec2[0].name
+@@ -95,15 +88,6 @@
+         VisibleToAllUsers     = true
+         Tags                  = [for tag, value in local.pipeline_labels : { Key = tag, Value = value }]
+         AutoTerminationPolicy = { IdleTimeout = 300 }
+-        ManagedScalingPolicy = {
+-          ComputeLimits = {
+-            UnitType                     = "Instances"
+-            MinimumCapacityUnits         = 1
+-            MaximumCapacityUnits         = 3
+-            MaximumCoreCapacityUnits     = 3
+-            MaximumOnDemandCapacityUnits = 3
+-          }
+-        }
+         Instances = {
+           Ec2SubnetId                   = local.app_subnet_ids[0]
+           EmrManagedMasterSecurityGroup = aws_security_group.emr_primary.id
+@@ -116,7 +100,17 @@
+             { Name = "Core", InstanceRole = "CORE", InstanceType = "m5.xlarge", InstanceCount = 1, Market = "ON_DEMAND" },
+           ]
+         }
+-        }, local.pipeline_bootstrap_key == null ? {} : {
++        }, local.pipeline_spark == null ? {
++        ManagedScalingPolicy = {
++          ComputeLimits = {
++            UnitType                     = "Instances"
++            MinimumCapacityUnits         = 1
++            MaximumCapacityUnits         = 3
++            MaximumCoreCapacityUnits     = 3
++            MaximumOnDemandCapacityUnits = 3
++          }
++        }
++        } : {}, local.pipeline_bootstrap_key == null ? {} : {
+         BootstrapActions = [{
+           Name = "Approved bootstrap"
+           ScriptBootstrapAction = {
+@@ -141,7 +135,10 @@
+     CheckCluster = {
+       Type = "Choice"
+       Choices = [
+-        { Condition = "{% $states.input.Cluster.Status.State = 'WAITING' %}", Next = "ExtractDblp" },
++        {
++          Condition = "{% $states.input.Cluster.Status.State = 'WAITING' %}"
++          Next      = local.pipeline_spark == null ? "ExtractDblp" : "RunSpark"
++        },
+         {
+           Condition = join(" ", [
+             "{% $nodePolls < 24 and $states.input.Cluster.Status.State",
+@@ -157,96 +154,301 @@
+       Assign = { nodePolls = "{% $nodePolls + 1 %}" }
+       Next   = "WaitForCluster"
+     }
+-    WaitForCluster = { Type = "Wait", Seconds = 15, Next = "DescribeCluster" }
+-    ExtractDblp = {
+-      Type     = "Task"
+-      Resource = "arn:aws:states:::elasticmapreduce:addStep.sync"
+-      Arguments = {
+-        ClusterId = "{% $clusterId %}"
+-        Step = {
+-          Name            = "Bounded DBLP extraction"
+-          ActionOnFailure = "CONTINUE"
+-          HadoopJarStep = {
+-            Jar       = "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_hadoop}"
+-            MainClass = "scholarchain.hadoop.dblp.DblpExtractJob"
+-            Args = join(" ", [
+-              "{% $append($append(${jsonencode(local.pipeline_hadoop_args_before)}, $hadoopOutput),",
+-              "${jsonencode(local.pipeline_hadoop_args_after)}) %}",
+-            ])
+-          }
+-        }
+-      }
+-      TimeoutSeconds = 600
+-      Catch          = local.pipeline_error_cleanup
+-      Next           = local.pipeline_spark == null ? "InspectOutput" : "RunSpark"
+-    }
+-    InspectOutput = {
+-      Type     = "Task"
+-      Resource = "arn:aws:states:::aws-sdk:s3:listObjectsV2"
+-      Arguments = {
+-        Bucket  = aws_s3_bucket.lake["curated"].bucket
+-        Prefix  = "{% $workKey %}"
+-        MaxKeys = 100
+-      }
+-      TimeoutSeconds = 20
+-      Catch          = local.pipeline_error_cleanup
+-      Next           = "CheckOutput"
+-    }
+-    CheckOutput = {
+-      Type = "Choice"
+-      Choices = [{
+-        Condition = "{% $count($states.input.Contents[$contains(Key, /_run-manifest[.]json$/)]) = 1 %}"
+-        Next      = "RecordManifest"
+-      }]
+-      Default = "TerminateFailed"
+-    }
+-    RecordManifest = {
+-      Type = "Pass"
+-      Assign = {
+-        manifestKey = "{% $states.input.Contents[$contains(Key, /_run-manifest[.]json$/)].Key %}"
+-      }
+-      Next = "TerminateSucceeded"
+-    }
++    WaitForCluster     = { Type = "Wait", Seconds = 15, Next = "DescribeCluster" }
+     TerminateSucceeded = merge(local.pipeline_terminate, { Next = "ReportSuccess" })
+     TerminateFailed    = merge(local.pipeline_terminate, { Next = "PipelineFailed" })
+     PipelineFailed     = { Type = "Fail", Error = "PipelineFailedAfterTermination" }
+     CleanupUnconfirmed = { Type = "Fail", Error = "ClusterTerminationUnconfirmed" }
+-    ReportSuccess = {
+-      Type = "Pass"
+-      Output = {
+-        runId          = "{% $runId %}"
+-        clusterId      = "{% $clusterId %}"
+-        logUri         = local.pipeline_log_uri
+-        evidencePrefix = "{% $hadoopOutput %}"
+-        manifestS3Uri  = "{% 's3://${aws_s3_bucket.lake["curated"].bucket}/' & $manifestKey %}"
+-      }
+-      End = true
+-    }
+-    }, local.pipeline_spark == null ? {} : {
+-    RunSpark = {
+-      Type     = "Task"
+-      Resource = "arn:aws:states:::elasticmapreduce:addStep.sync"
+-      Arguments = {
+-        ClusterId = "{% $clusterId %}"
+-        Step = {
+-          Name            = "Approved bounded Spark analytics"
+-          ActionOnFailure = "CONTINUE"
+-          HadoopJarStep = {
+-            Jar = "command-runner.jar"
+-            Args = join(" ", [
+-              "{% $append(${jsonencode(local.pipeline_spark_args)},",
+-              "$map(${jsonencode(local.pipeline_spark.arguments)}, function($arg) {",
+-              "$arg = '@HADOOP_OUTPUT@' ? $hadoopOutput : ($arg = '@SPARK_OUTPUT@' ? $sparkOutput : $arg)",
+-              "})) %}",
+-            ])
++    }, jsondecode(local.pipeline_spark != null ? "{}" : jsonencode({
++      HeadBoundedInput = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::aws-sdk:s3:headObject"
++        Arguments = {
++          Bucket  = aws_s3_bucket.lake["raw"].bucket
++          Key     = var.bounded_pipeline.source_key
++          IfMatch = "\"${var.bounded_pipeline.source_etag}\""
++        }
++        TimeoutSeconds = 20
++        Catch          = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
++        Next           = "CheckInputSize"
++      }
++      CheckInputSize = {
++        Type = "Choice"
++        Choices = [{
++          Condition = "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 67108864 %}"
++          Next      = "CreateCluster"
++        }]
++        Default = "InvalidInput"
++      }
++      ExtractDblp = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::elasticmapreduce:addStep.sync"
++        Arguments = {
++          ClusterId = "{% $clusterId %}"
++          Step = {
++            Name            = "Bounded DBLP extraction"
++            ActionOnFailure = "CONTINUE"
++            HadoopJarStep = {
++              Jar       = "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_hadoop}"
++              MainClass = "scholarchain.hadoop.dblp.DblpExtractJob"
++              Args = join(" ", [
++                "{% $append($append(${jsonencode(local.pipeline_hadoop_args_before)}, $hadoopOutput),",
++                "${jsonencode(local.pipeline_hadoop_args_after)}) %}",
++              ])
++            }
+           }
+         }
+-      }
+-      TimeoutSeconds = 600
+-      Catch          = local.pipeline_error_cleanup
+-      Next           = "InspectOutput"
+-    }
+-    })) : jsonencode({
++        TimeoutSeconds = 600
++        Catch          = local.pipeline_error_cleanup
++        Next           = "InspectOutput"
++      }
++      InspectOutput = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::aws-sdk:s3:listObjectsV2"
++        Arguments = {
++          Bucket  = aws_s3_bucket.lake["curated"].bucket
++          Prefix  = "{% $workKey %}"
++          MaxKeys = 100
++        }
++        TimeoutSeconds = 20
++        Catch          = local.pipeline_error_cleanup
++        Next           = "CheckOutput"
++      }
++      CheckOutput = {
++        Type = "Choice"
++        Choices = [{
++          Condition = "{% $count($states.input.Contents[$contains(Key, /_run-manifest[.]json$/)]) = 1 %}"
++          Next      = "RecordManifest"
++        }]
++        Default = "TerminateFailed"
++      }
++      RecordManifest = {
++        Type = "Pass"
++        Assign = {
++          manifestKey = "{% $states.input.Contents[$contains(Key, /_run-manifest[.]json$/)].Key %}"
++        }
++        Next = "TerminateSucceeded"
++      }
++      ReportSuccess = {
++        Type = "Pass"
++        Output = {
++          runId           = "{% $runId %}"
++          clusterId       = "{% $clusterId %}"
++          logUri          = "{% '${local.pipeline_log_uri}' & $clusterId & '/' %}"
++          evidencePrefix  = "{% $hadoopOutput %}"
++          mode            = "hadoop-j01"
++          datasetSnapshot = var.bounded_pipeline.snapshot_label
++          manifestS3Uri   = "{% 's3://${aws_s3_bucket.lake["curated"].bucket}/' & $manifestKey %}"
++        }
++        End = true
++      }
++      })), jsondecode(local.pipeline_spark == null ? "{}" : jsonencode({
++      HeadJ09Manifest = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::aws-sdk:s3:headObject"
++        Arguments = {
++          Bucket  = aws_s3_bucket.lake["curated"].bucket
++          Key     = "${local.pipeline_j09_key}_run-manifest.json"
++          IfMatch = "\"${local.pipeline_spark.j09_manifest_etag}\""
++        }
++        TimeoutSeconds = 20
++        Catch          = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
++        Next           = "CheckJ09ManifestSize"
++      }
++      CheckJ09ManifestSize = {
++        Type = "Choice"
++        Choices = [{
++          Condition = "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 1048576 %}"
++          Next      = "InspectJ09Input"
++        }]
++        Default = "InvalidInput"
++      }
++      InspectJ09Input = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::aws-sdk:s3:listObjectsV2"
++        Arguments = {
++          Bucket  = aws_s3_bucket.lake["curated"].bucket
++          Prefix  = local.pipeline_j09_key
++          MaxKeys = 256
++        }
++        TimeoutSeconds = 20
++        Catch          = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
++        Next           = "CheckJ09Input"
++      }
++      CheckJ09Input = {
++        Type = "Choice"
++        Choices = [{
++          Condition = join(" ", concat([
++            "{% $states.input.IsTruncated = false and $states.input.KeyCount >= 3",
++            "and $sum($states.input.Contents.Size) <= 67108864",
++            "and $count($states.input.Contents[Key = '${local.pipeline_j09_key}_SUCCESS']) = 1",
++            "and $count($states.input.Contents[Key = '${local.pipeline_j09_key}_input-inventory.json' and Size > 0 and Size <= 1048576]) = 1",
++            "and $count($states.input.Contents[$substring(Key, 0, ${length(local.pipeline_j09_key) + 11}) = '${local.pipeline_j09_key}works/part-']) > 0",
++            ], [
++            for name, etag in try(local.pipeline_phase5.object_etags, {}) :
++            "and $count($states.input.Contents[Key = '${local.pipeline_j09_key}phase5/${name}' and ETag = '\"${etag}\"']) = 1"
++          ], ["%}"]))
++          Next = "InspectFreshSparkOutput"
++        }]
++        Default = "InvalidInput"
++      }
++      InspectFreshSparkOutput = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::aws-sdk:s3:listObjectsV2"
++        Arguments = {
++          Bucket  = aws_s3_bucket.lake["curated"].bucket
++          Prefix  = "{% $sparkWorkKey %}"
++          MaxKeys = 1
++        }
++        TimeoutSeconds = 20
++        Catch          = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
++        Next           = "CheckFreshSparkOutput"
++      }
++      CheckFreshSparkOutput = {
++        Type = "Choice"
++        Choices = [{
++          Condition = "{% $states.input.KeyCount = 0 %}"
++          Next      = "HeadSparkJar"
++        }]
++        Default = "SparkOutputAlreadyExists"
++      }
++      SparkOutputAlreadyExists = { Type = "Fail", Error = "SparkOutputPrefixAlreadyExists" }
++      HeadSparkJar = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::aws-sdk:s3:headObject"
++        Arguments = {
++          Bucket       = aws_s3_bucket.lake["artifact"].bucket
++          Key          = local.pipeline_spark_jar
++          ChecksumMode = "ENABLED"
++        }
++        TimeoutSeconds = 20
++        Catch          = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
++        Next           = "CheckSparkJar"
++      }
++      CheckSparkJar = {
++        Type = "Choice"
++        Choices = [{
++          Condition = join(" ", [
++            "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 536870912",
++            "and $states.input.ChecksumSHA256 = '${local.pipeline_spark.jar_checksum_sha256}' %}",
++          ])
++          Next = "CreateCluster"
++        }]
++        Default = "InvalidInput"
++      }
++      RunSpark = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::elasticmapreduce:addStep.sync"
++        Arguments = {
++          ClusterId = "{% $clusterId %}"
++          Step = {
++            Name            = "Approved bounded Spark analytics"
++            ActionOnFailure = "CONTINUE"
++            HadoopJarStep = {
++              Jar = "command-runner.jar"
++              Args = join(" ", [
++                "{% $append(${jsonencode(local.pipeline_spark_args)},",
++                "['--output-root', 'hdfs:///tmp/scholarchain/spark/' & $runId,",
++                "'--publish-root', 's3://${aws_s3_bucket.lake["curated"].bucket}/' & $sparkWorkKey]) %}",
++              ])
++            }
++          }
++        }
++        TimeoutSeconds = 600
++        Catch          = local.pipeline_error_cleanup
++        Next           = "LocateSparkRun"
++      }
++      LocateSparkRun = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::aws-sdk:s3:listObjectsV2"
++        Arguments = {
++          Bucket    = aws_s3_bucket.lake["curated"].bucket
++          Prefix    = "{% $sparkWorkKey %}"
++          Delimiter = "/"
++          MaxKeys   = 2
++        }
++        TimeoutSeconds = 20
++        Catch          = local.pipeline_error_cleanup
++        Next           = "CheckSparkRun"
++      }
++      CheckSparkRun = {
++        Type = "Choice"
++        Choices = [{
++          Condition = join(" ", [
++            "{% $states.input.IsTruncated = false and $states.input.KeyCount = 1",
++            "and $count($states.input.CommonPrefixes) = 1",
++            "and $contains($substringBefore($substringAfter(",
++            "$states.input.CommonPrefixes[0].Prefix, $sparkWorkKey), '/'), /^run_id=[a-f0-9]{32}$/) %}",
++          ])
++          Next = "SelectSparkWindow"
++        }]
++        Default = "TerminateFailed"
++      }
++      SelectSparkWindow = {
++        Type = "Pass"
++        Assign = {
++          sparkWindowKey = "{% $states.input.CommonPrefixes[0].Prefix & 'window=${local.pipeline_spark.start_year}-${local.pipeline_spark.end_year}/' %}"
++        }
++        Next = "InspectSparkArtifacts"
++      }
++      InspectSparkArtifacts = {
++        Type     = "Task"
++        Resource = "arn:aws:states:::aws-sdk:s3:listObjectsV2"
++        Arguments = {
++          Bucket  = aws_s3_bucket.lake["curated"].bucket
++          Prefix  = "{% $sparkWindowKey & '_' %}"
++          MaxKeys = 6
++        }
++        TimeoutSeconds = 20
++        Catch          = local.pipeline_error_cleanup
++        Next           = "CheckSparkArtifacts"
++      }
++      CheckSparkArtifacts = {
++        Type = "Choice"
++        Choices = [{
++          Condition = join(" ", concat([
++            "{% $states.input.IsTruncated = false and $states.input.KeyCount = 5",
++            "and $count($states.input.Contents[Key = ($sparkWindowKey & '_SUCCESS') and Size = 72]) = 1",
++            ], [
++            for name in ["_run-manifest.json", "_load-manifests.ndjson", "_counters.json", "_publication-index.ndjson"] :
++            "and $count($states.input.Contents[Key = ($sparkWindowKey & '${name}') and Size > 0]) = 1"
++          ], ["%}"]))
++          Next = "TerminateSucceeded"
++        }]
++        Default = "TerminateFailed"
++      }
++      ReportSuccess = {
++        Type = "Pass"
++        Output = merge({
++          runId                  = "{% $runId %}"
++          clusterId              = "{% $clusterId %}"
++          logUri                 = "{% '${local.pipeline_log_uri}' & $clusterId & '/' %}"
++          mode                   = "spark-j09"
++          releaseLabel           = "emr-spark-8.2.0"
++          sparkJarS3Uri          = "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_spark_jar}"
++          sparkJarChecksumSha256 = local.pipeline_spark.jar_checksum_sha256
++          datasetSnapshot        = var.bounded_pipeline.snapshot_label
++          evidencePrefix         = "{% 's3://${aws_s3_bucket.lake["curated"].bucket}/' & $sparkWindowKey %}"
++          inputManifestS3Uri     = "${local.pipeline_j09_uri}_run-manifest.json"
++          inputManifestSha256    = local.pipeline_spark.j09_manifest_sha256
++          inputInventoryS3Uri    = "${local.pipeline_j09_uri}_input-inventory.json"
++          inputInventorySha256   = local.pipeline_spark.input_inventory_sha256
++          }, {
++          for field, suffix in {
++            manifestS3Uri         = "_run-manifest.json"
++            loadManifestS3Uri     = "_load-manifests.ndjson"
++            countersS3Uri         = "_counters.json"
++            publicationIndexS3Uri = "_publication-index.ndjson"
++            successS3Uri          = "_SUCCESS"
++          } : field => "{% 's3://${aws_s3_bucket.lake["curated"].bucket}/' & $sparkWindowKey & '${suffix}' %}"
++          }, jsondecode(local.pipeline_phase5 == null ? "{}" : jsonencode({
++            inputDecisionManifestS3Uri  = "${local.pipeline_j09_uri}phase5/run-manifest.json"
++            inputDecisionManifestSha256 = local.pipeline_phase5.manifest_sha256
++            inputDecisionSha256         = local.pipeline_phase5.outcome_sha256
++        })))
++        End = true
++      }
++    })))) : jsonencode({
+     PipelineDisabled = {
+       Type = "Fail"
+       Error = (
+@@ -297,6 +499,7 @@
+     aws_iam_role_policy_attachment.emr_ec2,
+     aws_s3_bucket_policy.lake_tls["raw"],
+     aws_s3_bucket_policy.lake_tls["artifact"],
++    aws_s3_bucket_policy.lake_tls["curated"],
+   ]
+ }
+ 
+diff --git a/infra/terraform/environments/course/workflow_access.tf b/infra/terraform/environments/course/workflow_access.tf
+--- a/infra/terraform/environments/course/workflow_access.tf
++++ b/infra/terraform/environments/course/workflow_access.tf
+@@ -95,10 +95,15 @@
+         }
+       },
+       {
+-        Sid      = "ReadApprovedSampleMetadata"
+-        Effect   = "Allow"
+-        Action   = "s3:GetObject"
+-        Resource = "${aws_s3_bucket.lake["raw"].arn}/${var.bounded_pipeline.source_key}"
++        Sid    = "ReadApprovedSampleMetadata"
++        Effect = "Allow"
++        Action = "s3:GetObject"
++        Resource = local.pipeline_spark == null ? [
++          "${aws_s3_bucket.lake["raw"].arn}/${var.bounded_pipeline.source_key}",
++          ] : [
++          "${aws_s3_bucket.lake["curated"].arn}/${local.pipeline_j09_key}_run-manifest.json",
++          "${aws_s3_bucket.lake["artifact"].arn}/${local.pipeline_spark_jar}",
++        ]
+       },
+       {
+         Sid      = "VerifyPipelineOutputExists"
+@@ -106,7 +111,13 @@
+         Action   = "s3:ListBucket"
+         Resource = aws_s3_bucket.lake["curated"].arn
+         Condition = {
+-          StringLike = { "s3:prefix" = "${local.emr_pipeline_work_prefix}/*/hadoop/" }
++          StringLike = { "s3:prefix" = local.pipeline_spark == null ? [
++            "${local.emr_pipeline_work_prefix}/*/hadoop/",
++            ] : [
++            local.pipeline_j09_key,
++            "${local.emr_pipeline_work_prefix}/*/spark/",
++            "${local.emr_pipeline_work_prefix}/*/spark/run_id=*/window=*/_",
++          ] }
+         }
+       },
+     ]
+diff --git a/scripts/lib/phase12_ops.py b/scripts/lib/phase12_ops.py
+--- a/scripts/lib/phase12_ops.py
++++ b/scripts/lib/phase12_ops.py
+@@ -10,6 +10,7 @@
+ import re
+ import subprocess
+ import sys
++from tempfile import TemporaryDirectory
+ import time
+ from urllib.parse import urlsplit
+ 
+@@ -614,11 +615,229 @@
+         value = details.get(name)
+         require(isinstance(value, str) and re.fullmatch(r"s3://[a-z0-9.-]+/[^\s?#]{1,2000}", value),
+                 f"pipeline result lacks a valid {name}")
++    result = {
++        name: details[name] for name in (
++            "runId", "clusterId", "logUri", "evidencePrefix", "datasetSnapshot", "manifestS3Uri", "mode",
++        ) if isinstance(details.get(name), str) and 0 < len(details[name]) <= 2048
++    }
++    mode = details.get("mode", "hadoop-j01")
++    require(mode in ("hadoop-j01", "spark-j09"), "invalid pipeline evidence mode")
++    if mode == "spark-j09":
++        return spark_pipeline_evidence(details, result, run_id)
++    return result
++
++
++def spark_pipeline_evidence(details, result, run_id):
++    prefix = result["evidencePrefix"]
++    destination = re.fullmatch(
++        rf"s3://([a-z0-9.-]+)/pipeline-work/{re.escape(run_id)}/spark/"
++        r"run_id=[a-f0-9]{32}/window=[0-9]{4}-[0-9]{4}/",
++        prefix,
++    )
++    require(destination, "Spark evidence prefix does not belong to the submitted run")
++    require(details.get("releaseLabel") == "emr-spark-8.2.0",
++            "Spark result lacks the pinned EMR release")
++    jar = details.get("sparkJarS3Uri")
++    jar_checksum = details.get("sparkJarChecksumSha256")
++    require(isinstance(jar, str) and re.fullmatch(
++        rf"s3://[a-z0-9.-]+/releases/{HEX_COMMIT}/jobs/[A-Za-z0-9][A-Za-z0-9._-]{{0,79}}[.]jar", jar,
++    ), "Spark result lacks a revision-bound JAR URI")
++    require(isinstance(jar_checksum, str) and re.fullmatch(r"[A-Za-z0-9+/]{43}=", jar_checksum),
++            "Spark result lacks the pinned JAR checksum")
++    result.update(releaseLabel=details["releaseLabel"], sparkJarS3Uri=jar,
++                  sparkJarChecksumSha256=jar_checksum)
++    for name, object_name in {
++        "manifestS3Uri": "_run-manifest.json",
++        "loadManifestS3Uri": "_load-manifests.ndjson",
++        "countersS3Uri": "_counters.json",
++        "publicationIndexS3Uri": "_publication-index.ndjson",
++        "successS3Uri": "_SUCCESS",
++    }.items():
++        value = details.get(name)
++        require(value == prefix + object_name, f"Spark result lacks the root {name}")
++        result[name] = value
++
++    snapshot = result.get("datasetSnapshot", "")
++    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", snapshot),
++            "Spark result lacks the pinned J09 snapshot")
++    input_prefix = f"s3://{destination[1]}/bounded/j09/{snapshot}/"
++    bindings = {
++        "inputManifest": "_run-manifest.json",
++        "inputInventory": "_input-inventory.json",
++    }
++    outcome_digests = details.get("inputDecisionSha256")
++    if any(name.startswith("inputDecision") for name in details):
++        expected_outcomes = {
++            "accepted.jsonl", "rejected.jsonl", "unresolved.jsonl", "conflict.jsonl",
++        }
++        require(isinstance(outcome_digests, dict) and outcome_digests.keys() == expected_outcomes
++                and all(valid_sha256(digest) for digest in outcome_digests.values()),
++                "Spark result lacks the four pinned Phase 5 outcome digests")
++        result["inputDecisionSha256"] = outcome_digests
++        bindings["inputDecisionManifest"] = "phase5/run-manifest.json"
++
++    for name, relative in bindings.items():
++        expected_input = input_prefix + relative
++        require(details.get(name + "S3Uri") == expected_input,
++                f"Spark result lacks the pinned {name} URI")
++        digest = details.get(name + "Sha256")
++        require(valid_sha256(digest), f"Spark result lacks the pinned {name} SHA-256")
++        result[name + "S3Uri"] = expected_input
++        result[name + "Sha256"] = digest
++    return result
++
++
++def valid_sha256(digest):
++    return isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) is not None
++
++
++def verify_spark_publication(output, commit, read):
++    index = read("_publication-index.ndjson", 1024 * 1024)
++    marker = read("_SUCCESS", 72)
++    index_digest = hashlib.sha256(index).hexdigest()
++    require(marker == f"sha256:{index_digest}\n".encode(), "Spark publication index SHA-256 mismatch")
++    rows = index.splitlines()
++    require(1 <= len(rows) <= 1024, "Spark publication index exceeds the artifact count bound")
++    artifacts = {}
++    controls = {"_run-manifest.json", "_load-manifests.ndjson", "_counters.json"}
++    neptune_index = "replay/neptune-files.ndjson"
++    for line in rows:
++        row = parse_json(line, "Spark publication index entry")
++        require(isinstance(row, dict) and row.keys() == {"path", "sha256"},
++                "invalid Spark publication index entry")
++        path = row["path"]
++        require(isinstance(path, str) and re.fullmatch(r"[A-Za-z0-9_./=-]{1,512}", path)
++                and all(part not in {"", ".", ".."} for part in path.split("/"))
++                and path not in artifacts and path not in {"_SUCCESS", "_publication-index.ndjson"},
++                "invalid or duplicate Spark artifact path")
++        require(valid_sha256(row["sha256"]), "invalid Spark artifact SHA-256")
++        artifacts[path] = row["sha256"]
++    require(controls.issubset(artifacts), "Spark publication index lacks a required manifest or counters")
++
++    content = {}
++    remaining = 64 * 1024 * 1024
++    for path, expected in artifacts.items():
++        metadata = path in controls or path == neptune_index
++        raw = read(path, min(remaining, 1024 * 1024) if metadata else remaining)
++        remaining -= len(raw)
++        require(remaining >= 0, "Spark publication exceeds the proof readback byte bound")
++        require(hashlib.sha256(raw).hexdigest() == expected,
++                f"Spark artifact SHA-256 mismatch: {path}")
++        if metadata:
++            content[path] = raw
++
++    prefix = output["evidencePrefix"]
++    run_id = "run:" + re.search(r"/run_id=([a-f0-9]{32})/window=", prefix)[1]
++    run = parse_json(content["_run-manifest.json"], "Spark run manifest")
++    require(isinstance(run, dict) and run.get("recordType") == "RunManifest"
++            and run.get("schemaVersion") == 1 and run.get("runId") == run_id
++            and run.get("jobName") == "S01-temporal-collaboration-export"
++            and run.get("codeVersion") == commit,
++            "Spark run manifest does not bind the output run and approved code revision")
++    lines = content["_load-manifests.ndjson"].splitlines()
++    require(lines, "Spark publication lacks load manifests")
++    for line in lines:
++        load = parse_json(line, "Spark load manifest")
++        require(isinstance(load, dict) and load.get("recordType") == "LoadManifest"
++                and load.get("schemaVersion") == 1 and load.get("runId") == run_id,
++                "Spark load manifest does not bind the published run")
++        uri = load.get("artifactUri")
++        path = uri[len(prefix):] if isinstance(uri, str) and uri.startswith(prefix) else None
++        if load.get("destination") == "NEPTUNE":
++            verify_spark_neptune(load, prefix, path, neptune_index, artifacts, content)
++        else:
++            require(path in artifacts and load.get("contentHash") == "sha256:" + artifacts[path],
++                    "Spark load manifest URI or hash does not match read-back bytes")
+     return {
+-        name: details[name] for name in (
+-            "runId", "clusterId", "logUri", "evidencePrefix", "datasetSnapshot", "manifestS3Uri",
+-        ) if isinstance(details.get(name), str) and 0 < len(details[name]) <= 2048
+-    }
++        "graphRunId": run_id, "indexedArtifacts": len(artifacts), "loadManifests": len(lines),
++        "indexedBytes": 64 * 1024 * 1024 - remaining, "publicationIndexSha256": index_digest,
++        "runParameters": run.get("parameters", {}),
++    }
++
++
++def verify_spark_neptune(load, prefix, path, index, artifacts, content):
++    pointers = load.get("sourcePointers")
++    require(path == "replay/neptune/" and isinstance(pointers, list) and pointers
++            and pointers[0] == prefix + index and index in artifacts
++            and load.get("contentHash") == "sha256:" + artifacts[index],
++            "Spark Neptune prefix manifest does not match its verified CSV index")
++    rows = set()
++    for line in content[index].splitlines():
++        record = parse_json(line, "Spark Neptune CSV index entry")
++        uri = record.get("artifactUri") if isinstance(record, dict) else None
++        key = uri[len(prefix):] if isinstance(uri, str) and uri.startswith(prefix + path) else None
++        require(key in artifacts and key.endswith(".csv") and key not in rows
++                and record.get("contentHash") == "sha256:" + artifacts[key],
++                "Spark Neptune CSV index path or hash does not match read-back bytes")
++        rows.add(key)
++    require(rows == {key for key in artifacts if key.startswith(path) and key.endswith(".csv")}
++            and rows, "Spark Neptune CSV index does not bind every published CSV")
++
++
++def verify_spark_runtime(output, parameters):
++    require(isinstance(parameters, dict), "Spark run manifest lacks deployment parameters")
++    require(parameters.get("inputInventory") == output["inputInventoryS3Uri"]
++            and parameters.get("inputInventorySha256") == output["inputInventorySha256"]
++            and parameters.get("j09ManifestSha256") == output["inputManifestSha256"]
++            and parameters.get("publishRoot") == output["evidencePrefix"].rsplit("/run_id=", 1)[0],
++            "Spark run manifest does not match the pinned input inventory and J09 digest")
++    source = output["inputManifestS3Uri"].removesuffix("_run-manifest.json")
++    expected_decisions = {
++        source + "phase5/" + name: "sha256:" + digest
++        for name, digest in output.get("inputDecisionSha256", {}).items()
++        if digest != hashlib.sha256(b"").hexdigest()
++    }
++    actual_decisions = parse_json(parameters.get("decisionArtifacts", "[]"), "Spark decision artifacts")
++    require(isinstance(actual_decisions, list)
++            and all(isinstance(row, dict) and isinstance(row.get("uri"), str)
++                    and isinstance(row.get("sha256"), str) for row in actual_decisions)
++            and len(actual_decisions) == len(expected_decisions)
++            and {row["uri"]: row["sha256"] for row in actual_decisions} == expected_decisions,
++            "Spark run manifest does not bind the approved Phase 5 decision bytes")
++    versions = {
++        "sparkVersion": r"4[.]1[.]3(?:-amzn-[0-9]+)?", "scalaVersion": r"2[.]13[.][0-9]+",
++        "javaVersion": r"17(?:[.+-][A-Za-z0-9.+-]+)?", "hadoopVersion": r"3[.]4[.][0-9]+(?:-[A-Za-z0-9.-]+)?",
++    }
++    runtime = {name: parameters.get(name) for name in versions}
++    require(all(isinstance(runtime[name], str) and re.fullmatch(pattern, runtime[name])
++                for name, pattern in versions.items()), "Spark runtime differs from the approved ABI")
++    return runtime
++
++
++def read_back_spark(target, output, commit):
++    cluster = target.aws("emr", "describe-cluster", "--cluster-id", output["clusterId"])["Cluster"]
++    require(cluster.get("Id") == output["clusterId"] and cluster.get("ReleaseLabel") == output["releaseLabel"]
++            and cluster.get("Status", {}).get("State") == "TERMINATED",
++            "Spark EMR release or completed termination could not be verified")
++    jar = urlsplit(output["sparkJarS3Uri"])
++    require(jar.path.startswith(f"/releases/{commit}/jobs/"), "Spark JAR belongs to another revision")
++    stored_jar = target.aws("s3api", "head-object", "--bucket", jar.netloc, "--key", jar.path[1:],
++                            "--checksum-mode", "ENABLED")
++    require(stored_jar.get("ChecksumSHA256") == output["sparkJarChecksumSha256"],
++            "approved release JAR S3 checksum mismatch")
++
++    prefix = urlsplit(output["evidencePrefix"])
++    deadline = time.monotonic() + 900
++    with TemporaryDirectory(prefix="scholarchain-spark-readback-") as temporary:
++        path = Path(temporary) / "object"
++
++        def read(relative, limit):
++            require(time.monotonic() < deadline, "Spark readback deadline reached")
++            args = ("--bucket", prefix.netloc, "--key", prefix.path[1:] + relative)
++            head = target.aws("s3api", "head-object", *args)
++            size, etag = head.get("ContentLength"), head.get("ETag")
++            require(type(size) is int and 0 <= size <= limit and isinstance(etag, str) and etag,
++                    f"Spark readback object invalid or too large: {relative}")
++            target.aws("s3api", "get-object", *args, "--if-match", etag, str(path))
++            require(path.stat().st_size == size, f"Spark readback byte count mismatch: {relative}")
++            result = path.read_bytes()
++            path.unlink()
++            return result
++
++        verified = verify_spark_publication(output, commit, read)
++    verified["runtime"] = verify_spark_runtime(output, verified.pop("runParameters"))
++    verified.update(releaseLabel=cluster["ReleaseLabel"], clusterState=cluster["Status"]["State"])
++    return verified
+ 
+ 
+ def pipeline(args, target):
+@@ -660,6 +879,8 @@
+                 require(status == "SUCCEEDED", f"pipeline failed: {status}; see evidence for its execution ARN")
+                 evidence["status"] = "VALIDATION_FAILED"
+                 evidence["output"] = pipeline_evidence(result.get("output", "{}"), args.run_id)
++                if evidence["output"].get("mode") == "spark-j09":
++                    evidence["sparkReadback"] = read_back_spark(target, evidence["output"], commit)
+                 evidence["missingPointers"] = [] if "datasetSnapshot" in evidence["output"] else [
+                     "datasetSnapshot",
+                 ]
+diff --git a/scripts/lib/prepare_spark_proof.py b/scripts/lib/prepare_spark_proof.py
+new file mode 100644
+--- /dev/null
++++ b/scripts/lib/prepare_spark_proof.py
+@@ -0,0 +1,141 @@
++"""Build a local, hash-bound object bundle for an approved future Spark proof."""
++
++import argparse
++import hashlib
++import json
++from pathlib import Path
++import re
++import shutil
++
++
++PARTITIONS = (
++    "affiliations", "authorship", "decisions", "institutions", "mentions",
++    "metadata", "pairs", "teams", "topics", "works",
++)
++DECISIONS = ("accepted.jsonl", "conflict.jsonl", "rejected.jsonl", "unresolved.jsonl")
++MAX_BYTES = 64 * 1024 * 1024
++
++
++def read_bytes(path, remaining):
++    if path.is_symlink() or not path.is_file():
++        raise ValueError(f"expected a regular, non-symlink input file: {path}")
++    with path.open("rb") as stream:
++        content = stream.read(remaining + 1)
++    if len(content) > remaining:
++        raise ValueError("inputs exceed the 64 MiB proof bound")
++    return content
++
++
++def sha256(content):
++    return hashlib.sha256(content).hexdigest()
++
++
++def etag_for_single_aes256_put(content):
++    return hashlib.md5(content, usedforsecurity=False).hexdigest()
++
++
++def j09_objects(directory):
++    paths = ["_SUCCESS", "_run-manifest.json"]
++    for partition in PARTITIONS:
++        root = directory / partition
++        if root.is_symlink():
++            raise ValueError(f"symlink input partition: {root}")
++        if root.is_dir():
++            paths.extend(f"{partition}/{part.name}" for part in root.glob("part-*"))
++    if not any(name.startswith("works/part-") for name in paths):
++        raise ValueError("J09 input lacks a works data partition")
++    return sorted(paths)
++
++
++def prepare(j09, phase5, uri, output, expected_j09_sha, expected_phase5_sha):
++    if not re.fullmatch(r"s3://[a-z0-9.-]+/bounded/j09/[A-Za-z0-9][A-Za-z0-9_-]{0,79}/", uri):
++        raise ValueError("expected the approved curated bounded J09 S3 prefix")
++    if output.exists() or output.is_symlink() or not output.parent.is_dir():
++        raise ValueError("expected a new bundle directory inside an existing parent")
++    if any(root.is_symlink() or not root.is_dir() for root in (j09, phase5)):
++        raise ValueError("expected existing non-symlink J09 and Phase 5 directories")
++
++    j09_names = j09_objects(j09)
++    sources = {name: j09 / name for name in j09_names}
++    sources.update({f"phase5/{name}": phase5 / name for name in ("run-manifest.json", *DECISIONS)})
++    if len(sources) + 1 > 256:
++        raise ValueError("proof bundle exceeds the 256-object bound")
++
++    objects = {}
++    remaining = MAX_BYTES
++    for name, path in sources.items():
++        if not re.fullmatch(r"[A-Za-z0-9_./-]+", name):
++            raise ValueError(f"unsupported object key: {name}")
++        objects[name] = read_bytes(path, remaining)
++        remaining -= len(objects[name])
++    digests = {name: sha256(content) for name, content in objects.items()}
++    if digests["_run-manifest.json"] != expected_j09_sha:
++        raise ValueError("J09 manifest SHA-256 mismatch")
++    if digests["phase5/run-manifest.json"] != expected_phase5_sha:
++        raise ValueError("Phase 5 manifest SHA-256 mismatch")
++
++    inventory = {
++        "schemaVersion": 1,
++        "j09": [{"path": name, "sha256": digests[name]} for name in j09_names],
++        "decisions": [
++            {"uri": uri + "phase5/" + name, "sha256": digests["phase5/" + name]}
++            for name in DECISIONS if objects["phase5/" + name]
++        ],
++    }
++    index = (json.dumps(inventory, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
++    if not 0 < len(index) <= min(remaining, 1024 * 1024):
++        raise ValueError("proof bundle or inventory exceeds the byte bound")
++    objects["_input-inventory.json"] = index
++    binding = {
++        "j09_manifest_etag": etag_for_single_aes256_put(objects["_run-manifest.json"]),
++        "j09_manifest_sha256": expected_j09_sha,
++        "input_inventory_sha256": sha256(index),
++        "phase5": {
++            "manifest_sha256": expected_phase5_sha,
++            "object_etags": {
++                name: etag_for_single_aes256_put(objects["phase5/" + name])
++                for name in ("run-manifest.json", *DECISIONS)
++            },
++            "outcome_sha256": {name: digests["phase5/" + name] for name in DECISIONS},
++        },
++    }
++
++    output.mkdir()
++    try:
++        for name, content in objects.items():
++            target = output / "objects" / name
++            target.parent.mkdir(parents=True, exist_ok=True)
++            target.write_bytes(content)
++        (output / "spark-inputs.json").write_text(
++            json.dumps(binding, indent=2, sort_keys=True) + "\n", encoding="utf-8",
++        )
++        with (output / "objects.tsv").open("w", encoding="utf-8") as ledger:
++            for name, content in sorted(objects.items()):
++                ledger.write(f"{sha256(content)}\t{len(content)}\t{name}\t{uri}{name}\n")
++    except BaseException:
++        shutil.rmtree(output)
++        raise
++    return binding
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--j09", type=Path, required=True)
++    parser.add_argument("--phase5", type=Path, required=True)
++    parser.add_argument("--s3-prefix", required=True)
++    parser.add_argument("--bundle", type=Path, required=True)
++    parser.add_argument("--j09-manifest-sha256", required=True)
++    parser.add_argument("--phase5-manifest-sha256", required=True)
++    args = parser.parse_args()
++    try:
++        prepare(
++            args.j09, args.phase5, args.s3_prefix, args.bundle,
++            args.j09_manifest_sha256, args.phase5_manifest_sha256,
++        )
++    except (OSError, ValueError) as error:
++        parser.exit(1, f"Spark proof bundle rejected: {error}\n")
++    print(args.bundle / "spark-inputs.json")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/tests/test_phase12_ops.py b/scripts/tests/test_phase12_ops.py
+--- a/scripts/tests/test_phase12_ops.py
++++ b/scripts/tests/test_phase12_ops.py
+@@ -4,6 +4,7 @@
+ from datetime import datetime, timedelta, timezone
+ import importlib.util
+ from io import StringIO
++import hashlib
+ import json
+ import os
+ from pathlib import Path
+@@ -67,6 +68,90 @@
+     if include_manifest:
+         output["manifestS3Uri"] = "s3://fixture/curated/manifests/run.json"
+     return output
++
++
++def spark_pipeline_output(run_id):
++    prefix = f"s3://fixture/pipeline-work/{run_id}/spark/run_id={'a' * 32}/window=2000-2026/"
++    return {
++        "runId": run_id, "clusterId": "j-FIXTURE", "mode": "spark-j09",
++        "releaseLabel": "emr-spark-8.2.0",
++        "sparkJarS3Uri": f"s3://fixture-artifact/releases/{COMMIT}/jobs/spark.jar",
++        "sparkJarChecksumSha256": "a" * 43 + "=",
++        "logUri": "s3://fixture/logs/emr/", "evidencePrefix": prefix,
++        "datasetSnapshot": "reviewed-j09", "manifestS3Uri": prefix + "_run-manifest.json",
++        "loadManifestS3Uri": prefix + "_load-manifests.ndjson",
++        "countersS3Uri": prefix + "_counters.json", "successS3Uri": prefix + "_SUCCESS",
++        "publicationIndexS3Uri": prefix + "_publication-index.ndjson",
++        "inputManifestS3Uri": "s3://fixture/bounded/j09/reviewed-j09/_run-manifest.json",
++        "inputManifestSha256": "b" * 64,
++        "inputInventoryS3Uri": "s3://fixture/bounded/j09/reviewed-j09/_input-inventory.json",
++        "inputInventorySha256": "c" * 64,
++        "inputDecisionManifestS3Uri":
++            "s3://fixture/bounded/j09/reviewed-j09/phase5/run-manifest.json",
++        "inputDecisionManifestSha256": "d" * 64,
++        "inputDecisionSha256": {
++            name: "e" * 64 for name in (
++                "accepted.jsonl", "rejected.jsonl", "unresolved.jsonl", "conflict.jsonl",
++            )
++        },
++    }
++
++
++class SparkPipelineEvidenceTests(unittest.TestCase):
++    def test_preserves_verified_spark_and_input_pointers(self):
++        result = spark_pipeline_output("bounded-1")
++        self.assertEqual(ops.pipeline_evidence(json.dumps(result), "bounded-1"), result)
++
++    def test_spark_rejects_incomplete_cross_run_and_nested_output_pointers(self):
++        for name, replacement in (
++            ("loadManifestS3Uri", None),
++            ("publicationIndexS3Uri", "s3://fixture/old/_publication-index.ndjson"),
++            ("inputManifestSha256", "invalid"),
++            ("inputInventorySha256", ""),
++            ("inputInventoryS3Uri", "s3://fixture/other/_input-inventory.json"),
++            ("inputDecisionManifestS3Uri", "s3://fixture/other/run-manifest.json"),
++            ("inputDecisionSha256", {"accepted.jsonl": "a" * 64}),
++            ("successS3Uri", "s3://fixture/old/_SUCCESS"),
++            ("successS3Uri", "s3://fixture/table/_SUCCESS"),
++            ("evidencePrefix", spark_pipeline_output("other-run")["evidencePrefix"]),
++            ("inputManifestS3Uri", "s3://fixture/bounded/dblp/_run-manifest.json"),
++        ):
++            with self.subTest(name=name, replacement=replacement):
++                result = spark_pipeline_output("bounded-1")
++                result[name] = replacement
++                with self.assertRaisesRegex(ops.OperationError, "Spark"):
++                    ops.pipeline_evidence(json.dumps(result), "bounded-1")
++
++    def test_independent_publication_readback_checks_each_indexed_byte(self):
++        output = spark_pipeline_output("bounded-1")
++        run = "run:" + "a" * 32
++        content = b"sample graph"
++        hash_bytes = lambda data: hashlib.sha256(data).hexdigest()
++        objects = {
++            "graph/part-00000": content,
++            "_counters.json": b"{}",
++            "_run-manifest.json": json.dumps({
++                "recordType": "RunManifest", "schemaVersion": 1,
++                "runId": run, "jobName": "S01-temporal-collaboration-export",
++                "codeVersion": COMMIT,
++            }).encode(),
++            "_load-manifests.ndjson": json.dumps({
++                "recordType": "LoadManifest", "schemaVersion": 1, "runId": run,
++                "artifactUri": output["evidencePrefix"] + "graph/part-00000",
++                "contentHash": "sha256:" + hash_bytes(content),
++            }).encode() + b"\n",
++        }
++        index = b"".join(json.dumps({"path": path, "sha256": hash_bytes(data)}).encode() + b"\n"
++                         for path, data in objects.items())
++        objects["_publication-index.ndjson"] = index
++        objects["_SUCCESS"] = f"sha256:{hash_bytes(index)}\n".encode()
++        read = lambda name, limit: objects[name]
++        verified = ops.verify_spark_publication(output, COMMIT, read)
++        self.assertEqual(verified["indexedArtifacts"], 4)
++        self.assertEqual(verified["loadManifests"], 1)
++        objects["graph/part-00000"] = b"changed"
++        with self.assertRaisesRegex(ops.OperationError, "artifact SHA-256 mismatch"):
++            ops.verify_spark_publication(output, COMMIT, read)
+ 
+ 
+ def smoke_gate(origin):
+diff --git a/scripts/tests/test_prepare_spark_proof.py b/scripts/tests/test_prepare_spark_proof.py
+new file mode 100644
+--- /dev/null
++++ b/scripts/tests/test_prepare_spark_proof.py
+@@ -0,0 +1,79 @@
++"""Offline fixture packaging contract for the bounded Spark proof."""
++
++import hashlib
++import importlib.util
++import json
++from pathlib import Path
++from tempfile import TemporaryDirectory
++import unittest
++
++
++SPEC = importlib.util.spec_from_file_location(
++    "prepare_spark_proof", Path(__file__).resolve().parents[1] / "lib/prepare_spark_proof.py",
++)
++proof = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(proof)
++
++
++class PrepareSparkProofTests(unittest.TestCase):
++    def setUp(self):
++        temporary = TemporaryDirectory()
++        self.addCleanup(temporary.cleanup)
++        root = Path(temporary.name)
++        self.j09 = root / "j09"
++        self.phase5 = root / "phase5"
++        self.j09.mkdir()
++        self.phase5.mkdir()
++        self.output = root / "bundle"
++        (self.j09 / "works").mkdir()
++        (self.j09 / "works/part-00000.gz").write_bytes(b"works")
++        (self.j09 / "works/.part-00000.gz.crc").write_bytes(b"ignore")
++        (self.j09 / "_SUCCESS").touch()
++        (self.j09 / "_run-manifest.json").write_bytes(b"j09")
++        (self.phase5 / "run-manifest.json").write_bytes(b"phase5")
++        for name in ("accepted", "rejected", "unresolved", "conflict"):
++            (self.phase5 / f"{name}.jsonl").write_bytes(name.encode())
++        self.uri = "s3://fixture-curated/bounded/j09/paired/"
++
++    def prepare(self, digest=None):
++        return proof.prepare(
++            self.j09, self.phase5, self.uri, self.output,
++            digest or hashlib.sha256(b"j09").hexdigest(), hashlib.sha256(b"phase5").hexdigest(),
++        )
++
++    def test_binds_only_consumed_j09_and_all_decision_bytes(self):
++        binding = self.prepare()
++        index = (self.output / "objects/_input-inventory.json").read_bytes()
++        inventory = json.loads(index)
++        self.assertEqual(inventory["schemaVersion"], 1)
++        self.assertEqual([row["path"] for row in inventory["j09"]], [
++            "_SUCCESS", "_run-manifest.json", "works/part-00000.gz",
++        ])
++        self.assertEqual(len(inventory["decisions"]), 4)
++        self.assertEqual(inventory["decisions"][0], {
++            "uri": self.uri + "phase5/accepted.jsonl",
++            "sha256": hashlib.sha256(b"accepted").hexdigest(),
++        })
++        self.assertEqual(binding["input_inventory_sha256"], hashlib.sha256(index).hexdigest())
++        with self.assertRaisesRegex(ValueError, "new bundle"):
++            self.prepare()
++
++    def test_wrong_source_hash_is_rejected_before_creating_a_bundle(self):
++        with self.assertRaisesRegex(ValueError, "J09 manifest SHA-256 mismatch"):
++            self.prepare("0" * 64)
++        self.assertFalse(self.output.exists())
++
++    def test_stages_but_does_not_consume_an_empty_outcome(self):
++        (self.phase5 / "rejected.jsonl").write_bytes(b"")
++        binding = self.prepare()
++        inventory = json.loads((self.output / "objects/_input-inventory.json").read_bytes())
++        self.assertEqual(len(inventory["decisions"]), 3)
++        self.assertEqual(
++            binding["phase5"]["outcome_sha256"]["rejected.jsonl"],
++            hashlib.sha256(b"").hexdigest(),
++        )
++        self.assertTrue((self.output / "objects/phase5/rejected.jsonl").is_file())
++
++
++if __name__ == "__main__":
++    unittest.main()

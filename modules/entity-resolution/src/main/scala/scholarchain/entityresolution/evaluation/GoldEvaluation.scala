@@ -3,7 +3,13 @@ package scholarchain.entityresolution.evaluation
 import java.nio.file.Path
 import scholarchain.core.model.{CandidateKind, MatchDecision, MatchOutcome}
 import scholarchain.core.wire.Wire
-import scholarchain.entityresolution.{LocalRecords, PairKey, PredictionPath, ScoreEvidence}
+import scholarchain.entityresolution.{
+  LocalRecords,
+  PairKey,
+  PredictionPath,
+  ScoreEvidence,
+  ScoreSupport
+}
 
 final case class GoldLabel(pair: PairKey, sameEntity: Boolean)
 
@@ -43,6 +49,13 @@ object EvaluationPrediction:
         "decision and prediction scores differ"
       )
     )
+    if pair.kind == CandidateKind.Researcher then
+      score.foreach(s =>
+        require(
+          s.canAccept == decision.features.get(ScoreSupport.ResearcherContext).contains(1.0),
+          "researcher score lacks matching recorded context support"
+        )
+      )
     EvaluationPrediction(pair, decision.decision, path, score)
 
 final case class Thresholds(reject: Double, accept: Double):
@@ -143,8 +156,7 @@ object GoldEvaluation:
     else if predictions.exists(p =>
         val scored =
           p.path == PredictionPath.Probabilistic || p.path == PredictionPath.LlmAdjudicated
-        scored != p.score.isDefined || (p.pair.kind == CandidateKind.Researcher &&
-          p.score.exists(_.canAccept))
+        scored != p.score.isDefined
       )
     then Left("prediction conflicts with the recorded score policy")
     else

@@ -2,9 +2,12 @@ package scholarchain.spark
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path, StandardCopyOption}
+import java.util.UUID
 import scala.jdk.CollectionConverters.*
 
 import org.apache.hadoop.fs.{Path as HadoopPath}
+import org.apache.hadoop.fs.permission.FsPermission
+import org.apache.hadoop.util.VersionInfo
 import org.apache.spark.HashPartitioner
 import org.apache.spark.sql.SparkSession
 
@@ -23,6 +26,7 @@ object SparkExportMain:
   private val RunManifestFile = "_run-manifest.json"
   private val LoadManifestsFile = "_load-manifests.ndjson"
   private val CountersFile = "_counters.json"
+  private val MetadataFiles = Set(RunManifestFile, LoadManifestsFile, CountersFile)
 
   final case class Spec(
       j09Path: String,
@@ -37,7 +41,11 @@ object SparkExportMain:
       pathMaxVisited: Long = 1000000L,
       comparisonWindow: Option[GraphWindow] = None,
       componentMaxRounds: Int = 128,
-      coreMaxRounds: Int = 128
+      coreMaxRounds: Int = 128,
+      publishRoot: Option[String] = None,
+      j09ManifestSha256: Option[String] = None,
+      inputInventory: Option[String] = None,
+      inputInventorySha256: Option[String] = None
   ):
     require(
       j09Path.nonEmpty && outputRoot.nonEmpty && codeVersion.trim.nonEmpty,
@@ -48,6 +56,28 @@ object SparkExportMain:
       s"partitions must be between 1 and $MaximumPartitions"
     )
     require(bucket.matches("[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"), "invalid export bucket")
+    require(j09ManifestSha256.forall(_.matches("[0-9a-f]{64}")), "invalid J09 manifest SHA-256")
+    require(
+      inputInventorySha256.forall(_.matches("[0-9a-f]{64}")),
+      "invalid cloud input inventory SHA-256"
+    )
+    require(
+      publishRoot.isDefined == inputInventory.isDefined && inputInventory.isDefined ==
+        inputInventorySha256.isDefined,
+      "cloud publication requires an input inventory URI and SHA-256"
+    )
+    publishRoot.foreach { uri =>
+      require(
+        uri.matches(s"s3://$bucket/pipeline-work/[a-z0-9][a-z0-9-]{0,47}/spark/?"),
+        "cloud publication must use the bucket's pipeline-work workflow Spark prefix"
+      )
+      val stage = new HadoopPath(outputRoot).toUri
+      require(stage.getScheme == "hdfs" && stage.getPath.startsWith("/"), "use HDFS staging")
+      require(
+        j09ManifestSha256.nonEmpty,
+        "cloud publication requires the pinned J09 manifest SHA-256"
+      )
+    }
     require(
       decisionPaths.forall(_.nonEmpty) && decisionPaths.distinct == decisionPaths,
       "decision paths must be distinct and nonempty"
@@ -107,7 +137,11 @@ object SparkExportMain:
       "--comparison-start-year",
       "--comparison-end-year",
       "--component-max-rounds",
-      "--core-max-rounds"
+      "--core-max-rounds",
+      "--publish-root",
+      "--j09-manifest-sha256",
+      "--input-inventory",
+      "--input-inventory-sha256"
     )
     require(args.length % 2 == 0, "expected --option value pairs")
     val pairs = args.grouped(2).map(pair => pair(0) -> pair(1)).toVector
@@ -145,7 +179,11 @@ object SparkExportMain:
       comparisonWindow =
         comparisonStart.zip(comparisonEnd).map((a, b) => GraphWindow(a.toInt, b.toInt)),
       componentMaxRounds = options.get("--component-max-rounds").fold(128)(_.toInt),
-      coreMaxRounds = options.get("--core-max-rounds").fold(128)(_.toInt)
+      coreMaxRounds = options.get("--core-max-rounds").fold(128)(_.toInt),
+      publishRoot = options.get("--publish-root"),
+      j09ManifestSha256 = options.get("--j09-manifest-sha256"),
+      inputInventory = options.get("--input-inventory"),
+      inputInventorySha256 = options.get("--input-inventory-sha256")
     )
     val builder = SparkSession.builder().appName(Job)
     options.get("--master").foreach(builder.master)
@@ -163,35 +201,46 @@ object SparkExportMain:
       println(s"largest-component-fraction=${result.largestComponentFraction}")
     finally spark.stop()
 
-  /** Run on a shared POSIX filesystem and publish the complete result by atomic rename. */
   def run(spark: SparkSession, spec: Spec): Result =
-    val input =
-      SparkInputs.read(spark.sparkContext, spec.j09Path, spec.decisionPaths, spec.partitions)
+    spec.publishRoot match
+      case Some(uri) =>
+        val inputs = Vector(spec.j09Path, spec.inputInventory.get) ++ spec.decisionPaths
+        require(inputs.forall(_.startsWith("s3://")), "cloud publication requires S3 input URIs")
+        runCloud(spark, spec, new HadoopPath(spec.outputRoot), new HadoopPath(uri))
+      case None => runLocal(spark, spec)
+
+  private def readInput(spark: SparkSession, spec: Spec): SparkInputs =
+    SparkInputs.read(
+      spark.sparkContext,
+      spec.j09Path,
+      spec.decisionPaths,
+      spec.partitions,
+      spec.j09ManifestSha256
+    )
+
+  private def windowPath(spec: Spec): String =
+    s"window=${spec.window.startYear}-${spec.window.endYear}"
+
+  private def runPath(run: RunManifest): String = s"run_id=${run.runId.stripPrefix("run:")}"
+
+  /** Publish the complete local output by atomic rename on a shared POSIX filesystem. */
+  private def runLocal(spark: SparkSession, spec: Spec): Result =
+    val input = readInput(spark, spec)
     val run = runManifest(input, spec)
-    val window = s"window=${spec.window.startYear}-${spec.window.endYear}"
-    val runPath = s"run_id=${run.runId.stripPrefix("run:")}"
-    val parent = Path.of(spec.outputRoot).toAbsolutePath.normalize().resolve(runPath)
-    val output = parent.resolve(window)
-    val uri = s"s3://${spec.bucket}/spark/$runPath/$window"
-    if Files.exists(output) then return readResult(output, uri, run)
+    val parent = Path.of(spec.outputRoot).toAbsolutePath.normalize().resolve(runPath(run))
+    val output = parent.resolve(windowPath(spec))
+    val uri = s"s3://${spec.bucket}/spark/${runPath(run)}/${windowPath(spec)}"
+    if Files.exists(output) then
+      require(Files.isRegularFile(output.resolve("_SUCCESS")), s"incomplete export at $output")
+      return readResult(output.toString, uri, run, name => Files.readString(output.resolve(name)))
 
     Files.createDirectories(parent)
     val staging = Files.createTempDirectory(parent, ".staging-")
     try
-      val (loads, counts) = build(spark, spec, input, staging, uri, run)
-      Files.writeString(staging.resolve(RunManifestFile), Wire.write(run) + "\n", UTF_8)
-      Files.writeString(
-        staging.resolve(LoadManifestsFile),
-        loads.map(Wire.write(_)).mkString("", "\n", "\n"),
-        UTF_8
-      )
-      Files.writeString(
-        staging.resolve(CountersFile),
-        ujson.write(
-          ujson.Obj.from(counts.toVector.sorted.map((k, v) => k -> ujson.Num(v.toDouble)))
-        ) + "\n",
-        UTF_8
-      )
+      val (loads, counts) = build(spark, spec, input, new HadoopPath(staging.toUri), uri, run)
+      metadata(run, loads, counts).foreach { (name, content) =>
+        Files.writeString(staging.resolve(name), content, UTF_8)
+      }
       Files.createFile(staging.resolve("_SUCCESS"))
       Files.move(staging, output, StandardCopyOption.ATOMIC_MOVE)
       Result(output.toString, uri, run, loads, counts)
@@ -201,15 +250,88 @@ object SparkExportMain:
         try tree.iterator.asScala.toVector.reverse.foreach(Files.delete)
         finally tree.close()
 
+  private[spark] def runCloud(
+      spark: SparkSession,
+      spec: Spec,
+      stagingRoot: HadoopPath,
+      outputRoot: HadoopPath
+  ): Result =
+    val conf = spark.sparkContext.hadoopConfiguration
+    val staging = new HadoopPath(stagingRoot, s".staging-${UUID.randomUUID()}")
+    val stagingFs = staging.getFileSystem(conf)
+    require(
+      stagingFs.mkdirs(staging, new FsPermission("700")),
+      s"cannot initialize Spark staging at $staging"
+    )
+    try
+      val qualified = stagingFs.makeQualified(staging)
+      val verified = CloudInputStaging.stage(
+        conf,
+        new HadoopPath(qualified, "inputs"),
+        spec.j09Path,
+        spec.decisionPaths,
+        spec.j09ManifestSha256.get,
+        spec.inputInventory.get,
+        spec.inputInventorySha256.get
+      )
+      val input = SparkInputs.read(
+        spark.sparkContext,
+        verified.j09.toString,
+        Vector.empty,
+        spec.partitions,
+        spec.j09ManifestSha256,
+        Some(verified.decisions)
+      )
+      val runtimeVersions = Map(
+        "sparkVersion" -> spark.version,
+        "scalaVersion" -> scala.util.Properties.versionNumberString,
+        "javaVersion" -> System.getProperty("java.version"),
+        "hadoopVersion" -> VersionInfo.getVersion
+      )
+      val run = runManifest(input, spec, runtimeVersions)
+      val suffix = s"${runPath(run)}/${windowPath(spec)}"
+      val output = new HadoopPath(outputRoot, suffix)
+      val uri = s"${spec.publishRoot.get.stripSuffix("/")}/$suffix"
+      val outputFs = output.getFileSystem(conf)
+      val publisher = CloudExportPublication
+      if outputFs.exists(output) then
+        publisher.verify(outputFs, output, MetadataFiles)
+        return readResult(
+          output.toString,
+          uri,
+          run,
+          name => publisher.readText(outputFs, new HadoopPath(output, name))
+        )
+
+      val exportStage = new HadoopPath(qualified, "export")
+      val (loads, counts) = build(spark, spec, input, exportStage, uri, run)
+      metadata(run, loads, counts).foreach { (name, content) =>
+        publisher.writeText(stagingFs, new HadoopPath(exportStage, name), content)
+      }
+      publisher.publish(stagingFs, exportStage, outputFs, output, MetadataFiles)
+      Result(output.toString, uri, run, loads, counts)
+    finally stagingFs.delete(staging, true)
+
+  private def metadata(
+      run: RunManifest,
+      loads: Vector[LoadManifest],
+      counts: Map[String, Long]
+  ): Vector[(String, String)] = Vector(
+    RunManifestFile -> (Wire.write(run) + "\n"),
+    LoadManifestsFile -> loads.map(Wire.write(_)).mkString("", "\n", "\n"),
+    CountersFile -> (ujson.write(
+      ujson.Obj.from(counts.toVector.sorted.map((k, v) => k -> ujson.Num(v.toDouble)))
+    ) + "\n")
+  )
+
   private def build(
       spark: SparkSession,
       spec: Spec,
       input: SparkInputs,
-      staging: Path,
+      root: HadoopPath,
       uri: String,
       run: RunManifest
   ): (Vector[LoadManifest], Map[String, Long]) =
-    val root = new HadoopPath(staging.toUri)
     val hash = new HashPartitioner(spec.partitions)
     withWindow(input, spec.window, run.runId, spec, hash) { baseline =>
       val selected = SelectedPaths.compute(
@@ -365,7 +487,11 @@ object SparkExportMain:
       temporal.unpersist()
       graph.unpersist()
 
-  private def runManifest(input: SparkInputs, spec: Spec): RunManifest =
+  private def runManifest(
+      input: SparkInputs,
+      spec: Spec,
+      runtimeVersions: Map[String, String] = Map.empty
+  ): RunManifest =
     val origins = input.externalDecisions
       .map(d => (d.provenance.runId, d.provenance.snapshotId))
       .distinct(spec.partitions)
@@ -410,7 +536,11 @@ object SparkExportMain:
       "windowEndYear" -> spec.window.endYear.toString,
       "bucket" -> spec.bucket,
       "partitions" -> spec.partitions.toString
-    ) ++ comparisonParams ++ decisionParams
+    ) ++ comparisonParams ++ decisionParams ++
+      spec.publishRoot.map(root => "publishRoot" -> root.stripSuffix("/")) ++
+      spec.j09ManifestSha256.map("j09ManifestSha256" -> _) ++
+      spec.inputInventory.map("inputInventory" -> _) ++
+      spec.inputInventorySha256.map("inputInventorySha256" -> _) ++ runtimeVersions
     val digest = IdHash.textHash(
       ujson.write(ujson.Obj.from(params.toVector.sorted.map((k, v) => k -> ujson.Str(v))))
     )
@@ -419,22 +549,23 @@ object SparkExportMain:
       RunManifest(id, Job, spec.codeVersion, 1, digest, 1, snapshots, sources, params)
     )
 
-  private def readResult(output: Path, uri: String, expected: RunManifest): Result =
-    require(Files.isRegularFile(output.resolve("_SUCCESS")), s"incomplete export at $output")
-    val actual = SparkRecords.decode[RunManifest](Files.readString(output.resolve(RunManifestFile)))
+  private def readResult(
+      output: String,
+      uri: String,
+      expected: RunManifest,
+      read: String => String
+  ): Result =
+    val actual = SparkRecords.decode[RunManifest](read(RunManifestFile))
     require(actual == expected, s"conflicting prior export at $output")
-    val loads = Files
-      .readAllLines(output.resolve(LoadManifestsFile), UTF_8)
-      .asScala
-      .toVector
+    val loads = read(LoadManifestsFile).linesIterator.toVector
       .map(SparkRecords.decode[LoadManifest])
     require(
       loads.forall(m => m.runId == actual.runId && m.artifactUri.startsWith(uri + "/")),
       s"prior load manifests disagree with the run at $output"
     )
     val counts = ujson
-      .read(Files.readString(output.resolve(CountersFile)))
+      .read(read(CountersFile))
       .obj
       .toMap
       .map((k, value) => k -> value.num.toLong)
-    Result(output.toString, uri, actual, loads, counts)
+    Result(output, uri, actual, loads, counts)

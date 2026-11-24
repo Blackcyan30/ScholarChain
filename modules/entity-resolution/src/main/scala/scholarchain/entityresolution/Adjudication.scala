@@ -6,7 +6,7 @@ import scala.util.Using
 import scala.util.control.NonFatal
 import scholarchain.core.config.EntityResolutionConfig
 import scholarchain.core.ids.IdHash
-import scholarchain.core.model.{CandidateKind, MatchCandidate, MatchOutcome, SourceType}
+import scholarchain.core.model.{MatchCandidate, MatchOutcome, SourceType}
 import scholarchain.core.wire.Wire
 import upickle.core.{Abort, ArrVisitor, ObjVisitor, Visitor}
 
@@ -100,8 +100,8 @@ object AdjudicationRequest:
         )
       ),
       "exactWork" -> ujson.Arr.from(
-        Vector(candidate.leftId, candidate.rightId)
-          .flatMap(id => exactWork.bySubject.getOrElse(id, Vector.empty))
+        orderedEvidence
+          .flatMap(e => exactWork.bySubject.getOrElse(e.work.workId, Vector.empty))
           .map(Wire.write(_))
           .distinct
           .sorted
@@ -280,7 +280,7 @@ final class Adjudicator(
       Left("external author keys cannot establish a source mention slot")
     else
       policy.evaluate(candidate, run, selected, exactWork).map { result =>
-        val eligible = candidate.kind == CandidateKind.Work && result.adjudicationEligible &&
+        val eligible = result.adjudicationEligible &&
           result.path == MatchPath.Probabilistic && result.decision.decision == MatchOutcome.Unresolved &&
           result.decision.features.get("matchScore").exists(policy.inAdjudicationBand)
         if eligible then adjudicate(policy, candidate, result, selected, exactWork)
