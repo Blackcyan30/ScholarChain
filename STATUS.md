@@ -129,14 +129,24 @@ Read the latest C14 decisions above, check the worktree and preserve existing dr
 - Phase 11d is parked under P11-B3.
   The manual cleanup draft remains uncommitted after 34 author tests.
   Independent re-review is blocked, and Phase 11 has no gate acceptance.
-- Continue offline Phase 12 infrastructure review and Phase 13 release rehearsal.
-  Re-review the exact-version and loader access changes before running the new release.
-  Rehearse teardown after archival for success, failure and a launch that never starts.
-  Prepare the Phase 14 handoff alongside that work.
-- The clean detached rehearsal at `~/dev/ScholarChain-release` used `4dd7b99`.
-  Packaging, loopback smoke and archive verification passed at that revision.
-  The first clean check failed before Scala because its test directory was absent.
-  The repair and fresh review are in progress.
+- The reviewed Phase 12 runtime permissions and admission guard are at `8094100`.
+  The new provider validation is parked after a tool denial.
+  The saved live plan and human acceptance remain open. [Phase 12 scope][p12-c14].
+- The clean detached checkout at `~/dev/ScholarChain-release` passed check, package,
+  loopback smoke and archive verification at `d0fb346`.
+  The check recorded 141 operations passes and 1,471 Scala passes.
+  That full rehearsal predates the new Phase 12 source.
+  The same checkout later passed 155 operations tests at `87eb099` without running
+  provider validation. [Phase 13 proof][p13-c14].
+- Continue the Phase 13 offline work and Phase 14 handoff.
+  Park the uncommitted automatic retirement draft pending its next repair and review.
+  A wrong SSM version makes the watcher exit before it can resume after recovery.
+  No live release or retirement has been rehearsed. [Review finding][p13-c14].
+- Seven offline experiment plans are committed at `87eb099` without observations.
+  Continue the separate offline dispatcher repair and review.
+- The Phase 14 known-answer test is committed at `3636b43`.
+  The packaged roles retrieved all eight citations from the local sample export.
+  Profile confirmation and the deployed sample are still open. [Handoff][p14-c14].
 
 Review and run `scripts/locked-check.sh check` before committing each passing task.
 
@@ -154,6 +164,9 @@ codex 'Read Track 1 STATUS.md and resume the offline release reviews and rehears
 ```
 
 [p11-c14-checkpoint]: docs/agent-runs/phase-11/phase-report-c14-offline.md
+[p12-c14]: docs/agent-runs/phase-12/runtime-retirement-c14-checkpoint.md
+[p13-c14]: docs/agent-runs/phase-13/offline-release-rehearsal.md
+[p14-c14]: docs/agent-runs/phase-14/offline-handoff.md
 
 ### Superseded fresh-session handoff
 

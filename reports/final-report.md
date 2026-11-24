@@ -1,7 +1,7 @@
 # ScholarChain final report
 
 Offline draft, November 24, 2026.
-The implementation and review baseline is Track 1 checkpoint `dd6c95e`.
+The draft began from Track 1 checkpoint `dd6c95e`.
 Results below identify the particular local run that produced them.
 
 ## Problem and research questions
@@ -186,11 +186,11 @@ The workflow defines bounded capacity, termination and failure handling.
 ECS Fargate task definitions select a component and pin an image digest.
 The infrastructure separates API roles and the SQS-backed embedding worker.
 The runtime desired counts default to zero.
-CloudWatch receives logs and defines metrics, alarms and a dashboard in the offline
-baseline.
-The three purpose-specific dashboards and evidence-first teardown remain release
-work for the planned smoke and experiment runs.
-[Terraform design and defaults][terraform] and [offline review][infra-review]
+The reviewed infrastructure at `8094100` defines three purpose-specific dashboards
+with 31 service health, 13 pipeline and 29 elasticity metrics.
+The capture tool has local fixture evidence.
+Deployed dashboard retention and the evidence-first retirement run remain open.
+[Terraform design and defaults][terraform] and [release checkpoint][release-check]
 
 ## Agent factory and design decisions
 
@@ -250,12 +250,17 @@ This trades build concurrency for repeatable validation under memory pressure.
 | Phase 11 check | 1,429 passed, 3 ignored, 0 failed | [Review][p11] |
 | Offline operations | 105 passed, including 22 staging tests | [Operations][p11] |
 | Phase 12 offline | Terraform validation and 22 mocks passed | [Infra][infra-review] |
+| Clean `d0fb346` | 141 ops and 1,471 Scala tests passed | [Release][release-check] |
+| Release artifacts | Four JARs, API smoke and archive | [Release][release-check] |
+| Known answer | Eight ties of seven, eight verified citations | [Sample][sample-run] |
 
 The Hadoop row is the four-job DBLP-only fixture.
 Its final export contains 264 accepted J09 rows.
 The Spark row is a separate bounded producer-to-consumer replay using offline
 storage ports.
 The runtime benchmark verifies selected graph and evidence behavior with fixtures.
+The known-answer replay used the sealed DBLP sample export and packaged API roles.
+Both roles retrieved all eight verified citations through loopback stand-ins.
 These records apply to their recorded source revisions and execution surfaces.
 
 ### Reviewed entity-resolution cohort
@@ -277,34 +282,33 @@ to an independent dataset still unmeasured.
 
 ## Known limitations and negative evidence
 
-- The last complete Phase 11 review requested changes.
-  Packaged query, graph and worker startup failed in the recorded probes.
-  A packaged, evidence-backed collaboration answer with successful evidence fetch
-  remains open at this baseline.
-  [Phase 11 review][p11]
-- The enriched Spark launcher still targeted EMR 7.14.0 at this baseline.
-  The Spark 4.1.3 package is locally verified and still needs a matching launcher
-  and managed execution evidence.
-  The bounded Hadoop-only path cannot establish that evidence.
-  [Spark pin and boundary][pin]
-- Neptune loading can include an unindexed CSV under a supplied prefix at this
-  baseline.
-  The exact-file guard, real cluster load and end-to-end path evidence remain open.
-  [Phase 11 review][p11]
+- The November 24 Phase 11 review at `fd2a72d` recorded failed startup probes for the
+  packaged query, graph and worker roles.
+  Subsequent local packages exercised those roles and retrieved a verified citation.
+  Deployed startup and evidence retrieval remain open.
+  [Earlier review][p11] and [local runtime checkpoint][p11-current]
+- The earlier enriched Spark launcher targeted EMR 7.14.0.
+  The corrected launcher targets EMR Spark 8.2.0 and passed a packaged local
+  Hadoop-to-Spark replay.
+  Managed execution evidence remains open.
+  [Earlier review][p11] and [local launcher proof][p11-current]
+- The earlier Neptune probe let an unindexed CSV reach the loader.
+  The repaired loader refused an extra CSV before submission in the local test.
+  An actual Neptune cluster load remains open.
+  [Earlier review][p11] and [local loader proof][p11-current]
 - The community heuristic limits communities to one or two researchers.
   Bridge influence is sensitive to that partition.
   Executor-local checkpoint loss requires replay, and high-degree records retain
   their own full support lists on an executor.
   [Spark algorithm and resource limits][spark]
 - Phase 12 approval covered offline Terraform and five wrappers.
-  General cleanup still requires protected-resource, reviewed-delete-list and
-  inventory checks.
-  The Phase 13 clean-checkout release rehearsal remains open at this baseline.
-  The repository has a queued Scala check and operator wrappers.
-  Unified check, release packaging and evidence-archive scripts are still pending.
-  The live plan, deployed smoke, archive and teardown evidence remain open.
-  [Offline Phase 12 gate][infra-review] and [carry-forward findings][p11]
-- The experiment runner currently checks inputs without launching experiments.
+  The clean `d0fb346` rehearsal verified the unified check, package, loopback smoke
+  and local evidence archive.
+  The later Terraform provider check, live plan, deployed smoke, dashboard archive
+  and retirement evidence remain open.
+  Manual cleanup re-review and the automatic retirement repair are parked.
+  [Phase 12 gate][infra-review] and [release evidence][release-check]
+- Seven experiment drafts preserve workloads, limits and the required measurements.
   S3 Vectors and Bedrock live results, load and recovery data, and observed
   scale-out and scale-in are outstanding.
   Optional OpenSearch is unimplemented.
@@ -369,5 +373,9 @@ Pending approved and archived evidence for the remaining report sections.
  ../docs/agent-runs/inbox/20261124T111602Z-hadoop-engineer-C24-STEP9-receipt-contract.md
 [spark-check]: ../docs/agent-runs/phase-06/phase-report.md
 [p11]: ../docs/agent-runs/phase-11/phase-report.md
+[p11-current]: ../docs/agent-runs/phase-11/phase-report-c14-offline.md
+[release-check]: ../docs/agent-runs/phase-13/offline-release-rehearsal.md
+[sample-run]:
+ ../docs/agent-runs/phase-14/offline-handoff.md#smallest-deployed-sample-proof
 [gold]: ../modules/entity-resolution/evaluation/p05-b5-reviewed-evaluation.md
 [p05]: ../docs/agent-runs/phase-05/gate-packet-c24-accepted.md

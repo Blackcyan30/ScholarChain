@@ -42,6 +42,23 @@ Keep local data at sample scale.
 See the [Phase 11 check and test matrix][p11] and the [Spark pin evidence][pin]
 for the exact revisions and observed counts.
 
+## Offline release rehearsal
+
+Use a clean checkout of the recorded revision, the pinned toolchain and a local
+Docker builder for the ARM64 service image.
+Set `SC_TERRAFORM` to the pinned Terraform executable if it is outside `PATH`.
+
+```sh
+source toolchain/env.sh
+bash scripts/check.sh --clean
+bash scripts/package.sh
+bash scripts/smoke-test.sh --offline
+```
+
+The smoke uses loopback stand-ins and records the evidence returned by the package.
+The [rehearsal record][offline-release] gives the exact revision, counts, archive hash
+and later changes that still need validation.
+
 ## Reproducing the agentic workflow
 
 1. Check out the recorded source SHA for the phase you want to replay.
@@ -74,17 +91,17 @@ for the exact revisions and observed counts.
 | Phase history and decisions | [Agent runs][reports], [decisions][decisions] |
 | Local Hadoop, linkage and Spark | [Hadoop][hadoop], [Phase 5][p05], [Spark][pin] |
 | Runtime composition and adversarial coverage | [Phase 10][p10], [Phase 11][p11] |
-| Terraform and operator scripts | [Terraform][tf], [Phase 12][p12] |
-| One proposed Ohio Hadoop sample | [Cost, commands and evidence gates][aws] |
+| Infrastructure | [Terraform][tf], [Phase 12][p12], [Phase 13][offline-release] |
+| Deployed sample and cost estimates | [Phase 14 handoff][aws] |
 
 Cloud work uses the named AWS profile and account in Ohio with separate signed
 spend gates.
-The plan lists the environment variable names, commands and shutdown sequence.
+The handoff lists the environment variable names, checks and shutdown sequence.
 Local testing uses neither AWS credentials nor a live service.
-The latest full review requests changes for enriched Spark execution, Neptune
-loader sealing, production runtime bindings and general cleanup.
-Managed pipeline, live vector ingestion and elasticity measurements are open.
-The final report and demo video are pending. [Review and evidence limits][p11].
+Spark, Neptune loader sealing and packaged runtime have local evidence.
+Manual cleanup re-review, automatic retirement and managed release evidence are open.
+The final report has an [offline draft][final-report].
+Cloud results and the demo video are pending. [Review and evidence limits][p11-current].
 
 [agents]: AGENTS.md
 [status]: STATUS.md
@@ -99,7 +116,10 @@ The final report and demo video are pending. [Review and evidence limits][p11].
 [pin]: docs/agent-runs/phase-06/spark-4.1.3-pin.md
 [p10]: docs/agent-runs/phase-10/gate-packet-corrected.md
 [p11]: docs/agent-runs/phase-11/phase-report.md
+[p11-current]: docs/agent-runs/phase-11/phase-report-c14-offline.md
 [p11-prompt]: docs/agent-runs/phase-11/prompt.md
 [tf]: infra/terraform/README.md
-[p12]: docs/agent-runs/phase-12/phase-report.md
-[aws]: docs/agent-runs/phase-11/aws-hadoop-plan.md
+[p12]: docs/agent-runs/phase-12/runtime-retirement-c14-checkpoint.md
+[offline-release]: docs/agent-runs/phase-13/offline-release-rehearsal.md
+[aws]: docs/agent-runs/phase-14/offline-handoff.md
+[final-report]: reports/final-report.md

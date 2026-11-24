@@ -92,11 +92,26 @@ Its SHA-256 is
 `60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f`.
 The local Hadoop-to-Spark replay yielded 24 works, 107 coauthor edges, and 59 metric rows.
 Eight provisional researchers tied at seven distinct coauthors in 1989 to 2026.
-The local packaged services passed a graph-only query and evidence lookup using fake
-SDK endpoints.
-These are separate proofs.
-The deployed query against the real sample export remains unverified.
-[Sample export replay][sample-proof] and [packaged API proof][package-proof].
+The reviewed [test harness][known-answer-harness] is in
+`3636b435fb5ea44523154390d3b6a963d2a1f19c`.
+The local test used the real bounded producer and the packaged query and evidence
+processes against loopback S3 and DynamoDB stand-ins.
+It verified 267 sealed publication objects and checked the eight-way tie independently.
+The query returned eight verified citations that both packaged roles resolved.
+For example, `evidence:e39e43140eb7f023774a9d27756a60ac` resolved for
+`run:f3b4907d754a7b0c69d015d4c9e3ec8f` in the 1989 to 2026 graph window.
+The model stand-in echoed the service's authoritative claims.
+The test did not measure managed model behavior.
+The detached release checkout at harness revision
+`3636b435fb5ea44523154390d3b6a963d2a1f19c` reproduced the result with the service JAR
+from package `d0fb346e15e779ca0de72ca9b5b84f4924f08ffd`.
+The [local receipt][known-answer-receipt] preserves every output value and only
+changes the JSON formatting. [Release rehearsal][release-rehearsal].
+The review deferred a fixture assertion for changed explain question text with its
+query ID and window preserved.
+The deployed query against the sample export remains unverified.
+[Local test result][known-answer-result], [reproduction][known-answer-repro],
+[assertion rerun][known-answer-r2].
 
 1. Use the reviewed clean release revision and source-controlled scripts.
    Approve the account, region, remaining budget, release commit, exact saved plan
@@ -130,34 +145,51 @@ The deployed query against the real sample export remains unverified.
 
 The release must rehearse automatic teardown after archived evidence for success,
 failure, and launch absence.
-Disable new starts and confirm the workflow is drained or never started.
-Verify that EMR auto-terminates and ECS reaches zero.
-The saved `nat-off` operation removes the course NAT gateway and Elastic IP.
-It cannot remove a load balancer or cluster.
-[Plan guard][smoke].
+The clean `d0fb346` rehearsal verified package, smoke and local archive output.
+The later reviewed Terraform source configures scoped runtime access, qualified
+window admission and the guarded NAT and Neptune retirement options.
+The automatic retirement draft remains uncommitted after a recovery review finding.
+The local watcher exited on a mismatched version pointer before it could resume after
+repair, which can leave already provisioned resources running.
+Resolve that review finding and verify the exact signed retirement plan before a paid
+window.
+[Clean rehearsal and watcher finding][release-rehearsal], [Terraform review][p12-c14].
 
-The public ALB and Neptune removal path is a release prerequisite.
-Current Neptune deletion protection stays on while general cleanup is disabled.
-Turning off `enable_neptune` alone cannot delete the protected cluster.
-First, a separately approved, targeted change must disable Neptune protection
-and verify the change has taken effect, or a reviewed dedicated ephemeral path
-must establish and verify that state.
-Keep general cleanup human-only and disabled.
+### Automatic retirement for one approved window
 
-Next, prepare a separately reviewed saved Terraform deletion plan from that state.
-Use `enable_public_ingress = false` and `enable_neptune = false` in the approved
-course environment.
-List the exact ALB, listeners, rules, target groups, Neptune writer, cluster,
-and associated ephemeral resources to be deleted.
-Protect the evidence archive, its KMS key, the state backend, and retained data.
+Review the saved retirement plan for the exact approved run and launch deadline.
+The plan lists the Neptune writer, cluster, NAT and associated temporary resources.
+It preserves the evidence archive, its KMS key, the state backend, and retained data.
 The human signs the delete list and exact saved plan SHA-256.
-Apply the signed plan only after evidence archival and confirmation of drain or
-launch absence.
-An intervening NAT-only apply changes state, so regenerate the remaining plan and
-obtain a fresh signature for its new SHA-256 before applying it.
-The existing `nat-off` operation cannot substitute for this path.
-Automatic ALB and Neptune deletion is pending implementation and rehearsal.
-[Ingress resources][ingress] and [Neptune resources][data].
+Keep the approved window configuration, including `pipeline_accepts_new_runs=true`
+and the signed `course_window_admission` lease.
+The admission guard allows only that run before its deadline.
+Keep Terraform state stable while waiting to apply the signed retirement plan.
+An intervening configuration or state change invalidates the saved plan.
+
+Wait for the approved lease to expire.
+Verify that the workflow drained and EMR terminated, or confirm launch absence.
+Archive and verify the grading evidence before applying the unchanged signed plan.
+Verify after apply that ECS is at zero and NAT and Neptune are gone.
+Use the reviewed window configuration for Neptune deletion protection and the final
+snapshot.
+Keep the public load balancer's retention window in the cost estimate.
+[Window and retirement configuration][retirement].
+
+### Separately approved manual retirement
+
+Use a separate human gate and reviewed preparation plan for a manual disable.
+Set `pipeline_accepts_new_runs=false` only in that plan and independently verify drain.
+The `nat-off` operation removes the NAT gateway and Elastic IP.
+It leaves the load balancer and Neptune cluster in place.
+A manual change requires new review and signatures for any later saved plan based on
+the resulting state.
+Set the signed automatic plan aside when choosing manual preparation.
+Manual Neptune preparation requires a reviewed protection change before deletion.
+General cleanup remains human-only and disabled pending authorization.
+Review the exact ALB, listeners, rules and target groups in a separate signed plan
+for ALB removal.
+[Plan guard][smoke], [ingress resources][ingress], [Neptune resources][data].
 
 ECS scaling to zero leaves the public ALB billed at about $0.04 per hour, or
 $0.97 per day at one LCU and two public IPv4 addresses.
@@ -170,8 +202,9 @@ Any proposal to skip it requires the human's explicit approval.
 
 If any removal or scale-to-zero cannot be verified, preserve the evidence and
 after inventory with the outstanding resources and estimate their ongoing charges.
-Keep starts disabled, report the exact outstanding action to the human, and obtain
-separate approval for a safe retry or extended retention.
+For an automatic window, preserve its expired launch lease.
+Report the outstanding action to the human.
+Obtain separate approval for a safe retry or extended retention.
 Do not start a new paid window while existing resources are unaccounted for.
 [Deployment gate][phase14].
 
@@ -380,8 +413,16 @@ An offline package test and public prices cannot close them.
 [data]: ../../../infra/terraform/environments/course/data.tf
 [datasets]: ../../../datasets/dataset-manifest.yaml
 [sample]: ../../../datasets/samples/dblp/dblp-sample.xml
-[sample-proof]: ../inbox/20261124T212013Z-spark-engineer-P11-RUNTIME-SPARK-replay.md
-[package-proof]: ../inbox/20261124T213842Z-service-engineer-P11-RUNTIME-R1.md
+[known-answer-harness]: ../../../tests/integration/known_answer_sample.py
+[known-answer-receipt]: known-answer-release-receipt.json
+[known-answer-result]: ../inbox/20261124T232450Z-test-engineer-P14-KNOWN-ANSWER-LOCAL.md
+[known-answer-repro]:
+ ../inbox/20261124T232450Z-test-engineer-P14-KNOWN-ANSWER-LOCAL-reproduction.md
+[known-answer-r2]:
+ ../inbox/20261124T233813Z-test-engineer-P14-KNOWN-ANSWER-LOCAL-R2-addendum.md
+[release-rehearsal]: ../phase-13/offline-release-rehearsal.md
+[p12-c14]: ../phase-12/runtime-retirement-c14-checkpoint.md
+[retirement]: ../inbox/20261124T223823Z-infra-engineer-P11-COURSE-RETIREMENT-api.md
 [smoke]: ../../../scripts/lib/phase12_ops.py
 [phase14]: ../../spec/assignment.md#phase-14-apply-and-deploy-through-human-approval
 [phase15]:
