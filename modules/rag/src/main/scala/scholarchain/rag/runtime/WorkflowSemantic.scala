@@ -3,6 +3,7 @@ package scholarchain.rag.runtime
 import java.text.Normalizer
 import scala.util.control.NonFatal
 
+import scholarchain.core.ids.StableIds
 import scholarchain.rag.semantic.{EmbeddingModelVersion, YearWindow}
 import scholarchain.storage.embeddings.Embedder
 import scholarchain.storage.vectors.VectorIndex
@@ -37,9 +38,13 @@ final class IndexedWorkflowSemantic(
     embedder: Embedder,
     model: EmbeddingModelVersion,
     indexes: Set[VectorIndex],
-    filterLookup: SemanticFilterLookup = SemanticFilterLookup.unfilteredOnly
+    filterLookup: SemanticFilterLookup = SemanticFilterLookup.unfilteredOnly,
+    approvedRunId: Option[String] = None
 ) extends WorkflowSemantic:
   require(indexes.nonEmpty && embedder.modelVersion == model.wire)
+  require(approvedRunId.forall(StableIds.isRunId), "invalid approved semantic run ID")
+
+  private val runFilter = approvedRunId.map("runId" -> _).toMap
 
   private final case class Target(index: VectorIndex, selectors: Map[String, String])
 
@@ -113,7 +118,7 @@ final class IndexedWorkflowSemantic(
                 model,
                 limit,
                 Some(window),
-                filters ++ target.selectors
+                filters ++ target.selectors ++ runFilter
               )
             )
             .map(results :+ _)

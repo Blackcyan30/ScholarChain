@@ -212,7 +212,9 @@ object EvidenceBuilder:
       result.paths.iterator.map(pathGroup(result, _))
     }
     val metrics = inputs.metrics.iterator.flatMap(result =>
-      result.records.iterator.map(row => Vector(metric(result.scope, row)))
+      result.records.iterator.map(row =>
+        Vector(metric(result.scope, row, result.sourceUris.get(row.researcherId)))
+      )
     )
     val communities = inputs.communities.iterator.flatMap(communityGroups)
     val semantic = inputs.semantic.iterator.zipWithIndex.flatMap { (result, ordinal) =>
@@ -261,8 +263,14 @@ object EvidenceBuilder:
     }
     identities ++ paths ++ metrics ++ communities ++ semantic
 
-  private def metric(scope: GraphScope, row: ResearcherMetrics): Candidate =
-    val uri = s"${scopeUri(scope)}:researcher-metric:${row.researcherId}"
+  private def metric(
+      scope: GraphScope,
+      row: ResearcherMetrics,
+      shard: Option[String] = None
+  ): Candidate =
+    val uri = shard match
+      case Some(source) => s"urn:scholarchain:researcher-metric:$source:${row.researcherId}"
+      case None         => s"${scopeUri(scope)}:researcher-metric:${row.researcherId}"
     deterministic(
       EvidenceType.Metric,
       Vector(row.researcherId),

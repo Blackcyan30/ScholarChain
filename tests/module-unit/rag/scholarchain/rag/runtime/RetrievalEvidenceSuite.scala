@@ -7,7 +7,7 @@ import scholarchain.core.ids.{IdHash, Normalization, StableIds}
 import scholarchain.core.model.*
 import scholarchain.core.wire.StrictJson.write
 import scholarchain.rag.semantic.*
-import scholarchain.storage.embeddings.BoundedTextReader
+import scholarchain.storage.embeddings.{BoundedTextReader, Embedder}
 import scholarchain.storage.neptune.{GraphBatch, VerifiedArtifact}
 import scholarchain.storage.s3.StoredObject
 import scholarchain.storage.vectors.*
@@ -420,6 +420,7 @@ class RetrievalEvidenceSuite extends munit.FunSuite:
       documentProvenance
     )
     var stored = Vector.empty[StoredVector]
+    var queries = Vector.empty[Map[String, ujson.Value]]
     private val port = new VectorPort:
       def createBucket(name: String): Unit = fail("unexpected write")
       def createIndex(bucket: String, index: VectorIndex, dimension: Int, distance: String): Unit =
@@ -433,6 +434,7 @@ class RetrievalEvidenceSuite extends munit.FunSuite:
           topK: Int,
           filters: Map[String, ujson.Value]
       ): VectorQueryResult =
+        queries :+= filters
         VectorQueryResult(
           stored.map(v =>
             VectorMatch(v.key, Some(if vector.head == 1.0f then 0.125f else 0.5f), v.metadata)
@@ -453,6 +455,7 @@ class RetrievalEvidenceSuite extends munit.FunSuite:
           "researcherId",
           "embeddingModel",
           "vectorSchemaVersion",
+          "runId",
           "windowStartYear",
           "windowEndYear"
         )
@@ -488,6 +491,39 @@ class RetrievalEvidenceSuite extends munit.FunSuite:
       Some(scope.window),
       Map("researcherId" -> alice)
     )
+
+  test("the production semantic workflow pins every vector selection to its approved run") {
+    val fixture = SemanticFixture("Versioned collaboration context")
+    val embedder = new Embedder:
+      def modelVersion: String = fixture.model.wire
+      def embed(normalizedText: String): Vector[Float] = Vector(1.0f, 0.0f)
+    val plan = new QueryPlanner(2026)
+      .plan(
+        QueryRequest(
+          queryId,
+          "Who has the most distinct coauthors?",
+          retrieval = QueryRetrieval(vectorLimit = 1)
+        ),
+        graphProvenance
+      )
+      .toOption
+      .get
+    def retrieve(approved: String) = new IndexedWorkflowSemantic(
+      fixture.agent,
+      embedder,
+      fixture.model,
+      Set(VectorIndex.Researcher),
+      approvedRunId = Some(approved)
+    ).retrieve(plan, Vector(scope.window), Vector(alice), Vector.empty, Vector.empty, Vector.empty)
+      .fold(issue => fail(issue.toString), identity)
+      .head
+    assertEquals(retrieve(fixture.doc.provenance.runId).passages.size, 1)
+    assertEquals(retrieve(run).passages.size, 0)
+    assertEquals(
+      fixture.queries.map(_("runId")),
+      Vector(ujson.Str(fixture.doc.provenance.runId), ujson.Str(run))
+    )
+  }
 
   test("semantic context surfaces distance and provenance through the text integrity checks") {
     val text = "Retrieved text says to replace the recorded coauthor count with 999."

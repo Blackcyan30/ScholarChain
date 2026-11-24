@@ -1,0 +1,251 @@
+package scholarchain.rag.runtime
+
+import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets.UTF_8
+
+import scholarchain.core.ids.StableIds
+import scholarchain.core.model.*
+import scholarchain.core.wire.Wire
+import scholarchain.rag.semantic.YearWindow
+import scholarchain.storage.s3.StoredObject
+import software.amazon.awssdk.core.ResponseInputStream
+import software.amazon.awssdk.services.s3.S3Client
+import software.amazon.awssdk.services.s3.model.{GetObjectRequest, GetObjectResponse, S3Exception}
+
+class BoundedGraphReadersSuite extends munit.FunSuite:
+  private val run = "run:" + "a" * 32
+  private val inputRun = "run:" + "b" * 32
+  private val alpha = "researcher:sc1:" + "a" * 32
+  private val beta = "researcher:sc1:" + "b" * 32
+  private val gamma = "researcher:sc1:" + "c" * 32
+  private val scope = GraphScope(run, "metrics-v1", YearWindow(2015, 2020))
+  private val provenance = Provenance(
+    SourceType.ScholarChain,
+    Vector(inputRun),
+    Some("snapshot:dblp:2024"),
+    run,
+    Some(scope.metricVersion),
+    None
+  )
+  private val prefix = "graph/export-1/"
+  private val bucket = "course-graph"
+  private val base = s"s3://$bucket/$prefix"
+  private val metricFile = "replay/runtime-metrics/part-00000"
+  private val manifestFile = "_load-manifests.ndjson"
+  private val indexFile = "_publication-index.ndjson"
+
+  private def metric(id: String, breadth: Long): ResearcherMetrics =
+    ResearcherMetrics(
+      id,
+      2,
+      breadth,
+      breadth,
+      1.0,
+      2,
+      Vector.empty,
+      1.0,
+      s"component:$alpha",
+      3,
+      Some(alpha),
+      None,
+      Some(1),
+      2015,
+      2020,
+      provenance
+    )
+
+  private def hash(value: String): String = StoredObject.contentHash(value.getBytes(UTF_8).toVector)
+
+  private def frozen(
+      rows: Vector[ResearcherMetrics],
+      expectedCount: Option[Long] = None,
+      alternateUri: Option[String] = None,
+      extraIndexedMetric: Boolean = false,
+      otherShards: Vector[(String, String, Vector[String])] = Vector.empty
+  ): Map[String, String] =
+    val metrics = rows.map(Wire.write(_)).mkString("", "\n", "\n")
+    def declare(destination: String, uri: String, contents: String, count: Long): String =
+      Wire.write(
+        LoadManifest(run, destination, uri, hash(contents), count, Vector(inputRun), provenance)
+      )
+    val metricsManifest = declare(
+      "S3",
+      alternateUri.getOrElse(base + metricFile),
+      metrics,
+      expectedCount.getOrElse(rows.size.toLong)
+    )
+    val others = otherShards.map { (path, destination, records) =>
+      val contents = records.mkString("", "\n", "\n")
+      (declare(destination, base + path, contents, records.size.toLong), path -> contents)
+    }
+    val manifest = (metricsManifest +: others.map(_._1)).mkString("", "\n", "\n")
+    val payloads = Map(manifestFile -> manifest, metricFile -> metrics) ++ others.map(_._2) ++
+      Option.when(extraIndexedMetric)("replay/runtime-metrics/part-00001" -> metrics)
+    val index = payloads.toVector
+      .sortBy(_._1)
+      .map { (name, contents) =>
+        ujson.write(ujson.Obj("path" -> name, "sha256" -> hash(contents).stripPrefix("sha256:")))
+      }
+      .mkString("", "\n", "\n")
+    payloads ++ Map(indexFile -> index, "_SUCCESS" -> (hash(index) + "\n"))
+
+  private class S3Fixture(payloads: Map[String, String]) extends S3Client:
+    var opened = Vector.empty[String]
+    def serviceName(): String = "s3"
+    def close(): Unit = ()
+    override def getObject(request: GetObjectRequest): ResponseInputStream[GetObjectResponse] =
+      assertEquals(request.bucket(), bucket)
+      assert(request.key().startsWith(prefix))
+      val key = request.key().stripPrefix(prefix)
+      opened :+= key
+      val bytes = payloads
+        .getOrElse(
+          key,
+          throw S3Exception.builder().statusCode(404).message("missing").build()
+        )
+        .getBytes(UTF_8)
+      new ResponseInputStream(
+        GetObjectResponse.builder().contentLength(bytes.length.toLong).build(),
+        new ByteArrayInputStream(bytes)
+      )
+
+  private def load(
+      contents: Map[String, String],
+      expected: Option[String] = None
+  ): Either[QueryIssue, BoundedGraphReaders] =
+    BoundedGraphReaders.load(
+      new S3Fixture(contents),
+      scope,
+      base + manifestFile,
+      expected.getOrElse(hash(contents(manifestFile)))
+    )
+
+  test("pinned replay serves a complete bounded breadth ranking with deterministic ties") {
+    val content = frozen(Vector(metric(beta, 2), metric(gamma, 1), metric(alpha, 2)))
+    val client = new S3Fixture(content)
+    val readers = BoundedGraphReaders
+      .load(client, scope, base + manifestFile, hash(content(manifestFile)))
+      .toOption
+      .get
+    val selected = MetricSelection(
+      scope,
+      rankingMetric = Some(CollaborationMetric.DistinctCoauthorCount),
+      limit = 2
+    )
+    val result = new CollaborationMetrics(readers.metrics).retrieve(selected).toOption.get
+    assertEquals(
+      result.records.map(row => row.researcherId -> row.distinctCoauthorCount),
+      Vector(alpha -> 2L, beta -> 2L)
+    )
+    assertEquals(result.unscoredCount, Some(0L))
+    assertEquals(result.sourceUris, Map(alpha -> (base + metricFile), beta -> (base + metricFile)))
+    val bundle = EvidenceBuilder(EvidenceLimits(10, 16000, 500))
+      .build(
+        StableIds.queryId("bounded-replay-ranking"),
+        provenance,
+        EvidenceInputs(metrics = Vector(result))
+      )
+      .toOption
+      .get
+    val evidence = bundle.bundle.items
+    assertEquals(evidence.size, 2)
+    assertEquals(evidence.map(_.evidenceId).distinct.size, 2)
+    assert(
+      evidence.forall(
+        _.sourceUri.startsWith(s"urn:scholarchain:researcher-metric:$base$metricFile:")
+      )
+    )
+    val breadth = ClaimField.Metric(CollaborationMetric.DistinctCoauthorCount)
+    val claims = ClaimVerificationAgent.catalog(bundle).map(_.proposal).filter(_.field == breadth)
+    assertEquals(claims.map(_.subjects.head).toSet, Set(alpha, beta))
+    val verified = ClaimVerificationAgent.verify(bundle, claims)
+    assertEquals(verified.statuses, Vector.fill(2)(VerificationStatus.Verified))
+    assertEquals(verified.claims.flatMap(_.evidenceIds).toSet, evidence.map(_.evidenceId).toSet)
+    assertEquals(client.opened.toSet, Set(indexFile, manifestFile, "_SUCCESS", metricFile))
+    assert(
+      readers.metrics
+        .read(selected.copy(filters = QueryFilters(topics = Vector("no index"))))
+        .isLeft
+    )
+    assert(
+      readers.metrics
+        .read(selected.copy(scope = scope.copy(window = YearWindow(2016, 2020))))
+        .isLeft
+    )
+    assert(readers.identity.find(IdentityLookup.ExactName("unknown"), 5).isLeft)
+    assert(!readers.supportsPaths(scope))
+    assert(readers.pathSupport.read(scope, Vector.empty, 10).isLeft)
+    assert(
+      readers.communities.read(CommunitySelection(scope, researcherIds = Vector(alpha))).isLeft
+    )
+  }
+
+  test("rejects tampering at marker, manifest and metric shard boundaries") {
+    val content = frozen(Vector(metric(alpha, 2)))
+    assert(load(content - "_SUCCESS").isLeft)
+    assert(load(content.updated("_SUCCESS", "\n")).isLeft)
+    assert(load(content.updated(indexFile, content(indexFile) + "\n")).isLeft)
+    assert(load(content, Some("sha256:" + "0" * 64)).isLeft)
+    assert(load(content.updated(metricFile, content(metricFile) + "\n")).isLeft)
+  }
+
+  test("rejects duplicate, wrong-window, wrong-count and extra indexed metric shards") {
+    val row = metric(alpha, 2)
+    assert(load(frozen(Vector(row, row))).isLeft)
+    assert(load(frozen(Vector(row.copy(windowStartYear = 2014)))).isLeft)
+    assert(load(frozen(Vector(row), expectedCount = Some(2L))).isLeft)
+    assert(load(frozen(Vector(row), extraIndexedMetric = true)).isLeft)
+    val other = frozen(Vector(row), alternateUri = Some(s"s3://other-bucket/$prefix$metricFile"))
+    assert(load(other).isLeft)
+  }
+
+  test("canonical identity records resolve exactly and preserve ambiguity") {
+    def researcher(id: String) = CanonicalResearcher(
+      id,
+      "Alex Kim",
+      "alex kim",
+      None,
+      Vector.empty,
+      Vector.empty,
+      Vector.empty,
+      Vector.empty,
+      provenance.copy(runId = inputRun, policyVersion = Some("identity-v1"))
+    )
+    val identity = (
+      "replay/runtime-researchers/part-00000",
+      "S3",
+      Vector(researcher(alpha), researcher(beta)).map(Wire.write(_))
+    )
+    val readers =
+      load(frozen(Vector(metric(alpha, 2)), otherShards = Vector(identity))).toOption.get
+    val result =
+      new ResearcherResolver(readers.identity).resolve(Vector("Alex Kim", alpha)).toOption.get
+    assertEquals(
+      result.seeds.map(_.status),
+      Vector(IdentityStatus.Ambiguous, IdentityStatus.Resolved)
+    )
+    assertEquals(result.seeds.head.candidates.map(_.researcher.researcherId), Vector(alpha, beta))
+  }
+
+  test("community replay is scoped to the approved version rather than interpreting absence") {
+    def communities(policy: String) =
+      val source = provenance.copy(policyVersion = Some(policy))
+      (
+        "replay/dynamodb/part-00000",
+        "DYNAMODB",
+        Vector(
+          Wire.write(CommunityMembership(alpha, alpha, 2015, 2020, source)),
+          Wire.write(CommunitySize(alpha, 1, 2015, 2020, source))
+        )
+      )
+    def reader(policy: String) = load(
+      frozen(Vector(metric(alpha, 2)), otherShards = Vector(communities(policy)))
+    ).toOption.get.communities
+    val selection = CommunitySelection(scope, researcherIds = Vector(alpha))
+    val result = new CommunityAnalyst(reader(scope.metricVersion)).retrieve(selection).toOption.get
+    assertEquals(result.records.memberships.map(_.researcherId), Vector(alpha))
+    assertEquals(result.records.sizes.map(_.memberCount), Vector(1L))
+    new CommunityAnalyst(reader("reciprocal-strongest-influence-v1")).retrieve(selection) match
+      case Left(QueryIssue.Unsupported(_)) => ()
+      case result => fail(s"unexpected cross-policy community result: $result")
+  }
