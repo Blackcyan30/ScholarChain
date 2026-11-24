@@ -26,30 +26,91 @@
 
 ## Track 1
 
+### Latest C14 approval
+
+```text
+Approve both Phase 5 decisions: the reviewed local Phase 5 scope with the recorded
+gold-set limits, and landing the P10-T7 service repair first, then the separate
+Phase 5 commit and its gate. Step 7: I approve the major pin Versions.spark 3.5.9 to
+4.1.3 for EMR 8.2.0 (C14 override, typed by me); dependency-updater applies it after
+the Phase 5 commit, through the queue, with C22 review. Land now: commit each
+reviewed task separately as soon as its check passes (P10-T7, then Phase 5, then the
+step 9 Hadoop driver after its review). From now on do not wait for me on anything
+that is not AWS spend or a constitutional change: park it, keep going, and put it in
+the next brief.
+```
+
+### Standing decisions
+
+- The Spark 3.5.9 to 4.1.3 pin is approved.
+- Do not wait for the human except for AWS spend or a constitutional change.
+- Commit each reviewed task as soon as its check passes.
+
 ### Current serial checkpoint
 
-- Track 1 merged main at `a866727` after preserving unreviewed drafts in `b8a5ce9`.
-- C22 approved the C23 queue and low-memory settings in a joint review.
-  All 14 queue tests passed. The queue is committed at `add63ee`.
-  The low-memory build settings are awaiting their separate commit.
-  [Queue evidence][c23-check] and [amendment evidence][c23-queue-amendment].
-- The queued full check exited 0 in 220.854 seconds.
-  It passed 1,394 tests, ignored three and failed zero. It renewed the test marker.
-  `PackagedStartupSuite` passed 12/12 on that run. [Build evidence][c23-build].
-- Test tasks are serialized across modules. The sbt heap cap is 1,536 MiB, up from
-  1,024 MiB, and the Spark fork stays at 768 MiB. [Build evidence][c23-build].
-- The first aggregate failed on the DBLP XML split timeout and bounded J01 extraction.
-  The focused Hadoop check passed 19/19 and the aggregate retry passed Hadoop 132/132.
-  That retry failed at `PackagedStartupSuite.scala:232` with expected `(503, 6)` and
-  actual `(504, 8)`. Keep the P10-T7 explain-timeout repair in step 8.
-  [Retry evidence][c23-hadoop].
-- The hook quick gate follows the C23 commits.
+Codex serial on `track-1` in `/Users/talha/dev/ScholarChain-t1`.
+Reviewed source `fd2a72d`, with `main` at `4c6e712`.
+P11-G2 scoped repairs are committed.
+P11-D documentation is ready for review.
 
-[c23-check]: docs/agent-runs/inbox/20261124T084837Z-infra-engineer-C23.md
-[c23-hadoop]: docs/agent-runs/inbox/20261124T085222Z-hadoop-engineer-C23-P04-B11.md
-[c23-queue-amendment]:
- docs/agent-runs/inbox/20261124T090359Z-infra-engineer-C23-amendment-repair.md
-[c23-build]: docs/agent-runs/inbox/20261124T091241Z-build-engineer-C23-low-memory.md
+- P10-T7 `3741eb3` landed before accepted local Phase 5 `feba542`.
+  The 200-pair gold replay was byte-identical and retains the 11-label waiver.
+  Phase 5 human gate and commit records on main still follow integration.
+  [Phase 5 scope][c24-p05-accepted], [local evidence][c24-p05-addendum].
+- Step 7 `9b0c00a` separately pins Spark 4.1.3.
+  The isolated queued check passed
+  1,418 with three ignored and reproduced the JAR bytes. [Spark pin][c24-spark-pin].
+- Step 9 driver `bdbce80` and EMR wiring `3d0b40b` landed separately.
+  The mapped sample produced four stage receipts, 264 J09 accepts and 107 v3 pairs.
+  [Local driver][c24-step9-driver], [workflow review][c24-step9-review].
+- Phase 11 overall C22 is REQUEST_CHANGES.
+  P11-F1 through F4 passed scoped reviews.
+  Latest Scala check passed 1,429 with three ignored.
+  All 105 script tests passed.
+  [Checkpoint, evidence and parked owners][p11-report].
+- P11-B1 optional package probe was denied.
+  P11-B2 exact staging dry run needs a
+  human-owned clean candidate worktree. [Verbatim guard evidence][p11-blocks].
+- Carried release findings cover enriched Spark launch, Neptune CSV sealing,
+  production query, graph and worker bindings, and general cleanup.
+- The independent Hadoop-only proposal is $5.40 estimated and $6 maximum.
+  The immediate gate is only a $0.01 saved-plan allowance.
+  Paid enablement also needs a verified, separately approved shutdown path for a
+  never-started or absent execution. [AWS gate][p11-gate].
+- Existing untracked inbox evidence and older gate drafts remain in place.
+  The current documentation checkpoint is separate from the reviewed source.
+
+[c24-p05-accepted]: docs/agent-runs/phase-05/gate-packet-c24-accepted.md
+[c24-p05-addendum]: docs/agent-runs/phase-05/phase-report-c24-acceptance-addendum.md
+[c24-spark-pin]: docs/agent-runs/phase-06/spark-4.1.3-pin.md
+[c24-step9-driver]: docs/agent-runs/inbox/20261124T115919Z-hadoop-engineer-C24-STEP9-R2.md
+[c24-step9-review]: docs/agent-runs/phase-12/review-c24-step9-r3.md
+[p11-report]: docs/agent-runs/phase-11/phase-report.md
+[p11-blocks]: docs/agent-runs/phase-11/phase-report.md#parked-local-probes
+[p11-gate]: docs/agent-runs/phase-11/gate-packet.md
+
+### Step 3 hook gate (historical)
+
+Ratification landed at `a765743`, superseding the original gate and resume steps.
+
+- The R2 hook draft passed fresh C22 re-review. Two carried findings closed and
+  the reviewer found no repair regressions. The C21 gate brief was vetted.
+- R2 passed 10/10 danger fixtures and the validator checked 1,279 paths.
+  R1's 31/31 ownership tests and 158/158 routing tests per harness cover inputs
+  unchanged by R2. [R2 review evidence][hook-r2] and [R1 fixture evidence][hook-r1].
+- The proposed scope covered the six paths in the [R2 patch][hook-r2-patch].
+  SHA-256: `5d3a19c20b6ab4ab5e6b25cf6385a6c62fb9f9628526250019c80b2ee7e608c7`.
+- The independent live Git configuration probe previously hit the old guard.
+  [Denial evidence][hook-gate-milestone].
+
+[hook-r2]:
+ docs/agent-runs/inbox/20261124T093406Z-factory-engineer-C24-HOOK-GATE-R2.md
+[hook-r2-patch]:
+ docs/agent-runs/inbox/20261124T093406Z-factory-engineer-C24-HOOK-GATE-R2-diff.diff
+[hook-r1]:
+ docs/agent-runs/inbox/20261124T093052Z-factory-engineer-C24-HOOK-GATE-R1.md
+[hook-gate-milestone]:
+ docs/agent-runs/inbox/20261124T093718Z-documentation-engineer-C24-hook-gate.md
 
 ### C23 memory gate amendment
 
@@ -80,13 +141,14 @@ One review under C22 for both, one commit each, one line in the decisions file.
 No brief needed.
 ```
 
-### Earlier Track 1 notes
+### Earlier Track 1 notes (historical)
 
 - Codex. Local Phases 4 and 6 approved at `609d520` with 1,170 passes.
   `main` at `ea70a7d` includes it and C21 `8b06f54`.
   Track 1 at `66d4c6d` diverges from `main`; a fast-forward is unavailable.
   Phases 4 and 6 still need `human-gate.md` and `commit.txt` each.
-- P05 REQUEST_CHANGES. Candidate and Bedrock drafts need aggregate and gold replay.
+- The earlier Phase 5 REQUEST_CHANGES was superseded by the passed aggregate and
+  gold replay and [accepted local scope][c24-p05-accepted].
 - Track 2 received [Spark proof][p06-offline] and [launch correction][p06-launch].
 - P06 serial Hadoop control passed 1,182 tests, with four ignored and zero failed.
   The scratch aggregate covered the Hadoop and Spark drafts on the standard pin.
@@ -99,13 +161,14 @@ No brief needed.
 ### Parked
 
 - P04-B11: capture cause on recurrence. P04-B15 and P04-XML-TIMEOUT denied.
-- P05-B7, human: combined check and gold replay denied before execution.
-  The mixed-worktree test marker remains stale.
+- Resolved P05-B7: the original guard denial predates the passed aggregate and gold
+  replay. [Acceptance evidence][c24-p05-addendum].
 - P06-B1: [filed evidence][p06-evidence] `b3c16fd` and C21 `66d4c6d` await merge.
 - P06-B2, human: isolated workflow patch check denied.
   Optional `javap` and cleanup probes are parked with their owners and evidence.
-  EMR needs a reproducible Spark 4.1.3 build, signed setup, staging and run approval.
-  The proposed Spark-only run is $0.75 with a $2 incremental limit.
+  The [reproducible Spark 4.1.3 build][c24-spark-pin] is complete.
+  EMR still needs signed setup, staging and run approval.
+  The earlier Spark-only proposal is superseded for the current gate.
 
 ### C14 human decision, final
 
@@ -252,7 +315,9 @@ Approve the merge, with one change: no snapshots or isolated trial. First commit
   so every draft survived, then continue with step 2.
 ```
 
-### Serial handoff
+### Serial handoff (historical)
+
+Use the current serial checkpoint above to resume.
 
 Resume in fresh Codex `gpt-6.2-sol` high in the same worktree on branch `track-1`.
 
@@ -273,14 +338,11 @@ The [Phase 6 resume packet][p06-resume] has the full revisions and evidence.
   P04-B15 and P04-XML-TIMEOUT diagnostics remain guard-parked.
   The reviewed split-test repair is in `7a211b6`.
   The human records Phase 4's `human-gate.md` and `commit.txt` at that local approval.
-- P05-B3 and B7, entity-resolution owner. Duplicate ORCID and explicit-file fixes
-  passed 43 and 13 focused tests, respectively.
-  The candidate Scala and tests remain drafts. The combined aggregate and 200-label
-  replay are guard-parked under B7. Obtain fresh review after authorized verification.
-  The [joint Phase 4 and 5 gate][serial-phase45] and 200-label decision remain in force.
-- P05-B4, entity-resolution and build owners. Bedrock port, CLI, unit tests and
-  the `build.sbt` dependency are drafts. Focused offline tests passed.
-  After clearance, review, build and verify the candidate before any live approval.
+- P05-B3 and B7 previously passed 43 and 13 focused tests, respectively.
+  The later aggregate and 200-label replay supersede the guard-parked verification.
+  The [joint Phase 4 and 5 gate][serial-phase45] records the earlier review.
+- The P05-B4 offline audit repair landed in the [accepted Phase 5 scope][c24-p05-accepted].
+  Live Bedrock verification remains open.
 - P06-B1, human. Phase 6 evidence index `b3c16fd` and C21 append `66d4c6d` remain
   on Track 1. Carry them into the reviewed serial integration.
   The human records Phase 6's `human-gate.md` and `commit.txt` at `609d520`.
@@ -305,8 +367,7 @@ and `572eae7`, with one committed conflict in
 Local edits overlap Track 2 in `PROJECT_MEMORY.md`, `STATUS.md` and `build.sbt`.
 There is no nonignored untracked overlap, and no merge was performed.
 After restoring context, reconcile these paths before integrating.
-Keep source verification on hold where guard-parked. Use the approved shared lock for
-the standard check when that work is cleared.
+The passed replay resolved the old Phase 5 guard hold.
 
 [p06-evidence]: docs/agent-runs/phase-06/submission-evidence-index.md
 [c22]: docs/agent-runs/human-decisions-2026-11-23.md#c22-review-discipline
@@ -320,7 +381,8 @@ the standard check when that work is cleared.
 [serial-inventory]: PROJECT_MEMORY.md#track-1-resume-handoff
 [serial-phase45]: docs/agent-runs/phase-05/gate-packet-codex-current.md
 
-STOPPED FOR SERIAL SWITCH
+The current [Phase 11 gate][p11-gate] awaits AWS planning approval.
+GATE: WAITING FOR HUMAN
 
 ## Track 2
 
