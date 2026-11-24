@@ -1,16 +1,20 @@
 package scholarchain.hadoop.graphoutput
 
-import java.io.OutputStream
+import java.io.{FileNotFoundException, OutputStream}
+import java.net.URI
 import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files, Path as LocalPath}
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.security.MessageDigest
 import java.util.HexFormat
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.fs.{FileStatus, FileSystem, Path}
+import org.apache.hadoop.fs.viewfs.{ConfigUtil, Constants, ViewFileSystem}
 import org.apache.hadoop.mapreduce.lib.input.FileInputFormat
 import scala.util.Using
 import scholarchain.core.ids.IdHash
 import scholarchain.core.model.RunManifest
-import scholarchain.core.wire.Wire
+import scholarchain.core.wire.{StrictJson, Wire}
 import scholarchain.hadoop.common.{
   JobArgs,
   JobCounter,
@@ -51,9 +55,21 @@ object BoundedDblpGraphPipeline:
   final case class Result(stages: Vector[Stage], j09ManifestSha256: String):
     def j09: Stage = stages.last
 
+  private final case class VerifiedRun(
+      stages: Vector[(Stage, HadoopStageReceipt.Attestation)]
+  ):
+    val result = Result(stages.map(_._1), stages.last._2.manifestSha256)
+
   private final case class Partition(path: Path, files: Vector[FileStatus], rows: Long)
 
   def run(spec: Spec, base: Configuration = new Configuration()): Result =
+    runVerified(spec, base).result
+
+  private def runVerified(
+      spec: Spec,
+      base: Configuration,
+      resultFile: Option[LocalPath] = None
+  ): VerifiedRun =
     val conf = new Configuration(base)
     conf.setBoolean(LocalOutputReceipt.Enabled, false)
     conf.setBoolean("mapreduce.fileoutputcommitter.marksuccessfuljobs", true)
@@ -72,6 +88,10 @@ object BoundedDblpGraphPipeline:
     )
     val localRunner = conf.get("mapreduce.framework.name", "local") == "local"
     require(uri.getScheme != "file" || localRunner, "cluster output requires shared FS")
+    resultFile.foreach { path =>
+      requireOutsideLocalStaging(path, uri)
+      if uri.getScheme == "viewfs" then requireOutsideViewStaging(path, fs, output)
+    }
     fs.mkdirs(output)
     val lock = new Path(output, "_bounded-dblp.lock")
     val lease = fs.create(lock, false)
@@ -165,7 +185,7 @@ object BoundedDblpGraphPipeline:
       path: Path,
       runId: String,
       parents: Vector[String]
-  )(launchWasReused: => Boolean)(validate: Stage => A): (Stage, A, HadoopStageReceipt.Artifacts) =
+  )(launchWasReused: => Boolean)(validate: Stage => A): (Stage, A, HadoopStageReceipt.Attestation) =
     val prior = Option.when(fs.exists(path))(HadoopStageReceipt.verify(fs, path))
     if prior.isEmpty && launchWasReused then
       throw new IllegalStateException(s"unverified stage appeared during launch: $path")
@@ -206,7 +226,7 @@ object BoundedDblpGraphPipeline:
       output: Path,
       input: Path,
       conf: Configuration
-  ): Result =
+  ): VerifiedRun =
     val digest = IdHash.textHash(s"$DriverPolicy:${spec.sourceSha256}")
     val extractSpec = DblpExtractJob.Spec(
       input,
@@ -222,7 +242,7 @@ object BoundedDblpGraphPipeline:
       OutputLayout(output, extractSpec.snapshotId, id).jobDir(name)
     def select(job: Stage, name: String, counter: JobCounter): Partition =
       partition(fs, new Path(job.path, name), job.count(counter))
-    val (j01, (works, mentions), extractArtifacts) = executeStage(
+    val (j01, (works, mentions), extractReceipt) = executeStage(
       fs,
       jobPath(extractSpec.runId, DblpExtractJob.JobName),
       extractSpec.runId,
@@ -232,7 +252,7 @@ object BoundedDblpGraphPipeline:
       require(works.rows > 0, s"no DBLP works to export at ${extract.path}")
       (works, select(extract, DblpExtractJob.MentionOutput, MentionsWritten))
     }
-    val worksHashes = partHashes(works, extractArtifacts)
+    val worksHashes = partHashes(works, extractReceipt.artifacts)
 
     val teamParents = Vector(j01.manifest.runId)
     val teamSpec = PublicationTeamJob.Spec(
@@ -246,7 +266,7 @@ object BoundedDblpGraphPipeline:
       teamParents,
       reducers = spec.reducers
     )
-    val (j07, (authorship, teams), teamArtifacts) = executeStage(
+    val (j07, (authorship, teams), teamReceipt) = executeStage(
       fs,
       jobPath(teamSpec.runId, PublicationTeamJob.JobName),
       teamSpec.runId,
@@ -257,7 +277,7 @@ object BoundedDblpGraphPipeline:
       if teams.rows == 0 && !built.skipped then fs.mkdirs(teams.path)
       (select(built, PublicationTeamJob.AuthorshipOutput, AuthorshipWritten), teams)
     }
-    val teamHashes = partHashes(teams, teamArtifacts)
+    val teamHashes = partHashes(teams, teamReceipt.artifacts)
 
     val pairParents = Vector(j07.manifest.runId)
     val pairSpec = CoauthorPairExpansionJob.Spec(
@@ -270,7 +290,7 @@ object BoundedDblpGraphPipeline:
       IdHash.textHash((digest +: teamHashes).mkString("\n")),
       pairParents
     )
-    val (j08, pairs, pairArtifacts) = executeStage(
+    val (j08, pairs, pairReceipt) = executeStage(
       fs,
       jobPath(pairSpec.runId, CoauthorPairExpansionJob.JobName),
       pairSpec.runId,
@@ -285,8 +305,9 @@ object BoundedDblpGraphPipeline:
 
     val inputs = Vector(works, mentions, authorship, teams, pairs)
     val exportParents = Vector(j01, j07, j08).map(_.manifest.runId)
-    val hashes = worksHashes ++ partHashes(mentions, extractArtifacts) ++
-      partHashes(authorship, teamArtifacts) ++ teamHashes ++ partHashes(pairs, pairArtifacts)
+    val hashes = worksHashes ++ partHashes(mentions, extractReceipt.artifacts) ++
+      partHashes(authorship, teamReceipt.artifacts) ++ teamHashes ++
+      partHashes(pairs, pairReceipt.artifacts)
     val exportSpec = GraphCandidateExportJob.Spec(
       inputs.flatMap(_.files.map(_.getPath)),
       output,
@@ -299,7 +320,7 @@ object BoundedDblpGraphPipeline:
       reducers = spec.reducers,
       sourceInputSha256 = Some(spec.sourceSha256)
     )
-    val (j09, _, exportArtifacts) = executeStage(
+    val (j09, _, exportReceipt) = executeStage(
       fs,
       jobPath(exportSpec.runId, GraphCandidateExportJob.JobName),
       exportSpec.runId,
@@ -315,27 +336,126 @@ object BoundedDblpGraphPipeline:
         partition(fs, new Path(exported.path, name), rowsByPartition.getOrElse(name, 0L))
       }
     }
-    val sha256 = exportArtifacts(JobSupport.ManifestFile).stripPrefix("sha256:")
-    Result(Vector(j01, j07, j08, j09), sha256)
+    VerifiedRun(
+      Vector(j01 -> extractReceipt, j07 -> teamReceipt, j08 -> pairReceipt, j09 -> exportReceipt)
+    )
+
+  private def freshResultPath(value: String): LocalPath =
+    require(value.trim.nonEmpty, "result file path is empty")
+    val path = LocalPath.of(value).toAbsolutePath
+    require(Files.notExists(path, NOFOLLOW_LINKS), s"result file already exists: $path")
+    require(Files.isDirectory(path.getParent), s"result file parent is not a directory: $path")
+    path
+
+  private def requireOutsideLocalStaging(path: LocalPath, staging: URI): Unit =
+    if staging.getScheme == "file" then
+      val root = LocalPath.of(staging)
+      val realParent = path.getParent.toRealPath()
+      val localRoot = root.toFile.getCanonicalFile.toPath
+      require(
+        !path.normalize().startsWith(root.normalize()) &&
+          !realParent.resolve(path.getFileName).startsWith(localRoot),
+        s"result file must be outside local Hadoop staging: $path"
+      )
+
+  private def requireOutsideViewStaging(path: LocalPath, fs: FileSystem, output: Path): Unit =
+    val resolved =
+      try Some(fs.resolvePath(output).toUri)
+      catch case _: FileNotFoundException => None
+    val backing = resolved.filterNot(_.getScheme == "viewfs")
+    backing.foreach(target => requireOutsideLocalStaging(path, target))
+    fs match
+      case view: ViewFileSystem =>
+        val root = LocalPath.of(output.toUri.getPath)
+        val mounts = view.getMountPoints.toVector.map { mount =>
+          LocalPath.of(
+            mount.getMountedOnPath.toUri.getPath
+          ) -> mount.getTargetFileSystemURIs.toVector
+        }
+        if backing.isEmpty then
+          // A virtual directory can route its children through an enclosing mount or fallback.
+          val (prefix, targets) = mounts
+            .filter((mountedOn, _) => root.startsWith(mountedOn))
+            .maxByOption(_._1.getNameCount)
+            .getOrElse(root.getRoot -> fallbackTargets(view))
+          require(
+            resolved.isEmpty || (targets.nonEmpty && targets.forall(_.getScheme != "viewfs")),
+            s"cannot resolve backing staging filesystem: $output"
+          )
+          targets.filter(_.getScheme == "file").foreach { target =>
+            val localRoot = LocalPath.of(target).resolve(prefix.relativize(root))
+            requireOutsideLocalStaging(path, localRoot.toUri)
+          }
+        mounts.iterator
+          .filter((mountedOn, _) => mountedOn.startsWith(root))
+          .flatMap(_._2)
+          .foreach(target => requireOutsideLocalStaging(path, target))
+      case _ =>
+        require(backing.nonEmpty, s"cannot resolve backing staging filesystem: $output")
+
+  private def fallbackTargets(view: ViewFileSystem): Vector[URI] =
+    val uri = view.getUri
+    val conf = view.getConf
+    val authority =
+      if uri.getPort != -1 && conf.getBoolean(
+          Constants.CONFIG_VIEWFS_IGNORE_PORT_IN_MOUNT_TABLE_NAME,
+          Constants.CONFIG_VIEWFS_IGNORE_PORT_IN_MOUNT_TABLE_NAME_DEFAULT
+        )
+      then uri.getHost
+      else uri.getAuthority
+    val table = Option(authority).getOrElse(ConfigUtil.getDefaultMountTableName(conf))
+    val prefix = ConfigUtil.getConfigViewFsPrefix(table)
+    Option(conf.get(s"$prefix.${Constants.CONFIG_VIEWFS_LINK_FALLBACK}")).toVector.map(URI.create)
+
+  private def publishResult(path: LocalPath, spec: Spec, verified: VerifiedRun): Unit =
+    val destination = path.getParent.toRealPath().resolve(path.getFileName)
+    val stages = verified.stages.map { (stage, attestation) =>
+      ujson.Obj(
+        "jobName" -> stage.manifest.jobName,
+        "path" -> stage.path.toUri.toASCIIString,
+        "runId" -> stage.manifest.runId,
+        "inputRunIds" -> ujson.Arr.from(stage.manifest.inputRunIds),
+        "manifestSha256" -> attestation.manifestSha256,
+        "receiptSha256" -> attestation.receiptSha256
+      )
+    }
+    val receipt = ujson.Obj(
+      "version" -> 1,
+      "sourceSha256" -> spec.sourceSha256,
+      "codeVersion" -> spec.codeVersion,
+      "j09ManifestSha256" -> verified.result.j09ManifestSha256,
+      "stages" -> ujson.Arr.from(stages)
+    )
+    val bytes = (StrictJson.write(receipt, indent = 2) + "\n").getBytes(UTF_8)
+    val pending = Files.createTempFile(destination.getParent, ".bounded-dblp-result-", ".pending")
+    try
+      Files.write(pending, bytes)
+      // Linking within one directory publishes complete bytes without replacing a racing file.
+      Files.createLink(destination, pending)
+    finally Files.deleteIfExists(pending)
 
   def main(args: Array[String]): Unit =
     val options = JobArgs.parse(args)
     val required = Set("input", "source-sha256", "output-base", "snapshot-label", "code-version")
     require(
-      required.subsetOf(options.keySet) && options.keySet.subsetOf(required + "reducers") &&
-        args.length == 2 * options.size,
-      "expected --input --source-sha256 --output-base --snapshot-label --code-version [--reducers]"
+      required.subsetOf(options.keySet) && options.keySet.subsetOf(
+        required ++ Set("reducers", "result-file")
+      ) && args.length == 2 * options.size,
+      "expected --input --source-sha256 --output-base --snapshot-label --code-version " +
+        "[--reducers] [--result-file]"
     )
-    val result = run(
-      Spec(
-        new Path(options("input")),
-        options("source-sha256"),
-        new Path(options("output-base")),
-        options("snapshot-label"),
-        options("code-version"),
-        options.get("reducers").fold(2)(_.toInt)
-      )
+    val resultFile = options.get("result-file").map(freshResultPath)
+    val spec = Spec(
+      new Path(options("input")),
+      options("source-sha256"),
+      new Path(options("output-base")),
+      options("snapshot-label"),
+      options("code-version"),
+      options.get("reducers").fold(2)(_.toInt)
     )
+    val verified = runVerified(spec, new Configuration(), resultFile)
+    resultFile.foreach(path => publishResult(path, spec, verified))
+    val result = verified.result
     result.stages.foreach { job =>
       println(s"${job.manifest.jobName} ${if job.skipped then "reused" else "ran"} ${job.path}")
     }

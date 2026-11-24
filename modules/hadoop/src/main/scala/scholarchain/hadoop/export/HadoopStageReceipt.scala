@@ -11,21 +11,27 @@ import scholarchain.hadoop.common.JobSupport
 /** The bounded Hadoop bridge binds completed metadata and part bytes before enabling reuse. */
 private[graphoutput] object HadoopStageReceipt:
   type Artifacts = SortedMap[String, String]
+  final case class Attestation(artifacts: Artifacts, receiptSha256: String):
+    def manifestSha256: String = artifacts(JobSupport.ManifestFile).stripPrefix("sha256:")
+
   private val ReceiptFile = "_bounded-hadoop-receipt.json"
   private val Version = 1
   private val MaxReceiptBytes = 1024 * 1024
 
-  def verify(fs: FileSystem, root: Path): Artifacts =
+  def verify(fs: FileSystem, root: Path): Attestation =
     val path = new Path(root, ReceiptFile)
     if !fs.exists(path) || !fs.getFileLinkStatus(path).isFile then
       invalid(root, s"missing $ReceiptFile")
-    val saved = Try {
+    val (saved, sha256) = Try {
       val bytes = Using.resource(fs.open(path))(_.readNBytes(MaxReceiptBytes + 1))
       require(bytes.length <= MaxReceiptBytes, "receipt exceeds size limit")
       val json = ujson.read(bytes)
       require(json("version").num == Version, "unsupported receipt version")
       require(json("stage").str == stageId(root), "receipt belongs to another stage")
-      json("artifacts").obj.iterator.map { (name, value) => name -> value.str }.toMap
+      val artifacts = json("artifacts").obj.iterator.map { (name, value) =>
+        name -> value.str
+      }.toMap
+      (artifacts, digestBytes(bytes))
     }.fold(error => invalid(root, s"invalid receipt: ${error.getMessage}"), identity)
     val actual = inventory(fs, root)
     val changed = (saved.keySet ++ actual.keySet).toVector.sorted.filter(name =>
@@ -33,9 +39,9 @@ private[graphoutput] object HadoopStageReceipt:
     )
     if changed.nonEmpty then
       invalid(root, s"checksum or layout mismatch: ${changed.take(8).mkString(", ")}")
-    actual
+    Attestation(actual, sha256)
 
-  def publish(fs: FileSystem, root: Path): Artifacts =
+  def publish(fs: FileSystem, root: Path): Attestation =
     val artifacts = inventory(fs, root)
     val json = ujson.Obj(
       "version" -> Version,
@@ -52,7 +58,10 @@ private[graphoutput] object HadoopStageReceipt:
       if !fs.rename(pending, new Path(root, ReceiptFile)) then
         invalid(root, "could not publish receipt")
     finally if fs.exists(pending) then fs.delete(pending, false)
-    artifacts
+    Attestation(artifacts, digestBytes(bytes))
+
+  private def digestBytes(bytes: Array[Byte]): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
   private def stageId(root: Path): String =
     s"${root.getParent.getParent.getName}/${root.getParent.getName}/${root.getName}"
