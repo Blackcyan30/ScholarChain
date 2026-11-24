@@ -208,17 +208,22 @@ class PackagedStartupSuite extends FunSuite:
     val waitForCancellation = new CountDownLatch(1)
     val retryInterrupted = new CountDownLatch(1)
     val releaseRetry = new CountDownLatch(1)
+    val retryFinished = new CountDownLatch(1)
     val store = fixtureStore { key =>
       if key == session.key then Some(session)
       else
         assertEquals(key.table, Table.EvidenceBundle: Table)
         if evidenceReads.incrementAndGet() == 6 then
-          try assert(waitForCancellation.await(5, TimeUnit.SECONDS))
+          try
+            waitForCancellation.await(5, TimeUnit.SECONDS)
+            throw new AssertionError("retry did not receive cancellation")
           catch
             case interrupted: InterruptedException =>
               retryInterrupted.countDown()
-              assert(releaseRetry.await(5, TimeUnit.SECONDS))
+              if !releaseRetry.await(5, TimeUnit.SECONDS) then
+                throw new AssertionError("retry cleanup was not released")
               throw interrupted
+          finally retryFinished.countDown()
         throw ApiCallAttemptTimeoutException.create(100L)
     }
     val settings = ServiceRuntimeSettings(readTimeoutMs = 1000, readWorkers = 4)
@@ -227,11 +232,56 @@ class PackagedStartupSuite extends FunSuite:
         for _ <- 1 to 2 do error(request(application, explain), ApiError.Timeout)
         assertEquals(evidenceReads.get(), 4)
         error(request(application, explain), ApiError.Timeout)
-        assert(retryInterrupted.await(2, TimeUnit.SECONDS))
+        val retryWasInterrupted = retryInterrupted.await(2, TimeUnit.SECONDS)
+        assert(retryWasInterrupted)
         val followUp = request(application, explain)
         assertEquals((followUp.status, evidenceReads.get()), (503, 6))
         error(followUp, ApiError.Unavailable)
+        assertEquals(retryFinished.getCount, 1L)
       finally releaseRetry.countDown()
+    }
+  }
+
+  test("explain holds the half-open evidence probe until cancellation cleanup ends") {
+    val evidenceReads = new AtomicInteger()
+    val session = CompletedQueryFixture.session(Caller("reader", "course"), queryId)
+    val waitForCancellation = new CountDownLatch(1)
+    val probeInterrupted = new CountDownLatch(1)
+    val releaseProbe = new CountDownLatch(1)
+    val (clock, now) = adjustableClock()
+    val store = fixtureStore { key =>
+      if key == session.key then Some(session)
+      else
+        assertEquals(key.table, Table.EvidenceBundle: Table)
+        evidenceReads.incrementAndGet() match
+          case attempt if attempt <= 3 =>
+            throw new IllegalStateException("fixture evidence table outage")
+          case 4 =>
+            try
+              waitForCancellation.await(5, TimeUnit.SECONDS)
+              throw new AssertionError("probe did not receive cancellation")
+            catch
+              case interrupted: InterruptedException =>
+                probeInterrupted.countDown()
+                if !releaseProbe.await(5, TimeUnit.SECONDS) then
+                  throw new AssertionError("probe cleanup was not released")
+                throw interrupted
+          case _ => None
+    }
+    val settings = ServiceRuntimeSettings(readTimeoutMs = 1000, readWorkers = 2)
+    withEvidence(store, clock = clock, settings = settings) { application =>
+      try
+        for _ <- 1 to 3 do error(request(application, explain), ApiError.DownstreamFailure)
+        assertEquals(evidenceReads.get(), 3)
+
+        now.set(now.get().plusSeconds(30))
+        error(request(application, explain), ApiError.Timeout)
+        assert(probeInterrupted.await(2, TimeUnit.SECONDS))
+
+        val followUp = request(application, explain)
+        assertEquals((followUp.status, evidenceReads.get()), (503, 4))
+        error(followUp, ApiError.Unavailable)
+      finally releaseProbe.countDown()
     }
   }
 

@@ -25,16 +25,23 @@ import scholarchain.storage.dynamodb.DynamoStore
 private[services] enum QueryArtifactState:
   case Pending, Published, Failed
 
-final class QueryService(
+final class QueryService private[query] (
     execution: QueryExecution,
     store: DynamoStore,
-    settings: QuerySettings = QuerySettings(),
-    clock: Clock = Clock.systemUTC()
+    settings: QuerySettings,
+    clock: Clock,
+    workers: QueryWorkers
 ) extends QueryRoutes,
       AutoCloseable:
+  def this(
+      execution: QueryExecution,
+      store: DynamoStore,
+      settings: QuerySettings = QuerySettings(),
+      clock: Clock = Clock.systemUTC()
+  ) = this(execution, store, settings, clock, new QueryWorkers(settings))
+
   import QuerySessions.scope
   private val sessions = new QuerySessions(store)
-  private val workers = new QueryWorkers(settings)
   private val control = new QueryControl(settings)
   private val circuit =
     new DependencyCircuit(settings.circuitFailureThreshold, settings.circuitResetMs, clock)

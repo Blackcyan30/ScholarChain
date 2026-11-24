@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.time.{Clock, Instant, ZoneId, ZoneOffset}
 import java.util.concurrent.{
   CompletableFuture,
+  ConcurrentLinkedQueue,
   CountDownLatch,
   ScheduledFuture,
   ScheduledThreadPoolExecutor,
@@ -54,7 +55,8 @@ class QueryRoutesSuite extends FunSuite:
       settings: QuerySettings = QuerySettings(),
       execute: QueryExecutionInput => Either[ApiError, QueryExecutionResult] = successful,
       port: MemoryDynamo = new MemoryDynamo,
-      clock: Clock = Clock.systemUTC()
+      clock: Clock = Clock.systemUTC(),
+      deadlineScheduler: Option[ScheduledThreadPoolExecutor] = None
   ) extends AutoCloseable:
     val calls = new AtomicInteger()
     val completed: CountDownLatch = port.completed
@@ -65,7 +67,8 @@ class QueryRoutesSuite extends FunSuite:
       },
       new DynamoStore(port),
       settings,
-      clock
+      clock,
+      deadlineScheduler.fold(new QueryWorkers(settings))(new QueryWorkers(settings, _))
     )
     override def close(): Unit = routes.close()
 
@@ -672,6 +675,20 @@ class QueryRoutesSuite extends FunSuite:
     val secondExpired = new CountDownLatch(1)
     val firstKey = new AtomicReference[TableKey]()
     val secondKey = new AtomicReference[TableKey]()
+    val deadlines = new ConcurrentLinkedQueue[ScheduledFuture[?]]()
+    val holdReplacementLeases = new AtomicBoolean(false)
+    val scheduler = new ScheduledThreadPoolExecutor(1):
+      override def schedule(
+          command: Runnable,
+          delay: Long,
+          unit: TimeUnit
+      ): ScheduledFuture[?] =
+        val scheduled =
+          if holdReplacementLeases.get() then super.schedule(command, 1L, TimeUnit.HOURS)
+          else super.schedule(command, delay, unit)
+        deadlines.add(scheduled)
+        scheduled
+
     val port = new MemoryDynamo:
       override def get(key: TableKey): Option[StoredItem] =
         if key == firstKey.get() then
@@ -700,22 +717,33 @@ class QueryRoutesSuite extends FunSuite:
           entered.countDown()
           if release.await(15L, TimeUnit.SECONDS) then successful(input) else Left(ApiError.Timeout)
         },
-        port = port
+        port = port,
+        deadlineScheduler = Some(scheduler)
       )
     ) { fixture =>
       val running = CompletableFuture.supplyAsync(() => fixture.post())
       try
         await(entered)
+        deadlines.remove() // The running query holds the worker throughout this test.
         val first = fixture.post(async, "first-expiry")
         assertEquals(first.status, 202)
+        val firstDeadline = deadlines.remove()
         firstKey.set(TableKey.querySession(json(first)("queryId").str, "service-query-v1"))
         await(blockedRead)
         val second = fixture.post(async, "second-expiry")
         assertEquals(second.status, 202)
+        val secondDeadline = deadlines.remove()
         secondKey.set(TableKey.querySession(json(second)("queryId").str, "service-query-v1"))
-        assert(secondExpired.await(2L, TimeUnit.SECONDS), "the other expiration was blocked")
+        val expired = secondExpired.await(2L, TimeUnit.SECONDS)
+        assert(expired, "the other expiration was blocked")
+        // Durable expiry can commit before the worker deadline callback releases admission.
+        firstDeadline.get(2L, TimeUnit.SECONDS)
+        secondDeadline.get(2L, TimeUnit.SECONDS)
+        // Keep both replacement leases held until the assertions have observed both admissions.
+        holdReplacementLeases.set(true)
         assertEquals(fixture.post(async, "fresh").status, 202)
         assertEquals(fixture.post(async, "fresh-again").status, 202)
+        assert(!running.isDone)
         assertEquals(fixture.calls.get(), 1)
       finally
         releaseRead.countDown()
