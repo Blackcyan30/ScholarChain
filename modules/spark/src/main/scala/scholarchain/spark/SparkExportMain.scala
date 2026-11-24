@@ -24,7 +24,7 @@ object SparkExportMain:
   private val MaximumPathVisited = 10000000L
   private val MaximumRounds = 4096
   private val RunManifestFile = "_run-manifest.json"
-  private val LoadManifestsFile = "_load-manifests.ndjson"
+  private val LoadManifestsFile = CloudExportPublication.LoadManifestsFile
   private val CountersFile = "_counters.json"
   private val MetadataFiles = Set(RunManifestFile, LoadManifestsFile, CountersFile)
 
@@ -295,7 +295,7 @@ object SparkExportMain:
       val outputFs = output.getFileSystem(conf)
       val publisher = CloudExportPublication
       if outputFs.exists(output) then
-        publisher.verify(outputFs, output, MetadataFiles)
+        publisher.verify(outputFs, output, MetadataFiles, uri)
         return readResult(
           output.toString,
           uri,
@@ -308,7 +308,7 @@ object SparkExportMain:
       metadata(run, loads, counts).foreach { (name, content) =>
         publisher.writeText(stagingFs, new HadoopPath(exportStage, name), content)
       }
-      publisher.publish(stagingFs, exportStage, outputFs, output, MetadataFiles)
+      publisher.publish(stagingFs, exportStage, outputFs, output, MetadataFiles, uri)
       Result(output.toString, uri, run, loads, counts)
     finally stagingFs.delete(staging, true)
 

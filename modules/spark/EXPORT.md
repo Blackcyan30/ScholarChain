@@ -96,16 +96,30 @@ Executors produce the Parquet and replay files on HDFS.
 The driver streams each staged file to the workflow prefix and checks its SHA-256
 by reading the uploaded bytes back.
 This publication path is for a bounded workflow and performs one copy at a time.
+S3 publication requires the Hadoop S3A create-header and conditional-create capabilities.
+Every destination object is created conditionally.
+The driver reads semantic records one at a time to publish the referenced text objects.
+Vector shards and referenced texts carry the raw `sha256:` byte digest.
+The ordered source pointers from the manifest or semantic record use Base64 JSON in the
+`sources` metadata field when it fits within the S3 2 KiB user metadata limit.
+Larger arrays use `sources-sha256` and a create-only `<key>.sources.json` object in the
+same bucket, capped at 1 MiB of exact UTF-8 JSON bytes.
+The driver checks companion bytes and digest metadata, and verifies the primary has
+exactly its expected lineage representation before sealing and on reuse.
+Invalid provenance or a failed readback leaves the export without a success marker.
 The resulting base URI includes `run_id=<digest>/window=<start>-<end>/`.
 Every manifest and embedded artifact URI uses that physical S3 base.
 The driver writes `_publication-index.ndjson` after the data and export metadata.
+Each row contains only `path` and `sha256`, including rows for lineage companions.
+S3 verification streams the leading embedding entries in manifest and semantic-record
+order, with each required companion immediately before its primary object.
 The root `_SUCCESS` marker contains `sha256:<digest>` and a newline, and is written
 last, after the driver checks the uploaded publication index.
 Ignore `_SUCCESS` files inside individual Spark output partitions.
 
 Only one writer should publish to a workflow prefix at a time.
 A completed run is reusable after checking the root marker, inventory, object
-checksums and run manifest.
+checksums, embedding metadata and run manifest.
 Incomplete output is never accepted or overwritten, and a retry uses a fresh
 workflow prefix.
 

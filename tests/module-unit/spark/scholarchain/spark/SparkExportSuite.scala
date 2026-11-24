@@ -670,6 +670,52 @@ final class SparkExportSuite extends FunSuite:
     assert(!Files.exists(output.resolve("_SUCCESS")))
   }
 
+  test("native publication preserves every maximum-team work in a real researcher profile") {
+    val orcids = Vector("0000-0002-1825-0097", "0000-0002-1694-233X")
+    val works = Vector.tabulate(36) { i =>
+      val row = work(f"conf/sigmod/Researcher65$i%02d", 2011, "A", "B")
+      row.copy(authors = row.authors.zip(orcids).map((a, id) => a.copy(orcid = Some(id))))
+    }
+    val input = fixture("cloud-profile-input", works)
+    val links = works.tail.flatMap(_.authors.zip(works.head.authors)).map { (mention, anchor) =>
+      decision(mention.mentionId, anchor.mentionId, MatchOutcome.Accepted)
+    }
+    val selected = decisions(root.resolve("cloud-profile-links.ndjson"), links*)
+    val result = runExport(input, root.resolve("cloud-profile-stage"), selected)
+    val stage = Path.of(result.outputPath)
+    val profiles = parts(stage.resolve("replay/vector-jobs"))
+      .flatMap(file => Files.readAllLines(file, UTF_8).asScala.map(read[SemanticDocument]))
+      .filter(_.documentType == DocumentType.ResearcherProfile)
+    assertEquals(profiles.size, 2)
+    val published = root.resolve("cloud-profile-published")
+    val metadata = Set("_run-manifest.json", "_load-manifests.ndjson", "_counters.json")
+    Using.resource(new CloudExportPublicationSuite.MetadataFileSystem) { local =>
+      local.initialize(URI.create("file:///"), new Configuration())
+      val target = new HadoopPath(published.toUri)
+      CloudExportPublication.publish(
+        local,
+        new HadoopPath(stage.toUri),
+        local,
+        target,
+        metadata,
+        result.baseUri
+      )
+      profiles.foreach { profile =>
+        val name = profile.textS3Uri.stripPrefix(result.baseUri + "/")
+        val expectedWorks = works.map(_.workId).toSet
+        assertEquals(profile.sourcePointers.filter(_.startsWith("work:")).toSet, expectedWorks)
+        val companion = published.resolve(s"$name.sources.json")
+        val json = ujson.read(Files.readString(companion, UTF_8))
+        assertEquals(json.arr.map(_.str).toVector, profile.sourcePointers)
+        assertEquals(
+          local.attributes(new HadoopPath(target, name)),
+          Map("sha256" -> profile.textHash, "sources-sha256" -> sha(companion))
+        )
+      }
+      CloudExportPublication.verify(local, target, metadata, result.baseUri)
+    }
+  }
+
   test("cloud publication rejects a mismatched J09 manifest before writing output") {
     val input = fixture("cloud-pinned-input", Vector(work("conf/test/Pinned", 2011, "A")))
     val staging = root.resolve("cloud-pinned-staging")
