@@ -31,7 +31,7 @@
         "promptVersion", "sourcePointersHash", "sourcePointers", "excerpt", "excerptTruncated"
       ],
       "properties": {
-        "vectorKey": {"type": "string", "pattern": "^vector:[0-9a-f]{64}$"},
+        "vectorKey": {"type": "string", "pattern": "^vector:(?:v3:)?[0-9a-f]{64}(?![\\s\\S])"},
         "documentId": {"type": "string", "pattern": "^chunk:[0-9a-f]{32}$"},
         "documentType": {
           "enum": [

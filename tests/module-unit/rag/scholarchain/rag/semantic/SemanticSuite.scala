@@ -1,6 +1,7 @@
 package scholarchain.rag.semantic
 
 import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files, Path}
 import java.text.Normalizer
 import scala.collection.mutable
 
@@ -239,6 +240,20 @@ class SemanticSuite extends munit.FunSuite:
   private class TestVectorPort extends VectorPort:
     private val data = mutable.Map.empty[(VectorIndex, String), StoredVector]
     var ignoredFilters = Set.empty[String]
+    def retainWindowKey(index: VectorIndex, input: VectorInput): String =
+      val row = data.remove(index -> input.key).get
+      val doc = input.document
+      val key = VectorKey.deriveCurrent(
+        doc.documentId,
+        doc.textHash,
+        input.modelVersion,
+        doc.textS3Uri,
+        doc.windowStartYear,
+        doc.windowEndYear
+      )
+      data(index -> key) = row.copy(key = key)
+      key
+
     def makeLegacy(index: VectorIndex, input: VectorInput): Unit =
       val row = data.remove(index -> input.key).get
       val document = input.document
@@ -329,6 +344,7 @@ class SemanticSuite extends munit.FunSuite:
       VectorInput(doc, revision.wire, embedding, Map("researcherId" -> entity))
     }
     assertEquals(vectors.write(VectorIndex.Researcher, inputs).written.size, 4)
+    val retainedKey = port.retainWindowKey(VectorIndex.Researcher, inputs(1))
     port.makeLegacy(VectorIndex.Researcher, inputs.last)
     val retrieval = SemanticRetrieval(
       vectors,
@@ -364,6 +380,25 @@ class SemanticSuite extends munit.FunSuite:
     val json = ujson.read(context.toJson)
     assertEquals(json("schemaVersion").num, 1.0)
     assertEquals(json("evidenceScope").str, "SEMANTIC_CONTEXT")
+    val emittedKeys = json("passages").arr.map(_("vectorKey").str).toVector
+    assertEquals(emittedKeys, Vector(inputs.head.key, retainedKey))
+    val schema = ujson.read(Files.readString(Path.of("prompts/schemas/semantic-context-v1.json")))
+    val keyPattern = schema("$defs")("passage")("properties")("vectorKey")("pattern").str.r
+    // JSON Schema searches for a match anywhere in the string.
+    def accepts(key: String): Boolean = keyPattern.findFirstIn(key).nonEmpty
+    emittedKeys.foreach(key => assert(accepts(key), s"schema rejected emitted key $key"))
+    val first = inputs.head.document
+    val legacyKey = VectorKey.derive(first.documentId, first.textHash, model.wire, first.textS3Uri)
+    assert(accepts(legacyKey))
+    Vector(
+      emittedKeys.head.dropRight(1),
+      emittedKeys.head + "0",
+      emittedKeys.head + "\n",
+      emittedKeys.head.replace(":v3:", ":v2:"),
+      "vector:" + "F" * 64,
+      "x" + legacyKey,
+      legacyKey + ":extra"
+    ).foreach(key => assert(!accepts(key), s"schema accepted malformed key $key"))
     assertEquals(json("passages")(0)("sourcePointers")(0).str, "conf/kdd/SmithJ19")
     assertEquals(
       json("passages")(0)("sourcePointersHash").str,
