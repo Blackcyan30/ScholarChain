@@ -4,14 +4,54 @@ locals {
   runtime_http_roles = setsubtract(local.runtime_roles, ["worker"])
   runtime_active     = toset([for component in local.runtime_roles : component if lookup(var.runtime_desired_counts, component, 0) > 0])
   runtime_public     = var.enable_public_ingress && var.runtime_image_digest != null
+  runtime_retired    = var.course_retire_nat || var.course_retire_neptune
   runtime_env = {
-    AWS_REGION                    = var.region
-    SCHOLARCHAIN_ENVIRONMENT      = var.environment
-    SCHOLARCHAIN_PORT             = tostring(var.service_port)
-    SCHOLARCHAIN_REVISION         = coalesce(var.runtime_image_git_sha, "unconfigured")
+    AWS_REGION               = var.region
+    SCHOLARCHAIN_ENVIRONMENT = var.environment
+    SCHOLARCHAIN_PORT        = tostring(var.service_port)
+    SCHOLARCHAIN_REVISION    = coalesce(var.runtime_image_git_sha, "unconfigured")
+  }
+  runtime_vector_env = {
     SCHOLARCHAIN_VECTOR_BUCKET    = aws_s3vectors_vector_bucket.semantic.vector_bucket_name
     SCHOLARCHAIN_VECTOR_DIMENSION = tostring(var.vector_dimension)
-    SCHOLARCHAIN_NEPTUNE_ENDPOINT = local.neptune_endpoint == null ? "" : local.neptune_endpoint
+    SCHOLARCHAIN_EMBEDDING_MODEL  = var.runtime_embedding_model_id == null ? "" : var.runtime_embedding_model_id
+    SCHOLARCHAIN_RAG_BUCKET       = aws_s3_bucket.lake["graph"].bucket
+  }
+  runtime_spark_publication_prefixes = {
+    for tenant, view in var.runtime_graph_views : tenant =>
+    "${local.emr_pipeline_work_prefix}/${view.workflow_run_id}/spark/run_id=${trimprefix(view.run_id, "run:")}/window=${view.year_from}-${view.year_to}"
+  }
+  runtime_graph_env = {
+    SCHOLARCHAIN_NEPTUNE_ENDPOINT = var.runtime_neptune_connection == null ? "" : var.runtime_neptune_connection.endpoint
+    SCHOLARCHAIN_GRAPH_CONFIG = jsonencode({
+      version = 1
+      tenants = {
+        for tenant, view in var.runtime_graph_views : tenant => {
+          runId             = view.run_id
+          snapshotId        = view.snapshot_id
+          metricVersion     = view.metric_version
+          yearFrom          = view.year_from
+          yearTo            = view.year_to
+          additionalWindows = [for window in view.additional_windows : [window.year_from, window.year_to]]
+          manifestUri       = "s3://${aws_s3_bucket.lake["graph"].bucket}/${local.runtime_spark_publication_prefixes[tenant]}/_load-manifests.ndjson"
+          manifestSha256    = "sha256:${view.manifest_sha256}"
+        }
+      }
+    })
+  }
+  runtime_component_env = {
+    query = merge(local.runtime_graph_env, local.runtime_vector_env, {
+      SCHOLARCHAIN_ANSWER_MODEL         = var.runtime_answer_model_id == null ? "" : var.runtime_answer_model_id
+      SCHOLARCHAIN_ANSWER_MODEL_VERSION = var.runtime_answer_model_version == null ? "" : var.runtime_answer_model_version
+      SCHOLARCHAIN_LLM_MAX_INFLIGHT     = "1"
+      SCHOLARCHAIN_LLM_MAX_TOKENS       = "2048"
+    })
+    graph    = local.runtime_graph_env
+    evidence = {}
+    worker = merge(local.runtime_vector_env, {
+      SCHOLARCHAIN_EMBEDDING_QUEUE = aws_sqs_queue.embedding.url
+      SCHOLARCHAIN_DYNAMO_TABLES   = jsonencode({ for name, table in aws_dynamodb_table.data : name => table.name })
+    })
   }
 }
 
@@ -47,6 +87,10 @@ resource "aws_ecs_cluster" "runtime" {
       error_message = "Set desired counts only alongside an approved runtime image."
     }
     precondition {
+      condition     = !local.runtime_retired || length(local.runtime_active) == 0
+      error_message = "Retiring course NAT or Neptune requires every ECS task count to be zero."
+    }
+    precondition {
       condition = length(local.runtime_active) == 0 || try(
         var.enable_private_egress &&
         timecmp(var.runtime_stop_at, plantimestamp()) > 0 &&
@@ -59,8 +103,35 @@ resource "aws_ecs_cluster" "runtime" {
       error_message = "Active API components require an approved configuration secret ARN."
     }
     precondition {
-      condition     = !contains(local.runtime_active, "worker") || var.runtime_embedding_model_id != null
-      error_message = "An active embedding worker needs an approved regional embedding model."
+      condition = length(setintersection(local.runtime_active, ["query", "graph"])) == 0 || (
+        length(var.runtime_graph_views) > 0 &&
+        length(local.runtime_graph_env.SCHOLARCHAIN_GRAPH_CONFIG) <= 32768
+      )
+      error_message = "An active query or graph service needs pinned graph publications within the runtime configuration size limit."
+    }
+    precondition {
+      condition = length(setintersection(local.runtime_active, ["query", "graph"])) == 0 || try(
+        var.runtime_neptune_connection.endpoint == local.neptune_endpoint &&
+        var.runtime_neptune_connection.cluster_resource_id == one(aws_neptune_cluster.graph[*].cluster_resource_id), false,
+      )
+      error_message = "An active query or graph service must pin the actual course Neptune writer endpoint and cluster resource ID."
+    }
+    precondition {
+      condition = !contains(local.runtime_active, "query") || try(
+        length(var.runtime_answer_model_id) + length(var.runtime_answer_model_version) < 160, false,
+      )
+      error_message = "An active query service needs the approved synthesis model and version, under 160 characters combined."
+    }
+    precondition {
+      condition     = length(setintersection(local.runtime_active, ["query", "worker"])) == 0 || var.runtime_embedding_model_id != null
+      error_message = "An active query service or worker needs the approved regional embedding model."
+    }
+    precondition {
+      condition = length(var.runtime_bedrock_model_ids) == 0 || alltrue([
+        for id in compact([var.runtime_answer_model_id, var.runtime_embedding_model_id]) :
+        contains(var.runtime_bedrock_model_ids, id)
+      ])
+      error_message = "Configured model IDs must appear in the release model approval list if provided."
     }
     precondition {
       condition     = !local.runtime_public || (contains(local.runtime_http_roles, "query") && var.runtime_ingress_certificate_arn != null)
@@ -115,14 +186,9 @@ resource "aws_ecs_task_definition" "runtime" {
     image     = "${aws_ecr_repository.runtime.repository_url}@${var.runtime_image_digest}"
     essential = true
     user      = "10001:10001"
-    environment = [for name, value in merge(local.runtime_env, {
-      SCHOLARCHAIN_COMPONENT        = each.value
-      SCHOLARCHAIN_LLM_MAX_INFLIGHT = "1"
-      SCHOLARCHAIN_LLM_MAX_TOKENS   = "2048"
-      }, each.value == "worker" ? {
-      SCHOLARCHAIN_EMBEDDING_QUEUE = aws_sqs_queue.embedding.url
-      SCHOLARCHAIN_EMBEDDING_MODEL = var.runtime_embedding_model_id == null ? "" : var.runtime_embedding_model_id
-    } : {}) : { name = name, value = value }]
+    environment = [for name, value in merge(local.runtime_env, local.runtime_component_env[each.value], {
+      SCHOLARCHAIN_COMPONENT = each.value
+    }) : { name = name, value = value }]
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -198,7 +264,7 @@ resource "aws_appautoscaling_target" "runtime" {
   scalable_dimension = "ecs:service:DesiredCount"
   resource_id        = "service/${aws_ecs_cluster.runtime.name}/${aws_ecs_service.runtime[each.value].name}"
   min_capacity       = 0
-  max_capacity       = 1
+  max_capacity       = local.runtime_retired ? 0 : 1
 }
 
 resource "aws_appautoscaling_scheduled_action" "runtime_stop" {
@@ -219,6 +285,11 @@ resource "aws_appautoscaling_scheduled_action" "runtime_stop" {
 
 output "runtime_repository_url" {
   value = aws_ecr_repository.runtime.repository_url
+}
+
+output "neptune_cluster_resource_id" {
+  description = "Provisioned Neptune cluster resource ID to pin with the writer endpoint when deploying query and graph."
+  value       = one(aws_neptune_cluster.graph[*].cluster_resource_id)
 }
 
 output "ecs_cluster_name" {

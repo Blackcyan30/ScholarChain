@@ -36,8 +36,8 @@ resource "aws_iam_role_policy" "pipeline_logs" {
 
 locals {
   pipeline_create_tag_conditions = {
-    StringEquals                = { for name, value in local.pipeline_labels : "aws:RequestTag/${name}" => value }
-    "ForAllValues:StringEquals" = { "aws:TagKeys" = keys(local.pipeline_labels) }
+    StringEquals                = { for name, value in local.pipeline_launch_labels : "aws:RequestTag/${name}" => value }
+    "ForAllValues:StringEquals" = { "aws:TagKeys" = keys(local.pipeline_launch_labels) }
   }
 }
 
@@ -129,7 +129,33 @@ resource "aws_iam_role_policy" "pipeline_emr" {
         Effect   = "Deny"
         Action   = "elasticmapreduce:RunJobFlow"
         Resource = "*"
-    }])
+      }], local.pipeline_runs_enabled && var.course_window_admission != null ? [
+      {
+        Sid       = "DenyExpiredWindowClusterStarts"
+        Effect    = "Deny"
+        Action    = "elasticmapreduce:RunJobFlow"
+        Resource  = "*"
+        Condition = { DateGreaterThanEquals = { "aws:CurrentTime" = var.course_window_admission.launch_by } }
+      },
+      {
+        Sid       = "DenyUnapprovedWindowClusterStarts"
+        Effect    = "Deny"
+        Action    = "elasticmapreduce:RunJobFlow"
+        Resource  = "*"
+        Condition = { StringNotEquals = { "aws:RequestTag/ScholarChainRun" = var.course_window_admission.run_id } }
+      }] : [], local.pipeline_runs_enabled && var.course_window_admission != null ? [
+      {
+        Sid      = "DescribeOnlyApprovedWindowExecution"
+        Effect   = "Allow"
+        Action   = "states:DescribeExecution"
+        Resource = "arn:aws:states:${var.region}:${var.aws_account_id}:execution:${local.pipeline_name}:${var.course_window_admission.run_id}"
+      },
+      {
+        Sid      = "ReadOnlyApprovedWindowVersion"
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = "arn:aws:ssm:${var.region}:${var.aws_account_id}:parameter${local.pipeline_window_version_parameter}"
+    }] : [])
   })
 }
 

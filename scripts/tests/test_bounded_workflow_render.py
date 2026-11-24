@@ -18,6 +18,8 @@ from scripts.lib.phase12_ops import verify_spark_publication
 ROOT = Path(__file__).resolve().parents[2]
 COURSE = ROOT / "infra/terraform/environments/course"
 TERRAFORM = os.environ.get("SC_TERRAFORM") or shutil.which("terraform")
+JSONATA_MODULE = os.environ.get("SC_JSONATA_MODULE")
+NODE = shutil.which("node")
 REVISION = "c" * 40
 SAMPLE_SHA = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
 
@@ -36,22 +38,42 @@ class BoundedWorkflowRenderTest(unittest.TestCase):
                 env={name: value for name, value in os.environ.items()
                      if not name.startswith(("TF_CLI_ARGS", "TF_DATA_DIR", "TF_WORKSPACE"))},
             )
-            if output.returncode:
+            if output.returncode or output.stderr:
                 self.fail(output.stderr or output.stdout)
             return json.loads(json.loads(output.stdout))
 
-    def render(self, settings, *, accepts_runs=True, emr_policy=False):
+    def render(self, settings, *, accepts_runs=True, emr_policy=False, window=None,
+               launch_policy=False, pointer=False, retired=False):
         # Resolve real workflow expressions against concrete fixture resource attributes.
-        workflow = (COURSE / "workflow.tf").read_text().split('\nresource "aws_sfn_', 1)[0]
+        workflow_source = (COURSE / "workflow.tf").read_text()
+        workflow = workflow_source.split('\nresource "aws_sfn_', 1)[0]
+        if pointer:
+            pointer_body = workflow_source.split(
+                'resource "aws_ssm_parameter" "pipeline_window_version" {', 1,
+            )[1].split("\n}", 1)[0]
+            pointer_body = pointer_body.replace(
+                "aws_sfn_state_machine.bounded.state_machine_version_arn",
+                '"arn:aws:states:us-east-2:111122223333:stateMachine:fixture-course-bounded-pipeline:9"',
+            )
+            workflow += "\nlocals { test_pointer = {" + pointer_body + "\n} }"
         emr = (COURSE / "emr.tf").read_text().split('\nresource "aws_iam_', 1)[0]
         emr = emr.replace('"${path.module}/../../../../scripts/lib"',
                           json.dumps(str(ROOT / "scripts/lib")))
         policy = (COURSE / "data_access.tf").read_text().split(
             'resource "aws_iam_policy" "data_emr"', 1)[1].split("\n}\n", 1)[0]
         policy = "locals {\n  emr_policy =" + policy.split("  policy =", 1)[1] + "\n}"
+        if launch_policy:
+            workflow_access = (COURSE / "workflow_access.tf").read_text().split(
+                "locals {\n  pipeline_create_tag_conditions", 1,
+            )[1]
+            tag_conditions, workflow_access = workflow_access.split('\nresource "aws_iam_role_policy"', 1)
+            statement = workflow_access.split("  policy =", 1)[1].split("\n}\n", 1)[0]
+            policy += "\nlocals {\n  pipeline_create_tag_conditions" + tag_conditions
+            policy += "\nlocals {\n  launch_policy =" + statement + "\n}\n"
         for resource, local in {
             "aws_s3_bucket.lake": "local.fixture_lake",
             "aws_iam_role.emr_service": "local.fixture_named",
+            "aws_iam_role.emr_ec2": "local.fixture_named",
             "aws_iam_instance_profile.emr_ec2": "local.fixture_named",
             "aws_emr_security_configuration.bounded": "local.fixture_named",
             "aws_security_group.emr_primary": "local.fixture_group",
@@ -66,13 +88,16 @@ class BoundedWorkflowRenderTest(unittest.TestCase):
 variable "aws_account_id" { default = "111122223333" }
 variable "region" { default = "us-east-2" }
 variable "course_cleanup_enabled" { default = false }
+variable "course_window_admission" { default = null }
+variable "course_retire_nat" { default = false }
+variable "course_retire_neptune" { default = false }
 locals {
   name_prefix = "fixture-course"
   tags = { Project = "ScholarChain" }
   fixture_lake = { for zone in ["raw", "artifact", "curated", "graph", "log"] :
     zone => { bucket = "fixture-${zone}", arn = "arn:aws:s3:::fixture-${zone}" }
   }
-  fixture_named = [{ name = "fixture" }]
+  fixture_named = [{ name = "fixture", arn = "arn:aws:iam::111122223333:role/fixture" }]
   fixture_group = { id = "sg-fixture" }
   emr_pipeline_work_prefix = "pipeline-work"
   app_subnet_ids = ["subnet-fixture"]
@@ -84,9 +109,14 @@ locals {
   emr_work_object_arns = []
 }
 """
-        expression = "local.emr_policy" if emr_policy else "local.pipeline_states"
+        expression = "jsonencode(local.test_pointer)" if pointer else (
+            "local.launch_policy" if launch_policy else
+            "local.emr_policy" if emr_policy else "local.pipeline_states"
+        )
         return self.console_result(fixture, expression, {
             "bounded_pipeline": settings, "pipeline_accepts_new_runs": accepts_runs,
+            "course_window_admission": window, "course_retire_nat": retired,
+            "course_retire_neptune": retired,
         })
 
     @staticmethod
@@ -192,7 +222,7 @@ locals {
                                                         )[1].split("\n\n  depends_on", 1)[0]
         fixture = """
 locals {
-  fixture_lake = { for zone in ["curated", "raw", "artifact", "graph"] :
+  fixture_lake = { for zone in ["curated", "raw", "artifact", "graph", "report"] :
     zone => { arn = "arn:aws:s3:::fixture-${zone}" }
   }
   data_deletion_protection = false
@@ -229,6 +259,149 @@ locals {
             with self.subTest(configured=config is not None):
                 self.assertEqual(set(self.render(config, accepts_runs=starts)),
                                  {"PipelineDisabled"})
+
+    def test_window_binds_exact_run_and_deadline_before_cluster_creation(self):
+        window = {"run_id": "approved-run", "launch_by": "2026-11-25T02:30:00Z"}
+        settings = self.graph_settings()
+        states = self.render(settings, window=window)
+        self.assert_transitions_resolve(states)
+        check = states["ValidateRequest"]
+        predicate = check["Choices"][0]["Condition"]
+        self.assertIn("$states.input.runId = 'approved-run'", predicate)
+        self.assertIn("$states.context.Execution.Name = 'approved-run'", predicate)
+        self.assertIn("$toMillis($states.context.Execution.StartTime) < ", predicate)
+        self.assertIn("$toMillis('2026-11-25T02:30:00Z')", predicate)
+        self.assertEqual(check["Choices"][0]["Next"], "DescribeWindowExecution")
+        self.assertEqual(states[check["Default"]]["Type"], "Fail")
+        self.assertEqual([tag for tag in states["CreateCluster"]["Arguments"]["Tags"]
+                          if tag["Key"] == "ScholarChainRun"],
+                         [{"Key": "ScholarChainRun", "Value": "approved-run"}])
+
+        policy = self.render(settings, window=window, launch_policy=True)
+        statements = {row["Sid"]: row for row in policy["Statement"]}
+        self.assertEqual(statements["DenyExpiredWindowClusterStarts"], {
+            "Sid": "DenyExpiredWindowClusterStarts", "Effect": "Deny",
+            "Action": "elasticmapreduce:RunJobFlow", "Resource": "*",
+            "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": window["launch_by"]}},
+        })
+        self.assertEqual(statements["CreateOnlyProjectClusters"]["Condition"]["StringEquals"]
+                         ["aws:RequestTag/ScholarChainRun"], "approved-run")
+        self.assertEqual(statements["DenyUnapprovedWindowClusterStarts"]["Condition"],
+                         {"StringNotEquals": {"aws:RequestTag/ScholarChainRun": "approved-run"}})
+
+        policy = self.render(settings, launch_policy=True)
+        ordinary = {row["Sid"] for row in policy["Statement"]}
+        self.assertNotIn("DenyExpiredWindowClusterStarts", ordinary)
+        self.assertNotIn("DenyUnapprovedWindowClusterStarts", ordinary)
+
+    def test_window_reads_only_its_own_execution_and_exact_published_version_before_emr(self):
+        window = {"run_id": "approved-run", "launch_by": "2026-11-25T02:30:00Z"}
+        settings = self.graph_settings()
+        states = self.render(settings, window=window)
+        describe = states["DescribeWindowExecution"]
+        self.assertEqual(describe["Resource"], "arn:aws:states:::aws-sdk:sfn:describeExecution")
+        self.assertEqual(describe["Arguments"], {
+            "ExecutionArn": "{% $states.context.Execution.Id %}", "IncludedData": "METADATA_ONLY",
+        })
+        self.assertEqual(describe["Next"], "ReadWindowVersion")
+        self.assertEqual(describe["Retry"], [{
+            "ErrorEquals": ["Sfn.ExecutionDoesNotExistException"], "IntervalSeconds": 1,
+            "MaxAttempts": 2, "BackoffRate": 2,
+        }])
+        pointer = states["ReadWindowVersion"]
+        self.assertEqual(pointer["Resource"], "arn:aws:states:::aws-sdk:ssm:getParameter")
+        self.assertEqual(pointer["Arguments"], {
+            "Name": "/fixture-course/pipeline/window-version", "WithDecryption": False,
+        })
+        self.assertEqual(pointer["Next"], "VerifyWindowVersion")
+        for task in (describe, pointer):
+            self.assertLessEqual(task["TimeoutSeconds"], 15)
+            self.assertEqual(task["Catch"], [{
+                "ErrorEquals": ["States.ALL"], "Next": "WindowAdmissionUnavailable",
+            }])
+            self.assertEqual(task["Output"], "{% $states.input %}")
+        choice = states["VerifyWindowVersion"]
+        self.assertEqual(choice["Default"], "UnapprovedWindowVersion")
+        self.assertEqual(choice["Choices"][0]["Next"], "UseRequest")
+        self.assertEqual(states["UnapprovedWindowVersion"]["Type"], "Fail")
+        self.assertEqual(states["WindowAdmissionUnavailable"]["Type"], "Fail")
+        for proof in ("$windowExecution.ExecutionArn = $states.context.Execution.Id",
+                      "$windowExecution.StateMachineVersionArn = $approvedWindowVersion",
+                      "$not($exists($windowExecution.StateMachineAliasArn))"):
+            self.assertIn(proof, choice["Choices"][0]["Condition"])
+
+        policy = self.render(settings, window=window, launch_policy=True)
+        by_action = {row["Action"]: row["Resource"] for row in policy["Statement"]
+                     if isinstance(row["Action"], str) and row["Effect"] == "Allow"}
+        self.assertEqual(by_action["states:DescribeExecution"],
+                         "arn:aws:states:us-east-2:111122223333:execution:"
+                         "fixture-course-bounded-pipeline:approved-run")
+        self.assertEqual(by_action["ssm:GetParameter"],
+                         "arn:aws:ssm:us-east-2:111122223333:parameter/"
+                         "fixture-course/pipeline/window-version")
+        ordinary = self.render(settings)
+        self.assertEqual(ordinary["ValidateRequest"]["Choices"][0]["Next"], "UseRequest")
+        self.assertNotIn("DescribeWindowExecution", ordinary)
+
+    def test_window_retirement_preserves_standard_pointer_to_the_published_numeric_version(self):
+        window = {"run_id": "approved-run", "launch_by": "2026-11-25T02:30:00Z"}
+        settings = self.graph_settings()
+        active = self.render(settings, window=window, pointer=True)
+        self.assertEqual(active["count"], 1)
+        self.assertEqual(active["tier"], "Standard")
+        self.assertEqual(active["type"], "String")
+        self.assertEqual(active["name"], "/fixture-course/pipeline/window-version")
+        self.assertEqual(active["insecure_value"],
+                         "arn:aws:states:us-east-2:111122223333:stateMachine:"
+                         "fixture-course-bounded-pipeline:9")
+        self.assertEqual(self.render(settings, window=window, pointer=True, retired=True), active)
+        self.assertEqual(self.render(settings, pointer=True)["count"], 0)
+
+    @unittest.skipUnless(JSONATA_MODULE and NODE,
+                         "set SC_JSONATA_MODULE to a local JSONata 2.0.6 module")
+    def test_rendered_jsonata_allows_only_the_approved_numeric_launch(self):
+        name = "approved-run"
+        window = {"run_id": name, "launch_by": "2026-11-25T02:30:00Z"}
+        states = self.render(self.graph_settings(), window=window)
+        choice = states["VerifyWindowVersion"]["Choices"][0]["Condition"]
+        base = "arn:aws:states:us-east-2:111122223333:stateMachine:fixture-course-bounded-pipeline"
+        execution = base.replace(":stateMachine:", ":execution:") + ":" + name
+        approved = base + ":9"
+        metadata = {"ExecutionArn": execution, "Name": name, "Status": "RUNNING",
+                    "StateMachineArn": base}
+        direct = metadata | {"StateMachineVersionArn": approved}
+        cases = [
+            (direct, approved, True),
+            (direct | {"StateMachineAliasArn": None}, approved, True),
+            (metadata, approved, False),
+            (metadata | {"StateMachineVersionArn": None}, approved, False),
+            (direct | {"StateMachineAliasArn": base + ":PROD"}, approved, False),
+            (metadata | {"StateMachineVersionArn": base + ":8"}, approved, False),
+            (direct, None, False),
+            (direct | {"ExecutionArn": execution + "-other"}, approved, False),
+        ]
+        script = """
+const fs = require('node:fs')
+const jsonata = require(process.argv[1])
+const { choice, cases, name, execution } = JSON.parse(fs.readFileSync(0, 'utf8'))
+async function evaluate() {
+    const predicate = jsonata(choice)
+    const actual = []
+    for (const [windowExecution, approvedWindowVersion] of cases) {
+        const context = { Execution: { Id: execution, Name: name } }
+        actual.push(await predicate.evaluate({}, {
+            windowExecution, approvedWindowVersion, states: { context }
+        }))
+    }
+    console.log(JSON.stringify(actual))
+}
+evaluate().catch(error => { console.error(error); process.exitCode = 1 })
+"""
+        output = subprocess.run([NODE, "-e", script, JSONATA_MODULE], input=json.dumps({
+            "choice": choice[2:-2].strip(), "cases": cases, "name": name, "execution": execution,
+        }), text=True, capture_output=True, timeout=10)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertEqual(json.loads(output.stdout), [expected for _, _, expected in cases])
 
     def test_enriched_spark_uses_compatible_runtime_and_completed_j09(self):
         settings = self.spark_settings()

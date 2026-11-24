@@ -138,7 +138,7 @@ resource "aws_vpc_security_group_egress_rule" "aws_gateway" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "private_https" {
-  for_each = var.enable_private_egress ? local.service_egress_groups : {}
+  for_each = local.private_nat_enabled ? local.service_egress_groups : {}
 
   security_group_id = each.value
   cidr_ipv4         = "0.0.0.0/0"

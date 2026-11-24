@@ -12,11 +12,38 @@ locals {
     }]
   })
   bedrock_model_arns = {
-    query = [for id in var.runtime_bedrock_model_ids : "arn:aws:bedrock:${var.region}::foundation-model/${id}"]
+    query = [
+      for id in sort(distinct(compact([var.runtime_answer_model_id, var.runtime_embedding_model_id]))) :
+      "arn:aws:bedrock:${var.region}::foundation-model/${id}"
+    ]
     worker = var.runtime_embedding_model_id == null ? [] : [
       "arn:aws:bedrock:${var.region}::foundation-model/${var.runtime_embedding_model_id}",
     ]
   }
+  runtime_neptune_data_arns = var.runtime_neptune_connection == null ? [] : [
+    "arn:aws:neptune-db:${var.region}:${var.aws_account_id}:${var.runtime_neptune_connection.cluster_resource_id}/*",
+  ]
+  runtime_text_paths = ["texts/*.txt", "texts/*.txt.sources.json"]
+  runtime_query_export_paths = concat([
+    "_SUCCESS",
+    "_publication-index.ndjson",
+    "_run-manifest.json",
+    "_load-manifests.ndjson",
+    "replay/runtime-metrics/part-*",
+    "replay/runtime-researchers/part-*",
+    "replay/dynamodb/part-*",
+    "replay/graph/part-*",
+  ], local.runtime_text_paths)
+  runtime_query_graph_object_arns = sort(distinct(flatten([
+    for prefix in values(local.runtime_spark_publication_prefixes) : [
+      for path in local.runtime_query_export_paths : "${aws_s3_bucket.lake["graph"].arn}/${prefix}/${path}"
+    ]
+  ])))
+  # Shard and text patterns also permit their lineage sidecars read by S3BoundedTextReader.
+  runtime_worker_graph_object_arns = [
+    for path in concat(["replay/vector-jobs/part-*"], local.runtime_text_paths) :
+    "${aws_s3_bucket.lake["graph"].arn}/${local.emr_pipeline_work_prefix}/*/spark/run_id=*/window=*/${path}"
+  ]
 }
 
 resource "aws_iam_role" "runtime_execution" {
@@ -105,7 +132,7 @@ resource "aws_iam_role_policy" "runtime_evidence" {
 }
 
 resource "aws_iam_role_policy" "runtime_graph" {
-  count = contains(local.runtime_roles, "graph") && var.enable_neptune ? 1 : 0
+  count = contains(local.runtime_roles, "graph") && var.runtime_neptune_connection != null ? 1 : 0
 
   name = "read-course-graph"
   role = aws_iam_role.runtime_component["graph"].name
@@ -115,7 +142,7 @@ resource "aws_iam_role_policy" "runtime_graph" {
     Statement = [{
       Effect    = "Allow"
       Action    = "neptune-db:ReadDataViaQuery"
-      Resource  = local.neptune_data_arns
+      Resource  = local.runtime_neptune_data_arns
       Condition = { StringEquals = { "neptune-db:QueryLanguage" = "OpenCypher" } }
     }]
   })

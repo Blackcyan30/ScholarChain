@@ -8,6 +8,64 @@ variable "pipeline_accepts_new_runs" {
 locals {
   pipeline_runs_enabled  = local.pipeline_on && var.pipeline_accepts_new_runs && !var.course_cleanup_enabled
   pipeline_error_cleanup = [{ ErrorEquals = ["States.ALL"], Next = "TerminateFailed" }]
+  pipeline_launch_labels = merge(local.pipeline_labels, var.course_window_admission == null ? {} : {
+    ScholarChainRun = var.course_window_admission.run_id
+  })
+  pipeline_window_predicate = var.course_window_admission == null ? [] : [
+    "and $states.input.runId = '${var.course_window_admission.run_id}'",
+    "and $states.context.Execution.Name = '${var.course_window_admission.run_id}'",
+    "and $toMillis($states.context.Execution.StartTime) < $toMillis('${var.course_window_admission.launch_by}')",
+  ]
+  pipeline_window_version_parameter = "/${local.name_prefix}/pipeline/window-version"
+  pipeline_window_read_failure      = [{ ErrorEquals = ["States.ALL"], Next = "WindowAdmissionUnavailable" }]
+  pipeline_window_states = var.course_window_admission == null ? "{}" : jsonencode({
+    DescribeWindowExecution = {
+      Type     = "Task"
+      Resource = "arn:aws:states:::aws-sdk:sfn:describeExecution"
+      Arguments = {
+        ExecutionArn = "{% $states.context.Execution.Id %}"
+        IncludedData = "METADATA_ONLY"
+      }
+      TimeoutSeconds = 15
+      # DescribeExecution is eventually consistent for a newly started execution.
+      Retry  = [{ ErrorEquals = ["Sfn.ExecutionDoesNotExistException"], IntervalSeconds = 1, MaxAttempts = 2, BackoffRate = 2 }]
+      Catch  = local.pipeline_window_read_failure
+      Assign = { windowExecution = "{% $states.result %}" }
+      Output = "{% $states.input %}"
+      Next   = "ReadWindowVersion"
+    }
+    ReadWindowVersion = {
+      Type     = "Task"
+      Resource = "arn:aws:states:::aws-sdk:ssm:getParameter"
+      Arguments = {
+        Name           = local.pipeline_window_version_parameter
+        WithDecryption = false
+      }
+      TimeoutSeconds = 15
+      Catch          = local.pipeline_window_read_failure
+      Assign         = { approvedWindowVersion = "{% $exists($states.result.Parameter.Value) ? $states.result.Parameter.Value : '' %}" }
+      Output         = "{% $states.input %}"
+      Next           = "VerifyWindowVersion"
+    }
+    VerifyWindowVersion = {
+      Type = "Choice"
+      Choices = [{
+        Condition = join(" ", [
+          "{% $windowExecution.ExecutionArn = $states.context.Execution.Id",
+          "and $windowExecution.Name = $states.context.Execution.Name",
+          "and $windowExecution.StateMachineArn = '${local.pipeline_arn}'",
+          "and $windowExecution.Status = 'RUNNING'",
+          "and ($not($exists($windowExecution.StateMachineAliasArn)) or $type($windowExecution.StateMachineAliasArn) = 'null')",
+          "and ($type($windowExecution.StateMachineVersionArn) = 'string' ? $contains($windowExecution.StateMachineVersionArn, /^${local.pipeline_arn}:[1-9][0-9]*$/) : false)",
+          "and $windowExecution.StateMachineVersionArn = $approvedWindowVersion %}",
+        ])
+        Next = "UseRequest"
+      }]
+      Default = "UnapprovedWindowVersion"
+    }
+    WindowAdmissionUnavailable = { Type = "Fail", Error = "WindowAdmissionUnavailable" }
+    UnapprovedWindowVersion    = { Type = "Fail", Error = "UnapprovedWindowVersion" }
+  })
   pipeline_hadoop_args_before = local.pipeline_on && !local.pipeline_spark_stage ? [
     "--input", "s3://${aws_s3_bucket.lake["raw"].bucket}/${var.bounded_pipeline.source_key}",
     "--output-base",
@@ -69,12 +127,12 @@ locals {
     ValidateRequest = {
       Type = "Choice"
       Choices = [{
-        Condition = join(" ", [
+        Condition = join(" ", concat([
           "{% $type($states.input) = 'object' and $count($keys($states.input)) = 1",
           "and $type($states.input.runId) = 'string'",
-          "and $contains($string($states.input.runId), /^[a-z0-9][a-z0-9-]{0,47}$/) %}",
-        ])
-        Next = "UseRequest"
+          "and $contains($string($states.input.runId), /^[a-z0-9][a-z0-9-]{0,47}$/)",
+        ], local.pipeline_window_predicate, ["%}"]))
+        Next = var.course_window_admission == null ? "UseRequest" : "DescribeWindowExecution"
       }]
       Default = "InvalidRequest"
     }
@@ -105,7 +163,7 @@ locals {
         SecurityConfiguration = aws_emr_security_configuration.bounded[0].name
         StepConcurrencyLevel  = 1
         VisibleToAllUsers     = true
-        Tags                  = [for tag, value in local.pipeline_labels : { Key = tag, Value = value }]
+        Tags                  = [for tag, value in local.pipeline_launch_labels : { Key = tag, Value = value }]
         AutoTerminationPolicy = { IdleTimeout = 300 }
         Instances = {
           Ec2SubnetId                   = local.app_subnet_ids[0]
@@ -176,7 +234,7 @@ locals {
     TerminateFailed    = merge(local.pipeline_terminate, { Next = "PipelineFailed" })
     PipelineFailed     = { Type = "Fail", Error = "PipelineFailedAfterTermination" }
     CleanupUnconfirmed = { Type = "Fail", Error = "ClusterTerminationUnconfirmed" }
-    }, jsondecode(local.pipeline_spark_stage ? "{}" : jsonencode({
+    }, jsondecode(local.pipeline_window_states), jsondecode(local.pipeline_spark_stage ? "{}" : jsonencode({
       HeadBoundedInput = {
         Type     = "Task"
         Resource = "arn:aws:states:::aws-sdk:s3:headObject"
@@ -478,13 +536,21 @@ resource "aws_sfn_state_machine" "bounded" {
 
   lifecycle {
     precondition {
-      condition     = !local.pipeline_on || !var.course_cleanup_enabled
-      error_message = "Unset bounded_pipeline before enabling course cleanup."
+      condition     = !local.pipeline_on || !var.course_cleanup_enabled || !var.pipeline_accepts_new_runs
+      error_message = "Disable new pipeline runs before enabling human course cleanup."
     }
 
     precondition {
       condition     = !local.pipeline_runs_enabled || (var.enable_private_egress && var.ephemeral)
       error_message = "Bounded course runs require explicit ephemeral mode and private egress."
+    }
+
+    precondition {
+      condition = !local.pipeline_runs_enabled || !var.course_window_retirement_enabled || try(
+        timecmp(var.course_window_admission.launch_by, plantimestamp()) > 0 &&
+        timecmp(var.course_window_admission.launch_by, timeadd(plantimestamp(), "8h")) <= 0, false
+      )
+      error_message = "Windowed pipeline launches require one approved run and a launch deadline in the next eight hours."
     }
   }
 
@@ -501,6 +567,19 @@ resource "aws_sfn_state_machine" "bounded" {
     aws_s3_bucket_policy.lake_tls["curated"],
     aws_s3_bucket_policy.lake_tls["graph"],
   ]
+}
+
+# Terraform publishes the version after configuring the guard. The guard refers only
+# to the fixed parameter name, so the value depends on the version in one direction.
+resource "aws_ssm_parameter" "pipeline_window_version" {
+  count = var.course_window_admission != null && local.pipeline_on ? 1 : 0
+
+  name            = local.pipeline_window_version_parameter
+  description     = "Course window's admitted immutable Step Functions version ARN."
+  type            = "String"
+  tier            = "Standard"
+  allowed_pattern = "^${local.pipeline_arn}:[1-9][0-9]*$"
+  insecure_value  = aws_sfn_state_machine.bounded.state_machine_version_arn
 }
 
 output "pipeline_state_machine_arn" {
