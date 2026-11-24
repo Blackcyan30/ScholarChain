@@ -48,37 +48,120 @@ the next brief.
 
 ### Current serial checkpoint
 
-Codex serial on `track-1` in `/Users/talha/dev/ScholarChain-t1`.
-Reviewed source `fd2a72d`, with `main` at `4c6e712`.
-P11-G2 scoped repairs are committed.
-P11-D documentation is ready for review.
+Fresh-session handoff for Codex `gpt-6.2-sol` high in serial mode on `track-1`.
+The tracked checkpoint before this handoff was `b440173` and `main` was `4c6e712`.
+The branches diverge. The exact reviewed Hadoop candidate is listed below.
+No source edits or tasks are in flight.
+Preserve the 17 untracked inbox files, including the new handoff report.
+Keep `docs/agent-runs/phase-05/gate-packet-c24-hold.md` and ignored build evidence.
 
-- P10-T7 `3741eb3` landed before accepted local Phase 5 `feba542`.
-  The 200-pair gold replay was byte-identical and retains the 11-label waiver.
-  Phase 5 human gate and commit records on main still follow integration.
-  [Phase 5 scope][c24-p05-accepted], [local evidence][c24-p05-addendum].
-- Step 7 `9b0c00a` separately pins Spark 4.1.3.
-  The isolated queued check passed
-  1,418 with three ignored and reproduced the JAR bytes. [Spark pin][c24-spark-pin].
-- Step 9 driver `bdbce80` and EMR wiring `3d0b40b` landed separately.
-  The mapped sample produced four stage receipts, 264 J09 accepts and 107 v3 pairs.
-  [Local driver][c24-step9-driver], [workflow review][c24-step9-review].
-- Phase 11 overall C22 is REQUEST_CHANGES.
-  P11-F1 through F4 passed scoped reviews.
-  Latest Scala check passed 1,429 with three ignored.
-  All 105 script tests passed.
-  [Checkpoint, evidence and parked owners][p11-report].
-- P11-B1 optional package probe was denied.
-  P11-B2 exact staging dry run needs a
-  human-owned clean candidate worktree. [Verbatim guard evidence][p11-blocks].
-- Carried release findings cover enriched Spark launch, Neptune CSV sealing,
-  production query, graph and worker bindings, and general cleanup.
-- The independent Hadoop-only proposal is $5.40 estimated and $6 maximum.
-  The immediate gate is only a $0.01 saved-plan allowance.
-  Paid enablement also needs a verified, separately approved shutdown path for a
-  never-started or absent execution. [AWS gate][p11-gate].
-- Existing untracked inbox evidence and older gate drafts remain in place.
-  The current documentation checkpoint is separate from the reviewed source.
+```sh
+cd /Users/talha/dev/ScholarChain-t1
+codex 'Read Track 1 STATUS.md and continue serially from the fresh-session handoff.'
+```
+
+First run `git status --short`, `git rev-parse HEAD main` and `git worktree list`.
+Read the standing decisions, C1 to C24 and the current [Phase 11 gate][p11-gate].
+If the release checkout passes the checks below, route the staging dry run first.
+Otherwise park it and start with the local production binding reproduction below.
+Route through the owning roles and C22.
+Use `scripts/locked-check.sh check` for changed sources under C23.
+
+**Done.** P10-T7 `3741eb3` landed before accepted local Phase 5 `feba542`.
+The byte-identical 200-pair replay retains the 11-label waiver.
+[Replay][c24-p05-addendum].
+Spark `9b0c00a` reproduced its isolated JAR and passed 1,418 tests with three ignored.
+Hadoop driver `bdbce80` and EMR wiring `3d0b40b` passed scoped reviews separately.
+The local sample produced four stage receipts, 264 J09 accepts and 107 v3 pairs.
+[Driver][c24-step9-driver] and [workflow review][c24-step9-review].
+P11-F1 through F4 landed after scoped reviews and P11-D landed at `b440173`.
+The last queued Scala check passed 1,429 tests with three ignored.
+The offline scripts passed 105 tests. [Phase 11 evidence][p11-report].
+
+**Phase 11 remains REQUEST_CHANGES.** Four major findings are open.
+
+- Enriched Spark launch, infra-engineer. `workflow.tf` under the course environment
+  still selects EMR 7.14.0 with Scala 2.12 for the legacy enriched route.
+  Route the launch to EMR Spark 8.2.0 with Apache Spark 4.1.3.
+  Prove package selection offline before asking for a separate managed run.
+  [Pin evidence][c24-spark-pin].
+- Neptune input, storage-engineer. `Neptune.scala` can load unindexed CSV from a
+  requested S3 prefix. Seal the exact CSV set and validate typed graph evidence.
+  Reject an extra CSV in a local test before any managed load. [Finding][p11-report].
+- Runtime bindings, service-engineer. Packaged query, graph and worker exited 1.
+  Trace `ServiceConfig.scala` and its callers, wire production composition and test
+  packaged startup for all three using local fixtures. [Finding][p11-report].
+- General cleanup, infra-engineer. P12-B3 drafts remain excluded after a review
+  identified grading-archive deletion risk. `scripts/lib/phase12_ops.py` lacks
+  cleanup dispatch. Preserve the guard denial, route permitted offline authorization,
+  protected-resource and inventory tests, then ask the human to resolve the blocked
+  source review. The human alone can run cleanup. [Operations record][handoff-ops].
+
+**Hadoop checkout and cloud decisions.** No AWS calls or spend are authorized.
+
+- P11-B2 is parked on the checkout guard. Only the human creates the clean detached
+  checkout at `fd2a72d3301f0c67e23e8f58a2ff71217733790d`:
+
+  ```sh
+  cd /Users/talha/dev/ScholarChain-t1
+  git worktree add --detach ~/dev/ScholarChain-release \
+    fd2a72d3301f0c67e23e8f58a2ff71217733790d
+  ```
+
+  If the checkout exists, verify it with these read-only commands:
+
+  ```sh
+  cd ~/dev/ScholarChain-release
+  git status --porcelain
+  git rev-parse HEAD
+  git branch --show-current
+  ```
+
+  Status and branch outputs must be empty.
+  The HEAD output must be `fd2a72d3301f0c67e23e8f58a2ff71217733790d`.
+  If any check differs or fails, leave the checkout alone and keep P11-B2 parked.
+  Infra-engineer then runs the local staging dry-run command in the priced plan
+  and records the emitted `target/hadoop-stage-manifest.json` SHA-256.
+  The attempted checkout denial is in [parked evidence][p11-blocks].
+- $0.01 first gate only. After explicit C13 approval and verified account, profile,
+  existing backend and $6 remaining, use `scripts/plan.sh --operation foundation`
+  with the inert Ohio variables and return the saved plan hash and changes.
+  The Hadoop-only proposal estimates $5.40 with a $6 planning ceiling.
+  The first approval grants only the saved plan. Later live steps require separate
+  signatures. [Exact commands and receipts][handoff-plan].
+- Paid enablement stays blocked. `scripts/lib/phase12_ops.py` cannot obtain drain
+  evidence if StartExecution never creates the run. Infra-engineer must verify a
+  shutdown procedure for absence before enabling starts or NAT. Obtain separate
+  C13 approval for any live validation. [Shutdown gate][handoff-plan].
+
+**Other open follow-through.**
+
+- P11-B1 and optional JVM and package probes remain guard-parked. Use the existing
+  static and package evidence until the guard condition changes. [Denial][p11-blocks].
+- Phase 5 human gate and commit records follow reviewed `main` integration.
+  The human records the accepted ancestry. Direct J04 conflict-only ingest and live
+  Bedrock are open. Entity-resolution-engineer can start with a conflict-only fixture
+  and keep the recorded gold limits.
+  Gate the live proof separately. [Accepted scope][c24-p05-accepted].
+- Live S3 Vectors, Bedrock, elasticity and end-to-end integration have no run proof.
+  `scripts/run-experiment.sh` is preflight-only. Prepare manifest-bounded experiments
+  locally and request approval before cloud execution. [Evidence][p11-report].
+- Integration, final tag and submission evidence are pending. Use the existing
+  [assignment checklist][handoff-deliverables] to reconcile the report, demo video,
+  experiment metrics and cleanup inventories before the human finalizes `main`.
+
+### C14 fresh-session stop
+
+```text
+Graceful stop for a fresh session (C14 human decision, typed by me). You have been
+idle at the AWS gate and your context already compacted once.
+1. Start nothing new.
+2. documentation-engineer updates the STATUS.md handoff and commits it: each open
+   item with its state, files and exact next step, the four open Phase 11 major
+   findings, and my standing decisions (do not wait for me except AWS spend or a
+   constitutional change; commit each reviewed task as soon as its check passes).
+3. End with the line STOPPED FOR FRESH SESSION.
+```
 
 [c24-p05-accepted]: docs/agent-runs/phase-05/gate-packet-c24-accepted.md
 [c24-p05-addendum]: docs/agent-runs/phase-05/phase-report-c24-acceptance-addendum.md
@@ -88,6 +171,9 @@ P11-D documentation is ready for review.
 [p11-report]: docs/agent-runs/phase-11/phase-report.md
 [p11-blocks]: docs/agent-runs/phase-11/phase-report.md#parked-local-probes
 [p11-gate]: docs/agent-runs/phase-11/gate-packet.md
+[handoff-plan]: docs/agent-runs/phase-11/aws-hadoop-plan.md
+[handoff-ops]: docs/agent-runs/phase-12/operations-local.md
+[handoff-deliverables]: docs/spec/assignment.md#required-deliverables
 
 ### Step 3 hook gate (historical)
 
