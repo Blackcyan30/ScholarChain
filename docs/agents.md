@@ -550,6 +550,14 @@ Two-track amendment (human decision of 2026-11-22, in force on ratification):
 - Must escalate: routing ambiguity, matrix gaps, a second BLOCKED-ON on one stage, any
   loop at round 3, to the human with the reports; in two-track mode at round 5, and
   every escalation is parked and goes to the gate packet instead of a mid-run question.
+- Must deliver the [C21 human brief](agent-runs/README.md#c21-human-brief) in chat at
+  every gate, when nothing unparked remains, before a cut-off, and when the human asks
+  for progress or what to do.
+  Re-read the recorded decision on resume or compaction, sweep the current evidence
+  from files, and have a fresh typed, read-only code-reviewer challenge the draft
+  against those sources before sending it.
+  Address any material findings and save the same brief as a new Obsidian copy.
+  The phase evidence and human approval gates still follow their existing procedures.
 - Enforced by (Claude Code): hook guard-ownership (main session limited to its
   territory; git commit rules of the two-track amendment); deny on `human-gate.md`;
   pre-commit gate; reviewer.
