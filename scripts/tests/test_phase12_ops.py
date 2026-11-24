@@ -30,6 +30,13 @@ PLAN_BYTES = b"reviewed bounded setup plan"
 DEFINITION = '{"StartAt":"ValidateRequest","States":{"ValidateRequest":{"Type":"Succeed"}}}'
 GRAPH_BINDING = {"mode": "hadoop-j09", "revision": COMMIT, "snapshotLabel": "sample",
                  "curatedBucket": "fixture-curated", "logBucket": "fixture-logs"}
+SPARK_BINDING = GRAPH_BINDING | {
+    "mode": "spark-j09", "startYear": 1989, "endYear": 2026,
+    "graphBucket": "fixture-graph",
+    "hadoopJ09RunId": "run:" + "e" * 32,
+    "hadoopRunId": "prior-hadoop", "j09ManifestSha256": "a" * 64,
+    "inputInventorySha256": "b" * 64,
+}
 GATE = "docs/agent-runs/phase-14/human-gate.md"
 REGISTRY = f"{ACCOUNT}.dkr.ecr.us-east-2.amazonaws.com/scholarchain-course"
 
@@ -967,6 +974,297 @@ class Phase12OpsTests(unittest.TestCase):
         self.assertIn("verify", checked)
         self.assertIn("fixture-curated", checked)
         self.assertIn(ACCOUNT, checked)
+
+    def test_spark_pipeline_binding_requires_pinned_hadoop_digests(self):
+        self.assertEqual(ops.pipeline_binding(SPARK_BINDING, COMMIT), SPARK_BINDING)
+        for changed in ({"hadoopRunId": "../other"}, {"startYear": 1989.5},
+                        {"j09ManifestSha256": "bad"}, {"endYear": 1988}):
+            with self.subTest(changed=changed), self.assertRaises(ops.OperationError):
+                ops.pipeline_binding(SPARK_BINDING | changed, COMMIT)
+
+    def test_replacing_active_emr_data_grants_requires_live_admission_fence(self):
+        target = operator()
+        prior_policy = {
+            **change("aws_iam_role_policy", ["update"], before={"role": "pipeline"}),
+            "address": "aws_iam_role_policy.pipeline_emr[0]",
+        }
+        narrowed = {
+            **change("aws_iam_policy", ["update"], before={"policy": "Hadoop grants"},
+                     after={"policy": "Spark grants"}),
+            "address": "aws_iam_policy.data_emr",
+        }
+        plan = {
+            "resource_changes": [prior_policy, narrowed],
+            "variables": {"pipeline_accepts_new_runs": {"value": False}},
+        }
+        target.tf.return_value = json.dumps(plan | {"variables": {}})
+        with self.assertRaisesRegex(ops.OperationError, "keep pipeline starts disabled"):
+            ops.inspect_plan(target, self.root / "plan", "foundation", None)
+        target.tf.reset_mock()
+        target.tf.return_value = json.dumps(plan)
+        summary, _ = ops.inspect_plan(target, self.root / "plan", "foundation", None)
+        self.assertIs(summary.get("emrDataFence"), True)
+        target.tf.return_value = json.dumps({"resource_changes": [narrowed]})
+        summary, _ = ops.inspect_plan(target, self.root / "plan", "foundation", None)
+        self.assertNotIn("emrDataFence", summary)
+
+        path = self.file("saved.tfplan", "mode transition")
+        backend = self.file("backend.hcl", "backend fixture")
+        summary = ops.change_summary(plan, "foundation") | {"emrDataFence": True}
+        receipt = {
+            "account": ACCOUNT, "region": ops.REGION, "environment": "course", "commit": COMMIT,
+            "operation": "foundation", "planSha256": ops.sha256(path),
+            "backendSha256": ops.sha256(backend), "estimatedCostUsd": "0.25",
+            "runtimeRevision": None, "imageDigest": None, "activeServices": {}, "summary": summary,
+        }
+        ops.sidecar(path).write_text(json.dumps(receipt), encoding="utf-8")
+        disabled = {
+            "stateMachineArn": MACHINE, "roleArn": ROLE, "status": "ACTIVE",
+            "revisionId": "disable-revision", "type": "STANDARD",
+            "definition": json.dumps({"StartAt": "PipelineDisabled",
+                                      "States": {"PipelineDisabled": {"Type": "Fail"}}}),
+        }
+        denial = {"Sid": "DenyHistoricalWorkflowClusterStarts", "Effect": "Deny",
+                  "Action": "elasticmapreduce:RunJobFlow", "Resource": "*"}
+        simulation = {"IsTruncated": False, "EvaluationResults": [{
+            "EvalActionName": denial["Action"], "EvalResourceName": "*", "EvalDecision": "explicitDeny",
+        }]}
+        fence = [disabled, {"PolicyDocument": {"Statement": [denial]}}, simulation]
+        for label, inventory, block in (
+            ("workflow", [{"executions": [{"stateMachineVersionArn": MACHINE + ":1"}]}],
+             "execution is still running"),
+            ("cluster", [{"executions": []}, {"Clusters": [{"Name": MACHINE.split(":")[-1] + "-old"}]}],
+             "cluster is still active"),
+            ("drained", [{"executions": []}, {"Clusters": []}], ""),
+        ):
+            with self.subTest(label=label):
+                target = operator()
+                target.tf.side_effect = [json.dumps(plan), ""]
+                target.aws.side_effect = fence + inventory
+                target.output.side_effect = [MACHINE, "course", ops.REGION]
+                output = self.root / f"{label}.json"
+                args = SimpleNamespace(plan=path, backend_config=backend, human_gate=GATE,
+                                       rollback=False, receipt=output)
+                with (patch.object(ops, "clean_commit", return_value=COMMIT),
+                      patch.object(ops, "git", return_value=gate_text(receipt["planSha256"]))):
+                    if block:
+                        with self.assertRaisesRegex(ops.NatDrainError, block):
+                            ops.deploy(args, target)
+                        self.assertEqual(target.tf.call_count, 1)
+                        self.assertEqual(ops.load_receipt(output)["status"], "DRAIN_RETRY")
+                    else:
+                        ops.deploy(args, target)
+                        self.assertEqual(target.tf.call_args_list[1].args[0], "apply")
+                        self.assertEqual(ops.load_receipt(output)["emrDataFence"]["revisionId"],
+                                         "disable-revision")
+
+    def test_spark_readback_requires_verified_graph_files_after_termination(self):
+        target = operator()
+        run_id, graph_run, cluster_id = "bounded-spark", "f" * 32, "j-FIXTURE"
+        root = f"s3://fixture-graph/pipeline-work/{run_id}/spark"
+        prefix = f"{root}/run_id={graph_run}/window=1989-2026/"
+        report = {
+            "runId": run_id, "clusterId": cluster_id, "mode": "spark-j09",
+            "releaseLabel": "emr-spark-8.2.0", "datasetSnapshot": "sample",
+            "codeVersion": COMMIT, "evidencePrefix": prefix,
+            "manifestS3Uri": prefix + "_run-manifest.json",
+            "publicationSealS3Uri": prefix + "_SUCCESS",
+            "logUri": f"s3://fixture-logs/emr/{cluster_id}/",
+        }
+        evidence = {"output": report, "stateMachineArn": MACHINE}
+        cluster = {"Cluster": {
+            "Id": cluster_id, "Name": f"scholarchain-course-{run_id}",
+            "ReleaseLabel": report["releaseLabel"], "Applications": [{"Name": "Spark"}],
+            "Tags": [{"Key": "ScholarChainWorkflow", "Value": "scholarchain-course"}],
+            "Status": {"State": "TERMINATED", "Timeline": {"EndDateTime": "2026-11-24T12:00:00Z"}},
+        }}
+        params = {
+            "publishRoot": root, "j09ManifestSha256": "a" * 64,
+            "inputInventory": "s3://fixture-curated/pipeline-work/prior-hadoop/hadoop/j09/"
+                              "_input-inventory.json",
+            "inputInventorySha256": "b" * 64, "sparkVersion": "4.1.3-amzn-0",
+            "scalaVersion": "2.13.17", "windowStartYear": "1989", "windowEndYear": "2026",
+            "exportFormatVersion": "4", "bucket": "fixture-graph",
+        }
+        vertex_file = "replay/neptune/vertices-part-00000.csv"
+        edge_file = "replay/neptune/edges-part-00000.csv"
+        metric_file = "replay/runtime-metrics/part-00000"
+        objects = {
+            "_run-manifest.json": json.dumps({
+                "recordType": "RunManifest", "schemaVersion": 1,
+                "runId": f"run:{graph_run}", "codeVersion": COMMIT, "parameters": params,
+                "inputSnapshotIds": ["snapshot:dblp:sample"],
+                "inputRunIds": [SPARK_BINDING["hadoopJ09RunId"]],
+            }).encode(),
+            "_counters.json": b'{"integrity-violations":0,"runtime-metrics":2,"nodes":2,"edges":1,'
+                              b'"coauthor-edges":1,"researcher-metrics":2,"load-manifests":2}',
+            vertex_file: b"", edge_file: b"", "replay/neptune-files.ndjson": b"",
+            metric_file: b"{}\n" * 2, "_load-manifests.ndjson": b"",
+        }
+        def seal():
+            index = b"".join(
+                (json.dumps({"path": name, "sha256": hashlib.sha256(content).hexdigest()})
+                 + "\n").encode()
+                for name, content in objects.items()
+                if name not in {"_publication-index.ndjson", "_SUCCESS"}
+            )
+            objects["_publication-index.ndjson"] = index
+            objects["_SUCCESS"] = f"sha256:{hashlib.sha256(index).hexdigest()}\n".encode()
+
+        seal()
+
+        def aws(service, operation, *flags, **options):
+            if service == "emr":
+                return cluster
+            key = flags[flags.index("--key") + 1]
+            relative = prefix.split("/", 3)[-1]
+            self.assertTrue(key.startswith(relative))
+            content = objects[key.removeprefix(relative)]
+            etag = '"' + hashlib.md5(content).hexdigest() + '"'
+            if operation == "get-object":
+                self.assertIn(etag, flags)
+                Path(flags[-1]).write_bytes(content)
+            return {"ContentLength": len(content), "ETag": etag}
+
+        target.aws.side_effect = aws
+        with self.assertRaisesRegex(ops.OperationError, "Spark load manifest|Spark graph"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+
+        run = f"run:{graph_run}"
+        first, second = [f"researcher:sc1:{value:032x}" for value in (1, 2)]
+        coauthor = "coauthor:" + "2" * 32
+        edge = "edge:" + "3" * 32
+        work = "work:dblp:conf/fixture"
+        prov = ("policyVersion", "promptVersion", "runId", "snapshotId",
+                "sourceRecordIds", "sourceType")
+
+        def csv_bytes(header, rows):
+            content = ops.StringIO()
+            writer = ops.csv.writer(content)
+            writer.writerow(header)
+            writer.writerows(rows)
+            return content.getvalue().encode()
+
+        def vertices(*rows):
+            fields = (*prov, "displayName", "identityStatus", "year", "graphRunId")
+            return csv_bytes(
+                ("~id", "~label", *(key + ":String(single)" for key in fields)),
+                [(node, label, "temporal-coauthorship-v1", "", run, "", '["source-fixture"]',
+                  "SCHOLARCHAIN", name, "", "", run) for node, label, name in rows],
+            )
+
+        def edge_contents(endpoint=second, weight="1.5", publications="1"):
+            return csv_bytes(
+                ("~id", "~label", "~from", "~to", *(key + ":String" for key in prov),
+                 "coauthorEdgeId:String", "firstCollaborationYear:Int", "influenceWeight:String",
+                 "jointPublicationCount:Long", "lastCollaborationYear:Int", "matchConfidence:String",
+                 "mentionId:String", "position:String", "windowEndYear:Int", "windowStartYear:Int"),
+                [(edge, "COAUTHORED_WITH", first, endpoint, "temporal-coauthorship-v1", "", run, "",
+                  json.dumps([coauthor]), "SCHOLARCHAIN", coauthor, 2024, weight, publications, 2024,
+                  "", "", "", 2026, 1989)],
+            )
+
+        objects[vertex_file] = vertices((first, "Researcher", "Ada"), (second, "Researcher", "Grace"),
+                                        (work, "Work", "A collaboration"))
+        objects[edge_file] = edge_contents()
+        counters = json.loads(objects["_counters.json"]) | {"nodes": 3}
+        objects["_counters.json"] = json.dumps(counters).encode()
+
+        def ndjson(rows):
+            return "".join(json.dumps(row) + "\n" for row in rows).encode()
+
+        def hash_content(name):
+            return "sha256:" + hashlib.sha256(objects[name]).hexdigest()
+
+        metrics = [{
+            "recordType": "ResearcherMetrics", "schemaVersion": 1, "researcherId": researcher,
+            "windowStartYear": 1989, "windowEndYear": 2026, "publicationCount": 1,
+            "distinctCoauthorCount": 1, "totalCoauthorOccurrences": 1, "averageCoauthorsPerPaper": 1,
+            "maximumCoauthorsOnOnePaper": 1, "maximumTeamWorkIds": [work], "weightedDegree": 1.5,
+            "componentId": first, "componentSize": 2, "communityId": "community:fixture",
+            "bridgeScore": 0.0, "coreness": 1, "provenance": {
+                "runId": run, "policyVersion": "researcher-graph-analytics-v1",
+                "sourceType": "SCHOLARCHAIN", "sourceRecordIds": [researcher, work],
+                "snapshotId": None, "promptVersion": None,
+            },
+        } for researcher in (first, second)]
+        objects[metric_file] = ndjson(metrics)
+        neptune_index = "replay/neptune-files.ndjson"
+        load = {"recordType": "LoadManifest", "schemaVersion": 1, "runId": run,
+                "provenance": {"runId": run}}
+        sources = [SPARK_BINDING["hadoopJ09RunId"]]
+
+        def load_metrics(metric_count=2, graph_count=4):
+            objects[neptune_index] = ndjson({"artifactUri": prefix + name,
+                                             "contentHash": hash_content(name)}
+                                            for name in (vertex_file, edge_file))
+            neptune_load = load | {
+                "destination": "NEPTUNE", "artifactUri": prefix + "replay/neptune/",
+                "contentHash": hash_content(neptune_index), "recordCount": graph_count,
+                "sourcePointers": [prefix + neptune_index, *sources],
+            }
+            metric_load = load | {"destination": "S3", "artifactUri": prefix + metric_file,
+                                  "contentHash": hash_content(metric_file), "recordCount": metric_count,
+                                  "sourcePointers": sources}
+            objects["_load-manifests.ndjson"] = ndjson([metric_load, neptune_load])
+            seal()
+
+        load_metrics()
+        ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        self.assertEqual(evidence["sparkReadback"]["coauthorEdges"], 1)
+        self.assertEqual(evidence["sparkReadback"]["runtimeMetricShards"], 1)
+        self.assertEqual(evidence["clusterTermination"]["state"], "TERMINATED")
+        original = objects[edge_file]
+        objects[edge_file] = b"changed content"
+        with self.assertRaisesRegex(ops.OperationError, "Spark publication checksum mismatch"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        objects[edge_file] = original
+        objects[metric_file] = objects[metric_file].splitlines(keepends=True)[0]
+        load_metrics()
+        with self.assertRaisesRegex(ops.OperationError, "Spark runtime metric shard count differs"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+
+        for corrupt_metrics in ({"weightedDegree": float("nan")}, {"distinctCoauthorCount": 0},
+                                {"maximumTeamWorkIds": ["work:dblp:missing"]},
+                                {"maximumTeamWorkIds": []}, {"maximumTeamWorkIds": [work, work]},
+                                {"provenance": metrics[0]["provenance"]
+                                 | {"sourceRecordIds": [first]}},
+                                {"publicationCount": 2**63}):
+            objects[metric_file] = ndjson([metrics[0] | corrupt_metrics, metrics[1]])
+            load_metrics()
+            with self.subTest(metric=corrupt_metrics), self.assertRaisesRegex(
+                    ops.OperationError, "Spark runtime metric"):
+                ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        missing = metrics[0].copy()
+        del missing["totalCoauthorOccurrences"]
+        objects[metric_file] = ndjson([missing, metrics[1]])
+        load_metrics()
+        with self.assertRaisesRegex(ops.OperationError, "Spark runtime metric"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        objects[metric_file] = ndjson(metrics)
+        for bad_edge in (edge_contents(endpoint=first), edge_contents(weight="NaN"),
+                         edge_contents(publications=""), edge_contents(publications=str(2**63))):
+            objects[edge_file] = bad_edge
+            load_metrics()
+            with self.assertRaisesRegex(ops.OperationError, "Spark graph collaboration"):
+                ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        objects[edge_file] = edge_contents(publications=str(2**63 - 1))
+        load_metrics()
+        ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        load_metrics(metric_count=2**63)
+        with self.assertRaisesRegex(ops.OperationError, "invalid Spark load manifest identity"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+
+        objects["_counters.json"] = json.dumps(counters | {
+            "nodes": 1, "runtime-metrics": 1, "researcher-metrics": 1,
+        }).encode()
+        objects[vertex_file] = vertices((first, "Researcher", "Ada"))
+        objects[edge_file] = edge_contents(endpoint=first, weight="", publications="")
+        objects[metric_file] = ndjson([{"recordType": "ResearcherMetrics", "schemaVersion": 1,
+                                       "researcherId": first, "distinctCoauthorCount": 0}])
+        load_metrics(metric_count=1, graph_count=2)
+        with self.assertRaisesRegex(ops.OperationError, "Spark graph collaboration"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
 
     def test_graph_pipeline_refuses_mode_downgrade(self):
         target = operator()

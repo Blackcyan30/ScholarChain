@@ -3,10 +3,10 @@ variable "bounded_pipeline" {
   type = object({
     mode            = optional(string, "legacy")
     revision        = string
-    source_key      = string
-    source_etag     = string
+    source_key      = optional(string)
+    source_etag     = optional(string)
     snapshot_label  = string
-    hadoop_jar      = string
+    hadoop_jar      = optional(string)
     ebs_kms_key_arn = string
     bootstrap       = optional(string)
     hadoop_graph = optional(object({
@@ -16,9 +16,15 @@ variable "bounded_pipeline" {
       ops_checksum_sha256       = string
     }))
     spark = optional(object({
-      jar        = string
-      main_class = string
-      arguments  = list(string)
+      jar                      = string
+      jar_checksum_sha256      = string
+      hadoop_run_id            = string
+      hadoop_j09_run_id        = string
+      publication_index_sha256 = string
+      j09_manifest_sha256      = string
+      input_inventory_sha256   = string
+      start_year               = number
+      end_year                 = number
     }))
   })
   default = null
@@ -26,30 +32,49 @@ variable "bounded_pipeline" {
   validation {
     condition = var.bounded_pipeline == null ? true : (
       can(regex("^[a-f0-9]{40}$", var.bounded_pipeline.revision)) &&
-      can(regex("^bounded/dblp/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+[.]xml$", var.bounded_pipeline.source_key)) &&
-      can(regex("^[a-f0-9]{32}(-[1-9][0-9]*)?$", var.bounded_pipeline.source_etag)) &&
       can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$", var.bounded_pipeline.snapshot_label)) &&
-      can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]jar$", var.bounded_pipeline.hadoop_jar)) &&
       can(regex("^arn:aws:kms:${var.region}:${var.aws_account_id}:key/[a-f0-9-]{36}$", var.bounded_pipeline.ebs_kms_key_arn)) &&
       (var.bounded_pipeline.bootstrap == null || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]sh$", var.bounded_pipeline.bootstrap)))
     )
-    error_message = "Pin the approved small DBLP XML object, ETag, released JAR, revision and regional EBS key."
-  }
-
-  validation {
-    condition = try(var.bounded_pipeline.spark, null) == null ? true : (
-      can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]jar$", var.bounded_pipeline.spark.jar)) &&
-      can(regex("^scholarchain[.]spark[.][A-Za-z0-9_.]+$", var.bounded_pipeline.spark.main_class)) &&
-      length(var.bounded_pipeline.spark.arguments) <= 24 && alltrue([
-        for argument in var.bounded_pipeline.spark.arguments : length(argument) <= 512 && can(regex("^[[:print:]]+$", argument))
-      ])
-    )
-    error_message = "The optional Spark entry point must be an approved ScholarChain job with bounded arguments."
+    error_message = "Pin the approved revision, snapshot label and regional EBS key."
   }
 
   validation {
     condition = var.bounded_pipeline == null ? true : (
-      var.bounded_pipeline.mode == "legacy" ? var.bounded_pipeline.hadoop_graph == null :
+      var.bounded_pipeline.mode == "spark-j09" ? try(
+        var.bounded_pipeline.source_key == null && var.bounded_pipeline.source_etag == null &&
+        var.bounded_pipeline.hadoop_jar == null && var.bounded_pipeline.hadoop_graph == null &&
+        var.bounded_pipeline.bootstrap == null &&
+        can(regex("^sparkAnalytics-[A-Za-z0-9._-]{1,68}[.]jar$", var.bounded_pipeline.spark.jar)) &&
+        can(regex("^[A-Za-z0-9+/]{43}=$", var.bounded_pipeline.spark.jar_checksum_sha256)) &&
+        can(regex("^[a-z0-9][a-z0-9-]{0,47}$", var.bounded_pipeline.spark.hadoop_run_id)) &&
+        can(regex("^run:[a-f0-9]{32}$", var.bounded_pipeline.spark.hadoop_j09_run_id)) &&
+        alltrue([
+          for digest in [
+            var.bounded_pipeline.spark.publication_index_sha256,
+            var.bounded_pipeline.spark.j09_manifest_sha256,
+            var.bounded_pipeline.spark.input_inventory_sha256,
+          ] : can(regex("^[a-f0-9]{64}$", digest))
+        ]) &&
+        var.bounded_pipeline.spark.start_year == floor(var.bounded_pipeline.spark.start_year) &&
+        var.bounded_pipeline.spark.end_year == floor(var.bounded_pipeline.spark.end_year) &&
+        var.bounded_pipeline.spark.start_year >= 1000 &&
+        var.bounded_pipeline.spark.end_year <= 3000 &&
+        var.bounded_pipeline.spark.start_year <= var.bounded_pipeline.spark.end_year,
+        false
+        ) : (
+        var.bounded_pipeline.spark == null &&
+        can(regex("^bounded/dblp/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+[.]xml$", var.bounded_pipeline.source_key)) &&
+        can(regex("^[a-f0-9]{32}(-[1-9][0-9]*)?$", var.bounded_pipeline.source_etag)) &&
+        can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]jar$", var.bounded_pipeline.hadoop_jar))
+      )
+    )
+    error_message = "Use a pinned Spark assembly and sealed Hadoop J09 closure in spark-j09 mode, or configure only approved Hadoop inputs."
+  }
+
+  validation {
+    condition = var.bounded_pipeline == null ? true : (
+      contains(["legacy", "spark-j09"], var.bounded_pipeline.mode) ? var.bounded_pipeline.hadoop_graph == null :
       var.bounded_pipeline.mode == "hadoop-j09" && try(
         var.bounded_pipeline.spark == null && var.bounded_pipeline.bootstrap == null &&
         var.bounded_pipeline.hadoop_graph.source_sha256 == local.pipeline_sample_sha256 &&
@@ -60,7 +85,7 @@ variable "bounded_pipeline" {
         false
       )
     )
-    error_message = "Use legacy mode or pin the tracked DBLP sample, Hadoop JAR and both checked-in Python files in hadoop-j09 mode without Spark or a bootstrap."
+    error_message = "Use legacy or spark-j09 mode, or pin the tracked sample, JAR and both checked-in Python files in hadoop-j09 mode."
   }
 }
 
@@ -71,8 +96,12 @@ locals {
   pipeline_log_uri       = "s3://${aws_s3_bucket.lake["log"].bucket}/emr/"
   pipeline_work_uri      = "s3://${aws_s3_bucket.lake["curated"].bucket}/${local.emr_pipeline_work_prefix}/"
   pipeline_artifacts     = local.pipeline_on ? "releases/${var.bounded_pipeline.revision}" : null
-  pipeline_hadoop        = local.pipeline_on ? "${local.pipeline_artifacts}/jobs/${var.bounded_pipeline.hadoop_jar}" : null
-  pipeline_spark         = try(var.bounded_pipeline.spark, null)
+  pipeline_hadoop        = local.pipeline_on && !local.pipeline_spark_stage ? "${local.pipeline_artifacts}/jobs/${var.bounded_pipeline.hadoop_jar}" : null
+  pipeline_spark_stage   = try(var.bounded_pipeline.mode == "spark-j09", false)
+  pipeline_release_label = local.pipeline_spark_stage ? "emr-spark-8.2.0" : "emr-7.14.0"
+  pipeline_spark         = local.pipeline_spark_stage ? var.bounded_pipeline.spark : null
+  pipeline_spark_jar     = local.pipeline_spark_stage ? "${local.pipeline_artifacts}/jobs/${local.pipeline_spark.jar}" : null
+  pipeline_spark_input   = local.pipeline_spark_stage ? "${local.emr_pipeline_work_prefix}/${local.pipeline_spark.hadoop_run_id}/hadoop/" : null
   pipeline_four_stage    = try(var.bounded_pipeline.mode == "hadoop-j09", false)
   pipeline_script_dir    = "${path.module}/../../../../scripts/lib"
   pipeline_sample_path   = "${local.pipeline_script_dir}/../../datasets/samples/dblp/dblp-sample.xml"

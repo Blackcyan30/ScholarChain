@@ -98,7 +98,44 @@ resource "aws_iam_policy" "data_emr" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = jsondecode(local.pipeline_four_stage ? jsonencode([
+    Statement = jsondecode(local.pipeline_spark_stage ? jsonencode([
+      {
+        Sid    = "ReadVerifiedSparkInputsAndOutputs"
+        Effect = "Allow"
+        Action = "s3:GetObject"
+        Resource = [
+          "${aws_s3_bucket.lake["artifact"].arn}/${local.pipeline_spark_jar}",
+          "${aws_s3_bucket.lake["curated"].arn}/${local.pipeline_spark_input}j09/*",
+          local.emr_spark_proof_arn,
+        ]
+      },
+      {
+        Sid      = "LocateSparkBuckets"
+        Effect   = "Allow"
+        Action   = "s3:GetBucketLocation"
+        Resource = [for zone in ["artifact", "curated", "graph", "log"] : aws_s3_bucket.lake[zone].arn]
+      },
+      {
+        # S3A probes implicit input directories and new output with HEAD.
+        # S3 requires bucket list permission to report a missing marker as 404.
+        Sid      = "ProbeAbsentSparkDirectoryKeys"
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = [for zone in ["curated", "graph"] : aws_s3_bucket.lake[zone].arn]
+      },
+      {
+        Sid      = "WriteSparkOutputAndLogs"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+        Resource = [local.emr_spark_proof_arn, local.emr_log_object_arn]
+      },
+      {
+        Sid      = "ListPendingSparkUploads"
+        Effect   = "Allow"
+        Action   = "s3:ListBucketMultipartUploads"
+        Resource = [for zone in ["graph", "log"] : aws_s3_bucket.lake[zone].arn]
+      },
+      ]) : local.pipeline_four_stage ? jsonencode([
       {
         Sid    = "ReadOnlyApprovedHadoopInputsAndRun"
         Effect = "Allow"

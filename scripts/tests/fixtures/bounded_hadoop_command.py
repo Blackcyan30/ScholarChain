@@ -18,7 +18,7 @@ def hadoop(args):
     _, action, *params = args
     assert args[0] == "fs"
     uri = urlsplit(params[-1] if action == "-stat" else params[0])
-    assert uri.scheme == "hdfs" and not uri.netloc
+    assert uri.scheme == "hdfs" and uri.netloc in ("", "fixture-hdfs")
     source = ROOT / "hdfs" / uri.path.lstrip("/")
     if action == "-stat":
         assert params[0] == "%b"

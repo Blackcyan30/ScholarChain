@@ -33,9 +33,11 @@ locals {
   data_deletion_protection = !(var.ephemeral && var.course_cleanup_enabled)
   neptune_endpoint         = one(aws_neptune_cluster.graph[*].endpoint)
 
+  emr_spark_proof_arn = "${aws_s3_bucket.lake["graph"].arn}/${local.emr_pipeline_work_prefix}/*/spark/*"
   pipeline_immutable_objects = {
     raw     = ["${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*"]
     curated = local.emr_hadoop_proof_arns
+    graph   = [local.emr_spark_proof_arn]
     artifact = [
       "${aws_s3_bucket.lake["artifact"].arn}/releases/*/jobs/*",
       "${aws_s3_bucket.lake["artifact"].arn}/releases/*/bootstrap/*",
@@ -156,7 +158,7 @@ resource "aws_s3_bucket_policy" "lake_tls" {
         Principal = "*"
         Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
         Resource  = arns
-    } if length(arns) > 0 && (local.data_deletion_protection || each.key == "curated")])
+    } if length(arns) > 0 && (local.data_deletion_protection || contains(["curated", "graph"], each.key))])
   })
 
   depends_on = [aws_s3_bucket_public_access_block.lake, aws_s3_bucket_versioning.lake]

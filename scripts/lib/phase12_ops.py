@@ -3,10 +3,12 @@
 import argparse
 import base64
 from contextlib import contextmanager
+import csv
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import fcntl
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -40,6 +42,7 @@ TERMINAL_EXECUTION_EVENTS = {
     "SUCCEEDED": "ExecutionSucceeded", "FAILED": "ExecutionFailed",
     "ABORTED": "ExecutionAborted", "TIMED_OUT": "ExecutionTimedOut",
 }
+PIPELINE_RELEASES = {"hadoop-j09": "emr-7.14.0", "spark-j09": "emr-spark-8.2.0"}
 ECS_TYPES = {"aws_ecs_task_definition", "aws_ecs_service"}
 STATEFUL = {
     "aws_s3_bucket", "aws_s3vectors_vector_bucket", "aws_s3vectors_index",
@@ -262,11 +265,14 @@ def approved_drain_run(args, target, commit, fields):
             "NAT-off gate must identify the approved numeric workflow version")
     execution = base.replace(":stateMachine:", ":execution:") + ":" + run
     workflow = base.rsplit(":", 1)[-1]
+    reconciliation = recorded.get("clusterReconciliation")
+    release_label = reconciliation.get("releaseLabel") if isinstance(reconciliation, dict) else None
+    require(release_label in PIPELINE_RELEASES.values(), "invalid drain cluster release")
     expected = {
         "account": target.account, "environment": target.environment, "region": REGION,
         "commit": commit, "runId": run, "executionArn": execution, "stateMachineVersionArn": version,
         "clusterReconciliation": {"clusterName": f"{workflow}-{run}", "workflowTag": workflow,
-                                  "releaseLabel": "emr-7.14.0"},
+                                  "releaseLabel": release_label},
     }
     require(all(recorded.get(key) == value for key, value in expected.items()),
             "NAT-off receipt differs from the approved course run identity")
@@ -494,6 +500,14 @@ def planned_pipeline_workflow(document, target):
 def inspect_plan(target, path, operation, digest):
     document = parse_json(target.tf("show", "-json", str(path)), "saved Terraform plan")
     summary = change_summary(document, operation)
+    changes = {item["address"]: item["change"] for item in document.get("resource_changes", [])}
+    shared_data = changes.get("aws_iam_policy.data_emr", {})
+    prior_pipeline_role = changes.get("aws_iam_role_policy.pipeline_emr[0]", {})
+    variables = document.get("variables", {})
+    if shared_data.get("actions") == ["update"] and prior_pipeline_role.get("before") is not None:
+        require(variables.get("pipeline_accepts_new_runs", {}).get("value") is False,
+                "keep pipeline starts disabled while updating shared EMR data grants")
+        summary["emrDataFence"] = True
     active = planned_services(document)
     if operation in {"release", "rollback"}:
         require(active and sum(active.values()) <= 4, "release requires one to four planned tasks")
@@ -504,17 +518,16 @@ def inspect_plan(target, path, operation, digest):
         )
     else:
         require(not active, f"{operation} plans require zero active runtime tasks")
-    variables = document.get("variables", {})
     if operation == "nat-off":
         def setting(name):
             return variables.get(name, {}).get("value")
 
         pipeline_config = setting("bounded_pipeline")
-        require(isinstance(pipeline_config, dict) and pipeline_config.get("mode") == "hadoop-j09"
+        require(isinstance(pipeline_config, dict) and pipeline_config.get("mode") in PIPELINE_RELEASES
                 and setting("pipeline_accepts_new_runs") is False
                 and setting("enable_private_egress") is False
                 and setting("course_cleanup_enabled") is False,
-                "NAT-off requires retained inert Hadoop configuration and cleanup disabled")
+                "NAT-off requires retained inert bounded configuration and cleanup disabled")
     if (variables.get("bounded_pipeline", {}).get("value") is not None
             and variables.get("pipeline_accepts_new_runs", {}).get("value", True)
             and not variables.get("course_cleanup_enabled", {}).get("value", False)):
@@ -659,6 +672,14 @@ def deploy(args, target):
     if runtime:
         evidence["runtimeStopAt"] = summary["runtimeStopAt"]
     try:
+        if summary.get("emrDataFence"):
+            try:
+                base = pipeline_machine_arn(target, target.output("pipeline_state_machine_arn"))
+                evidence["emrDataFence"] = nat_drain_observation(target, base)
+            except OperationError as error:
+                evidence["status"] = getattr(error, "status", "DRAIN_UNKNOWN")
+                evidence["emrDataFenceError"] = str(error)
+                raise
         if nat_off:
             try:
                 evidence["natDrain"] = verify_nat_drain(target, receipt["drainRun"])
@@ -814,10 +835,15 @@ def pipeline_evidence(raw, run_id):
 def pipeline_binding(binding, commit):
     if binding is None:
         return binding
-    require(isinstance(binding, dict) and binding.keys() == {
-        "mode", "revision", "snapshotLabel", "curatedBucket", "logBucket",
-    }, "invalid Terraform pipeline run binding")
-    require(binding["mode"] == "hadoop-j09" and binding["revision"] == commit,
+    base_fields = {"mode", "revision", "snapshotLabel", "curatedBucket", "logBucket"}
+    spark_fields = {"graphBucket", "hadoopRunId", "hadoopJ09RunId", "j09ManifestSha256", "inputInventorySha256",
+                    "startYear", "endYear"}
+    require(isinstance(binding, dict) and isinstance(binding.get("mode"), str),
+            "invalid Terraform pipeline run binding")
+    spark = binding["mode"] == "spark-j09"
+    require(binding.keys() == (base_fields | spark_fields if spark else base_fields),
+            "invalid Terraform pipeline run binding")
+    require(binding["mode"] in PIPELINE_RELEASES and binding["revision"] == commit,
             "pipeline run binding does not match the approved mode and revision")
     fields = (
         ("snapshotLabel", r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),
@@ -826,6 +852,17 @@ def pipeline_binding(binding, commit):
     )
     require(all(isinstance(binding[key], str) and re.fullmatch(pattern, binding[key])
                 for key, pattern in fields), "invalid Terraform pipeline binding fields")
+    if spark:
+        require(all(isinstance(binding[key], str) and re.fullmatch(pattern, binding[key])
+                    for key, pattern in (("graphBucket", fields[1][1]),
+                                         ("hadoopRunId", RUN_ID),
+                                         ("hadoopJ09RunId", r"run:[0-9a-f]{32}"),
+                                         ("j09ManifestSha256", HEX_SHA),
+                                         ("inputInventorySha256", HEX_SHA))) and
+                binding["graphBucket"] != binding["curatedBucket"] and
+                type(binding["startYear"]) is int and type(binding["endYear"]) is int and
+                1000 <= binding["startYear"] <= binding["endYear"] <= 3000,
+                "invalid pinned Spark handoff in Terraform pipeline binding")
     return binding
 
 
@@ -1018,8 +1055,9 @@ def verify_drain_run(target, run):
         raise NatDrainError("DRAIN_UNKNOWN", "matching cluster ID differs from the signed receipt")
     if status == "SUCCEEDED":
         output = pipeline_evidence(execution.get("output"), name)
-        if output["clusterId"] != cluster_id or output.get("mode") != "hadoop-j09":
-            raise NatDrainError("DRAIN_UNKNOWN", "successful execution lacks matching Hadoop cluster lineage")
+        if (output["clusterId"] != cluster_id or
+                PIPELINE_RELEASES.get(output.get("mode")) != run["clusterReconciliation"]["releaseLabel"]):
+            raise NatDrainError("DRAIN_UNKNOWN", "successful execution lacks matching cluster lineage")
     if cluster_id is not None:
         cluster = target.aws("emr", "describe-cluster", "--cluster-id", cluster_id).get("Cluster", {})
         scope = run["clusterReconciliation"]
@@ -1098,19 +1136,7 @@ def verify_hadoop_execution(target, binding, evidence, deadline):
     require(all(report.get(key) == value for key, value in expected.items()),
             "workflow result differs from approved mode, revision or publication scope")
 
-    workflow = evidence["stateMachineArn"].rsplit(":", 1)[-1]
-    cluster = target.aws("emr", "describe-cluster", "--cluster-id", cluster_id).get("Cluster", {})
-    status = cluster.get("Status", {})
-    ended_at = status.get("Timeline", {}).get("EndDateTime")
-    require(cluster.get("Id") == cluster_id and cluster.get("Name") == f"{workflow}-{run_id}"
-            and cluster.get("ReleaseLabel") == expected["releaseLabel"]
-            and [app.get("Name") for app in cluster.get("Applications", [])] == ["Hadoop"]
-            and {"Key": "ScholarChainWorkflow", "Value": workflow} in cluster.get("Tags", [])
-            and status.get("State") == "TERMINATED",
-            "approved Hadoop cluster termination was not confirmed")
-    evidence["clusterTermination"] = {"clusterId": cluster_id, "state": "TERMINATED",
-                                      "endedAt": emr_end_time(ended_at),
-                                      "releaseLabel": expected["releaseLabel"]}
+    verify_pipeline_cluster(target, evidence, "Hadoop", expected["releaseLabel"])
 
     remaining = int(deadline - time.monotonic())
     require(remaining > 0, "pipeline deadline reached before Hadoop readback")
@@ -1141,6 +1167,377 @@ def verify_hadoop_execution(target, binding, evidence, deadline):
             all(isinstance(run, str) and re.fullmatch(r"run:[0-9a-f]{32}", run) for run in stages) and
             len(set(stages)) == 4, "missing or invalid Hadoop v1 handoff proof")
     evidence["hadoopReadback"] = readback
+
+
+def verify_pipeline_cluster(target, evidence, application, release):
+    report = evidence["output"]
+    run_id, cluster_id = report["runId"], report["clusterId"]
+    workflow = evidence["stateMachineArn"].rsplit(":", 1)[-1]
+    cluster = target.aws("emr", "describe-cluster", "--cluster-id", cluster_id).get("Cluster", {})
+    status = cluster.get("Status", {})
+    require(cluster.get("Id") == cluster_id and cluster.get("Name") == f"{workflow}-{run_id}"
+            and cluster.get("ReleaseLabel") == release
+            and [app.get("Name") for app in cluster.get("Applications", [])] == [application]
+            and {"Key": "ScholarChainWorkflow", "Value": workflow} in cluster.get("Tags", [])
+            and status.get("State") == "TERMINATED",
+            f"approved {application} cluster termination was not confirmed")
+    ended_at = emr_end_time(status.get("Timeline", {}).get("EndDateTime"))
+    evidence["clusterTermination"] = {"clusterId": cluster_id, "state": "TERMINATED",
+                                      "endedAt": ended_at, "releaseLabel": release}
+
+
+def spark_rows(content, label):
+    for line in content.splitlines():
+        row = parse_json(line.decode("utf-8"), label)
+        require(isinstance(row, dict), f"invalid {label} row")
+        yield row
+
+
+SPARK_GRAPH_NODE_KINDS = {
+    "Researcher": "researcher", "AuthorMention": "mention", "Work": "work",
+    "Venue": "venue", "Institution": "institution", "Topic": "topic",
+    "TextChunk": "chunk", "DatasetSnapshot": "snapshot",
+}
+SPARK_GRAPH_ENDPOINTS = {
+    "AUTHORED": ({"Researcher"}, {"Work"}),
+    "RESOLVES_TO": ({"AuthorMention"}, {"Researcher"}),
+    "COAUTHORED_WITH": ({"Researcher"}, {"Researcher"}),
+    "PUBLISHED_IN": ({"Work"}, {"Venue"}),
+    "AFFILIATED_WITH": ({"Researcher", "AuthorMention"}, {"Institution"}),
+    "HAS_TOPIC": ({"Work", "Researcher"}, {"Topic"}),
+    "DERIVED_FROM": (SPARK_GRAPH_NODE_KINDS, SPARK_GRAPH_NODE_KINDS),
+    "SUPPORTED_BY": (SPARK_GRAPH_NODE_KINDS, SPARK_GRAPH_NODE_KINDS),
+}
+SPARK_SOURCE_TYPES = {"DBLP", "OPENALEX", "ORCID", "CROSSREF", "SEMANTIC_SCHOLAR",
+                      "ARXIV", "SCHOLARCHAIN"}
+MAX_SIGNED_LONG = 2**63 - 1
+
+
+def spark_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def spark_sources(value):
+    return isinstance(value, list) and bool(value) and all(map(spark_text, value))
+
+
+def spark_nonnegative(value):
+    return type(value) in (int, float) and value >= 0 and Decimal(str(value)).is_finite()
+
+
+def spark_long_count(value):
+    return type(value) is int and 0 <= value <= MAX_SIGNED_LONG
+
+
+def verify_spark_csv(content, name, run_id, window, vertices, edges):
+    vertex = name.startswith("replay/neptune/vertices-part-")
+    provenance = ("policyVersion", "promptVersion", "runId", "snapshotId",
+                  "sourceRecordIds", "sourceType")
+    edge_fields = {"coauthorEdgeId": "String", "firstCollaborationYear": "Int",
+                   "influenceWeight": "String", "jointPublicationCount": "Long",
+                   "lastCollaborationYear": "Int", "matchConfidence": "String",
+                   "mentionId": "String", "position": "String", "windowEndYear": "Int",
+                   "windowStartYear": "Int"}
+    fields = {"~id", "~label"}
+    if vertex:
+        fields.update(f"{key}:String(single)" for key in (*provenance, "displayName",
+                                                          "identityStatus", "year", "graphRunId"))
+    else:
+        fields.update(("~from", "~to"))
+        fields.update(f"{key}:String" for key in provenance)
+        fields.update(f"{key}:{kind}" for key, kind in edge_fields.items())
+    reader = csv.DictReader(StringIO(content.decode("utf-8")), strict=True)
+    header = reader.fieldnames or []
+    require(len(header) == len(fields) and set(header) == fields,
+            f"Spark graph CSV lacks its required header: {name}")
+    target = vertices if vertex else edges
+    suffix = ":String(single)" if vertex else ":String"
+    run_column = "graphRunId:String(single)" if vertex else "runId:String"
+    for row in reader:
+        require(None not in row and all(value is not None for value in row.values()),
+                f"invalid Spark graph CSV row: {name}")
+        identifier, label = row["~id"], row["~label"]
+        sources = parse_json(row["sourceRecordIds" + suffix], "Spark graph CSV provenance")
+        require(identifier and identifier not in target and row[run_column] == run_id
+                and re.fullmatch(r"run:[0-9a-f]{32}", row["runId" + suffix])
+                and row["sourceType" + suffix] in SPARK_SOURCE_TYPES and spark_sources(sources),
+                f"invalid or duplicate Spark graph identity: {name}")
+        if vertex:
+            require(label in SPARK_GRAPH_NODE_KINDS
+                    and identifier.startswith(SPARK_GRAPH_NODE_KINDS[label] + ":")
+                    and spark_text(row["displayName:String(single)"]),
+                    f"invalid Spark graph vertex: {name}")
+            target[identifier] = label
+        else:
+            require(re.fullmatch(r"edge:[0-9a-f]{32}", identifier) and label in SPARK_GRAPH_ENDPOINTS,
+                    f"invalid Spark graph edge: {name}")
+            endpoints = row["~from"], row["~to"]
+            if label == "COAUTHORED_WITH":
+                first = row["firstCollaborationYear:Int"]
+                last = row["lastCollaborationYear:Int"]
+                coauthor = row["coauthorEdgeId:String"]
+                count = row["jointPublicationCount:Long"]
+                require(endpoints[0] < endpoints[1] and re.fullmatch(r"coauthor:[0-9a-f]{32}", coauthor)
+                        and coauthor in sources and re.fullmatch(r"[1-9][0-9]{0,18}", count)
+                        and spark_long_count(int(count))
+                        and row["windowStartYear:Int"] == str(window[0])
+                        and row["windowEndYear:Int"] == str(window[1])
+                        and re.fullmatch(r"[0-9]{4}", first) and re.fullmatch(r"[0-9]{4}", last)
+                        and window[0] <= int(first) <= int(last) <= window[1]
+                        and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", row["influenceWeight:String"])
+                        and Decimal(row["influenceWeight:String"]) > 0,
+                        f"invalid Spark graph collaboration: {name}")
+            elif label == "AUTHORED":
+                require(row["mentionId:String"].startswith("mention:")
+                        and re.fullmatch(r"[0-9]+", row["position:String"])
+                        and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?(?:[Ee][-+]?[0-9]+)?",
+                                         row["matchConfidence:String"])
+                        and Decimal(row["matchConfidence:String"]) <= 1,
+                        f"invalid Spark graph authorship: {name}")
+            target[identifier] = (label, endpoints)
+
+
+def verify_spark_metric(row, run_id, window, vertices, degree):
+    integers = ("publicationCount", "distinctCoauthorCount", "totalCoauthorOccurrences",
+                "maximumCoauthorsOnOnePaper", "componentSize")
+    numbers = ("averageCoauthorsPerPaper", "weightedDegree")
+    fields = {"recordType", "schemaVersion", "researcherId", "maximumTeamWorkIds",
+              "componentId", "communityId", "bridgeScore", "coreness",
+              "windowStartYear", "windowEndYear", "provenance", *integers, *numbers}
+    sources = row.get("provenance")
+    work_ids = row.get("maximumTeamWorkIds")
+    require(row.keys() == fields and row["recordType"] == "ResearcherMetrics"
+            and type(row["schemaVersion"]) is int and row["schemaVersion"] == 1
+            and all(spark_long_count(row[field]) for field in integers)
+            and all(spark_nonnegative(row[field]) for field in numbers)
+            and type(row["windowStartYear"]) is int and type(row["windowEndYear"]) is int
+            and (row["windowStartYear"], row["windowEndYear"]) == window
+            and row["publicationCount"] > 0 and row["componentSize"] > 0
+            and row["distinctCoauthorCount"] == degree
+            and row["totalCoauthorOccurrences"] >= max(degree, row["maximumCoauthorsOnOnePaper"])
+            and spark_text(row["componentId"])
+            and (row["communityId"] is None or spark_text(row["communityId"]))
+            and (row["bridgeScore"] is None or spark_nonnegative(row["bridgeScore"]))
+            and (row["coreness"] is None or type(row["coreness"]) is int and row["coreness"] >= 0)
+            and isinstance(work_ids, list) and work_ids
+            and all(isinstance(work, str) and vertices.get(work) == "Work" for work in work_ids)
+            and len(work_ids) == len(set(work_ids))
+            and isinstance(sources, dict)
+            and sources.keys() == {"sourceType", "sourceRecordIds", "snapshotId", "runId",
+                                   "policyVersion", "promptVersion"}
+            and sources["sourceType"] == "SCHOLARCHAIN" and sources["runId"] == run_id
+            and sources["policyVersion"] == "researcher-graph-analytics-v1"
+            and sources["snapshotId"] is None and sources["promptVersion"] is None
+            and spark_sources(sources["sourceRecordIds"])
+            and set(work_ids).issubset(sources["sourceRecordIds"])
+            and row["researcherId"] in sources["sourceRecordIds"],
+            "invalid or out-of-scope Spark runtime metric")
+
+
+def verify_spark_publication(read, prefix, binding):
+    index_bytes = read("_publication-index.ndjson", 4 * 1024 * 1024)
+    index_hash = hashlib.sha256(index_bytes).hexdigest()
+    require(read("_SUCCESS", 72) == f"sha256:{index_hash}\n".encode(),
+            "Spark publication seal does not bind the output index")
+    entries = {}
+    for row in spark_rows(index_bytes, "Spark publication index"):
+        require(row.keys() == {"path", "sha256"}
+                and isinstance(row["path"], str)
+                and re.fullmatch(r"[A-Za-z0-9._=+-]+(?:/[A-Za-z0-9._=+-]+)*", row["path"])
+                and not {".", ".."}.intersection(row["path"].split("/"))
+                and row["path"] not in entries
+                and isinstance(row["sha256"], str) and re.fullmatch(HEX_SHA, row["sha256"]),
+                "invalid or duplicate Spark publication object")
+        entries[row["path"]] = row["sha256"]
+
+    def verified(name, limit):
+        require(name in entries, f"Spark publication does not index {name}")
+        content = read(name, limit)
+        require(hashlib.sha256(content).hexdigest() == entries[name],
+                f"Spark publication checksum mismatch for {name}")
+        return content
+
+    manifest = parse_json(verified("_run-manifest.json", 1024 * 1024).decode("utf-8"),
+                          "Spark run manifest")
+    counters = parse_json(verified("_counters.json", 1024 * 1024).decode("utf-8"),
+                          "Spark counters")
+    run_id = "run:" + prefix.split("/")[-3].removeprefix("run_id=")
+    publish_root = prefix.rsplit("/", 3)[0]
+    inventory = (f"s3://{binding['curatedBucket']}/pipeline-work/"
+                 f"{binding['hadoopRunId']}/hadoop/j09/_input-inventory.json")
+    params = {
+        "publishRoot": publish_root, "j09ManifestSha256": binding["j09ManifestSha256"],
+        "inputInventory": inventory, "inputInventorySha256": binding["inputInventorySha256"],
+        "windowStartYear": str(binding["startYear"]),
+        "windowEndYear": str(binding["endYear"]), "exportFormatVersion": "4",
+        "bucket": binding["graphBucket"],
+    }
+    require(isinstance(manifest, dict) and isinstance(manifest.get("parameters"), dict)
+            and manifest.get("recordType") == "RunManifest" and manifest.get("schemaVersion") == 1
+            and manifest.get("runId") == run_id and manifest.get("codeVersion") == binding["revision"]
+            and isinstance(manifest.get("inputSnapshotIds"), list)
+            and f"snapshot:dblp:{binding['snapshotLabel']}" in manifest["inputSnapshotIds"]
+            and manifest.get("inputRunIds") == [binding["hadoopJ09RunId"]]
+            and all(manifest["parameters"].get(key) == value for key, value in params.items())
+            and re.fullmatch(r"4[.]1[.]3(?:-amzn-[0-9]+)?",
+                             str(manifest["parameters"].get("sparkVersion")))
+            and re.fullmatch(r"2[.]13[.][0-9]+", str(manifest["parameters"].get("scalaVersion"))),
+            "Spark manifest does not match approved input, release or output identity")
+    csv_files = {name for name in entries if name.startswith("replay/neptune/")}
+    metrics = [name for name in entries if re.fullmatch(r"replay/runtime-metrics/part-[^/]+", name)]
+    require(csv_files and metrics and isinstance(counters, dict)
+            and counters.get("integrity-violations") == 0
+            and counters.get("runtime-metrics") == counters.get("researcher-metrics")
+            and all(spark_long_count(value) for value in counters.values())
+            and all(spark_long_count(counters.get(key)) and counters[key] > 0
+                    for key in ("coauthor-edges", "runtime-metrics", "load-manifests", "nodes",
+                                "edges"))
+            and all(re.fullmatch(r"replay/neptune/(vertices|edges)-part-[0-9]+[.]csv", name)
+                    for name in csv_files),
+            "Spark publication lacks verified graph output and counters")
+    remaining = 64 * 1024 * 1024
+
+    def artifact(name):
+        nonlocal remaining
+        content = verified(name, remaining)
+        remaining -= len(content)
+        return content
+
+    loads = {}
+    neptune_uri = prefix + "replay/neptune/"
+    for row in spark_rows(artifact("_load-manifests.ndjson"), "Spark load manifest"):
+        uri, destination = row.get("artifactUri"), row.get("destination")
+        require(row.get("recordType") == "LoadManifest" and row.get("schemaVersion") == 1
+                and row.get("runId") == run_id and isinstance(row.get("provenance"), dict)
+                and row["provenance"].get("runId") == run_id
+                and isinstance(uri, str) and uri.startswith(prefix) and uri not in loads
+                and destination in ("S3", "S3_VECTORS", "DYNAMODB", "NEPTUNE")
+                and ((destination == "NEPTUNE") == (uri == neptune_uri))
+                and isinstance(row.get("contentHash"), str)
+                and re.fullmatch(IMAGE_DIGEST, row["contentHash"])
+                and spark_long_count(row.get("recordCount"))
+                and isinstance(row.get("sourcePointers"), list)
+                and binding["hadoopJ09RunId"] in row["sourcePointers"],
+                "invalid Spark load manifest identity")
+        if destination != "NEPTUNE":
+            digest = entries.get(uri.removeprefix(prefix))
+            require(digest and row["contentHash"] == "sha256:" + digest
+                    and (destination != "S3_VECTORS" or row["recordCount"] <= 1024),
+                    "Spark load manifest does not match a verified publication object or row bound")
+        loads[uri] = row
+    require(len(loads) == counters["load-manifests"] and neptune_uri in loads,
+            "Spark load manifest count or Neptune destination differs")
+    neptune_index = "replay/neptune-files.ndjson"
+    csv_index = {}
+    for row in spark_rows(artifact(neptune_index), "Spark Neptune CSV index"):
+        uri = row.get("artifactUri")
+        require(row.keys() == {"artifactUri", "contentHash"}
+                and isinstance(uri, str) and uri.startswith(neptune_uri)
+                and (name := uri.removeprefix(prefix)) in csv_files and name not in csv_index
+                and row.get("contentHash") == "sha256:" + entries[name],
+                "Spark Neptune CSV index differs from the verified publication")
+        csv_index[name] = row
+    neptune = loads[neptune_uri]
+    require(csv_index.keys() == csv_files
+            and neptune["contentHash"] == "sha256:" + entries[neptune_index]
+            and prefix + neptune_index in neptune["sourcePointers"]
+            and neptune["recordCount"] == counters["nodes"] + counters["edges"],
+            "Spark graph files or Neptune row count differ from the load manifest")
+
+    vertices, edges = {}, {}
+    window = binding["startYear"], binding["endYear"]
+    for name in sorted(csv_files):
+        try:
+            verify_spark_csv(artifact(name), name, run_id, window, vertices, edges)
+        except csv.Error:
+            raise OperationError(f"invalid Spark graph CSV encoding: {name}") from None
+    neighbors = {}
+    pairs = set()
+    for label, (left, right) in edges.values():
+        left_types, right_types = SPARK_GRAPH_ENDPOINTS[label]
+        require(vertices.get(left) in left_types and vertices.get(right) in right_types,
+                "Spark graph endpoints do not match their declared vertex types")
+        if label == "COAUTHORED_WITH":
+            pairs.add((left, right))
+            neighbors.setdefault(left, set()).add(right)
+            neighbors.setdefault(right, set()).add(left)
+    require(len(vertices) == counters["nodes"] and len(edges) == counters["edges"]
+            and len(pairs) == sum(label == "COAUTHORED_WITH" for label, _ in edges.values())
+            == counters["coauthor-edges"],
+            "Spark graph topology or row counts differ from the sealed counters")
+
+    researchers = set()
+    require({uri for uri in loads if uri.startswith(prefix + "replay/runtime-metrics/")}
+            == {prefix + name for name in metrics},
+            "Spark runtime metric manifest and publication shards differ")
+    for name in metrics:
+        load = loads[prefix + name]
+        require(load["destination"] == "S3" and load["contentHash"] == "sha256:" + entries[name],
+                "Spark runtime metric shard hash differs from the load manifest")
+        count = 0
+        for row in spark_rows(artifact(name), "Spark runtime metric"):
+            researcher = row.get("researcherId")
+            require(isinstance(researcher, str) and researcher not in researchers
+                    and vertices.get(researcher) == "Researcher",
+                    "invalid or duplicate Spark runtime metric researcher")
+            verify_spark_metric(row, run_id, window, vertices, len(neighbors.get(researcher, ())))
+            researchers.add(researcher)
+            count += 1
+        require(count == load["recordCount"], "Spark runtime metric shard count differs")
+    require(len(researchers) == counters["runtime-metrics"] and neighbors.keys() <= researchers,
+            "Spark runtime metric count differs from the sealed counter")
+    return {"runId": run_id, "hadoopRunId": binding["hadoopRunId"],
+            "exportFormatVersion": 4,
+            "publicationIndexSha256": index_hash,
+            "loadManifestSha256": entries["_load-manifests.ndjson"],
+            "neptuneCsvFiles": len(csv_files), "runtimeMetricShards": len(metrics),
+            "coauthorEdges": counters["coauthor-edges"], "runtimeMetrics": counters["runtime-metrics"],
+            "loadManifests": counters["load-manifests"],
+            "runtimeVersions": {name: manifest["parameters"].get(name)
+                                for name in ("sparkVersion", "scalaVersion", "javaVersion", "hadoopVersion")}}
+
+
+def verify_spark_execution(target, binding, evidence, deadline):
+    report = evidence["output"]
+    run_id, cluster_id = report["runId"], report["clusterId"]
+    release = PIPELINE_RELEASES["spark-j09"]
+    root = f"s3://{binding['graphBucket']}/pipeline-work/{run_id}/spark/"
+    window = f"window={binding['startYear']}-{binding['endYear']}/"
+    prefix = report["evidencePrefix"]
+    require(re.fullmatch(re.escape(root) + "run_id=[a-f0-9]{32}/" + re.escape(window), prefix)
+            and report.get("mode") == "spark-j09" and report.get("releaseLabel") == release
+            and report.get("codeVersion") == binding["revision"]
+            and report.get("datasetSnapshot") == binding["snapshotLabel"]
+            and report["manifestS3Uri"] == prefix + "_run-manifest.json"
+            and report.get("publicationSealS3Uri") == prefix + "_SUCCESS"
+            and report["logUri"] == f"s3://{binding['logBucket']}/emr/{cluster_id}/",
+            "Spark workflow result differs from the approved publication scope")
+    verify_pipeline_cluster(target, evidence, "Spark", release)
+
+    def read(name, limit):
+        remaining = deadline - time.monotonic()
+        require(remaining > 0 and limit >= 0, "bounded Spark readback budget exhausted")
+        key = urlsplit(prefix).path.removeprefix("/") + name
+        scope = ("--bucket", binding["graphBucket"], "--key", key,
+                 "--expected-bucket-owner", target.account)
+        head = target.aws("s3api", "head-object", *scope, timeout=min(30, remaining))
+        size, etag = head.get("ContentLength"), head.get("ETag")
+        require(type(size) is int and 0 <= size <= limit and isinstance(etag, str)
+                and re.fullmatch(r'"[a-f0-9]{32}(?:-[1-9][0-9]*)?"', etag),
+                f"oversized or incomplete Spark object {name}")
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, "bounded Spark readback budget exhausted")
+        with TemporaryDirectory() as temp:
+            obj = Path(temp) / "object"
+            response = target.aws(
+                "s3api", "get-object", *scope, "--if-match", etag,
+                str(obj), timeout=min(30, remaining),
+            )
+            require(obj.stat().st_size == size == response.get("ContentLength"),
+                    f"oversized or incomplete Spark object {name}")
+            return obj.read_bytes()
+
+    evidence["sparkReadback"] = verify_spark_publication(read, prefix, binding)
 
 
 def pipeline(args, target):
@@ -1183,7 +1580,7 @@ def pipeline(args, target):
         workflow = machine.rsplit(":", 1)[-1]
         evidence["clusterReconciliation"] = {
             "clusterName": f"{workflow}-{args.run_id}", "workflowTag": workflow,
-            "releaseLabel": "emr-7.14.0",
+            "releaseLabel": PIPELINE_RELEASES[binding["mode"]],
         }
     try:
         execution = None
@@ -1240,11 +1637,13 @@ def pipeline(args, target):
                 require(status == "SUCCEEDED", f"pipeline failed: {status}; see evidence for its execution ARN")
                 evidence["status"] = "VALIDATION_FAILED"
                 evidence["output"] = pipeline_evidence(result.get("output", "{}"), args.run_id)
-                if binding is not None:
+                if binding is not None and binding["mode"] == "spark-j09":
+                    verify_spark_execution(target, binding, evidence, deadline)
+                elif binding is not None:
                     verify_hadoop_execution(target, binding, evidence, deadline)
                 else:
-                    require(evidence["output"].get("mode") != "hadoop-j09",
-                            "four-stage Hadoop mode lacks a Terraform binding")
+                    require(evidence["output"].get("mode") not in PIPELINE_RELEASES,
+                            "sealed pipeline mode lacks a Terraform binding")
                 evidence["missingPointers"] = [] if "datasetSnapshot" in evidence["output"] else [
                     "datasetSnapshot",
                 ]
