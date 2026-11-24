@@ -162,7 +162,10 @@ class QueryRoutesSuite extends FunSuite:
       )
     )
 
-  private def await(latch: CountDownLatch): Unit = assert(latch.await(5L, TimeUnit.SECONDS))
+  private def await(latch: CountDownLatch): Unit =
+    // MUnit holds the suite monitor while evaluating assert's by-name condition.
+    val released = latch.await(5L, TimeUnit.SECONDS)
+    assert(released)
 
   private def assertError(response: HttpResponse, error: ApiError): Unit =
     assertEquals(response.status, error.status)
