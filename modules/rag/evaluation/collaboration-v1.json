@@ -1,0 +1,720 @@
+{
+  "schemaVersion": 1,
+  "benchmarkVersion": "scholarchain-collaboration-v1",
+  "sources": {
+    "knownGraph": {
+      "snapshotId": "snapshot:dblp:sample",
+      "identityPolicy": "known-graph-v1",
+      "graphReplayCodeVersion": "p06-t6-known",
+      "windows": {
+        "baseline": [
+          2000,
+          2002
+        ],
+        "comparison": [
+          2001,
+          2003
+        ]
+      },
+      "inputs": [
+        {
+          "path": "tests/end-to-end/spark-known-graph.xml",
+          "sha256": "f89e9d738a1b50a475ce8b0e9d2582f879cc175dc8897210e5222abb2bea3bd5"
+        },
+        {
+          "path": "tests/end-to-end/spark_known_graph.py",
+          "sha256": "580893574a41d8daf361f3b0563827fd090fd68c85ef9a07c5ea8f1b194ea2f5"
+        }
+      ],
+      "researcherIds": {
+        "Ada": "researcher:sc1:47e39fa11535593607cbb293851bc00e",
+        "Bo": "researcher:sc1:7043f325ae7431c946852934cab0297e",
+        "Cai": "researcher:sc1:85cd0efcc3471b8897baca0c91f0203c",
+        "Dina": "researcher:sc1:b90d079212d312436971be34481ff640",
+        "Eli": "researcher:sc1:bd27313e0e364ff4e797c2296fe6accf",
+        "Flo": "researcher:sc1:f554193c33d8d5b19d24f8c72bf50f95",
+        "Gia": "researcher:sc1:fc918aa4d2c53b9458d8f5b710fa16a7"
+      },
+      "metricPolicies": {
+        "researcherMetrics": "researcher-graph-analytics-v1",
+        "component": "minimum-researcher-label-v1",
+        "community": "reciprocal-strongest-influence-v1",
+        "bridge": "fractional-cross-community-degree-v1",
+        "temporal": "stable-researcher-window-comparison-v1"
+      }
+    },
+    "runtimeFixture": {
+      "snapshotId": "snapshot:dblp:runtime-benchmark-v1",
+      "graphRunId": "run:535233386a6df95447b5b963f725c981",
+      "graphMetricVersion": "benchmark-graph-v1",
+      "embeddingModelVersion": "benchmark-embedding@v1#2",
+      "windows": {
+        "benchmark": [
+          2019,
+          2021
+        ]
+      },
+      "inputs": [
+        {
+          "path": "tests/contracts/scholarchain/contracts/RuntimeBenchmarkFixture.scala",
+          "sha256": "a4a4c11d350801b7e373c8a9b82c7640684550b143afe93f7da76aef69873051"
+        }
+      ]
+    },
+    "linkedSample": {
+      "dblpSnapshotId": "snapshot:dblp:2026-11-01",
+      "openAlexApiCaptureDate": "2026-11-21",
+      "windows": {
+        "dac2010": [
+          2010,
+          2010
+        ]
+      },
+      "inputs": [
+        {
+          "path": "datasets/samples/dblp/dblp-sample.xml",
+          "sha256": "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
+        },
+        {
+          "path": "datasets/samples/dblp/dblp-2023-06-28.dtd",
+          "sha256": "03ec35cb34a4227572a0e89da407b06b6e44a6cc23e19cabc3b49b702a5f897d"
+        },
+        {
+          "path": "datasets/samples/linkage/crosswalk-works.tsv",
+          "sha256": "9b73d3314ac3ef47127a968280bdab20fb68ff87b4ae3b2d575fd0713934a894"
+        },
+        {
+          "path": "datasets/samples/openalex/openalex-works.jsonl",
+          "sha256": "abe3643ec1334644f4bfb3a6989d212cdea0397134a51bff90b055c2e83ac5a4"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "SCB-01",
+      "category": "coauthor-breadth",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Who has the most distinct coauthors from 2000 through 2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "researcher": "Cai",
+        "distinctCoauthors": 3
+      },
+      "requiredEvidence": [
+        "metric:baseline:Cai"
+      ],
+      "oracleEvidence": [
+        "cohort:baseline:researcher-metrics"
+      ]
+    },
+    {
+      "id": "SCB-02",
+      "category": "coauthor-breadth",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Did Ada or Bo have more distinct coauthors in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "tie": true,
+        "distinctCoauthorsEach": 2
+      },
+      "requiredEvidence": [
+        "metric:baseline:Ada",
+        "metric:baseline:Bo"
+      ]
+    },
+    {
+      "id": "SCB-03",
+      "category": "coauthor-breadth",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "How many papers and coauthor occurrences did Ada have in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "publicationCount": 2,
+        "totalCoauthorOccurrences": 4
+      },
+      "requiredEvidence": [
+        "metric:baseline:Ada"
+      ]
+    },
+    {
+      "id": "SCB-04",
+      "category": "team-size",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "What was Cai's average number of coauthors per paper in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "averageCoauthorsPerPaper": {
+          "numerator": 5,
+          "denominator": 3
+        }
+      },
+      "requiredEvidence": [
+        "metric:baseline:Cai"
+      ]
+    },
+    {
+      "id": "SCB-05",
+      "category": "maximum-team",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Which papers tied for Ada's largest team in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "maximumCoauthorsOnOnePaper": 2,
+        "teamSizeIncludingAda": 3,
+        "maximumTeamWorkIds": [
+          "work:dblp:conf/fixture/triangle-first",
+          "work:dblp:conf/fixture/triangle-second"
+        ]
+      },
+      "requiredEvidence": [
+        "metric:baseline:Ada",
+        "work:dblp:conf/fixture/triangle-first",
+        "work:dblp:conf/fixture/triangle-second"
+      ]
+    },
+    {
+      "id": "SCB-06",
+      "category": "maximum-team",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "How large was Gia's biggest team in 2000-2002, and on what paper?",
+      "disposition": "ANSWER",
+      "expected": {
+        "maximumCoauthorsOnOnePaper": 0,
+        "teamSizeIncludingGia": 1,
+        "maximumTeamWorkIds": [
+          "work:dblp:conf/fixture/solo"
+        ]
+      },
+      "requiredEvidence": [
+        "metric:baseline:Gia",
+        "work:dblp:conf/fixture/solo"
+      ]
+    },
+    {
+      "id": "SCB-07",
+      "category": "direct-collaboration",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "How often did Ada and Bo coauthor in 2000-2002, and in which years?",
+      "disposition": "ANSWER",
+      "expected": {
+        "jointPublicationCount": 2,
+        "firstCollaborationYear": 2000,
+        "lastCollaborationYear": 2001
+      },
+      "requiredEvidence": [
+        "edge:baseline:Ada>Bo",
+        "work:dblp:conf/fixture/triangle-first",
+        "work:dblp:conf/fixture/triangle-second"
+      ]
+    },
+    {
+      "id": "SCB-08",
+      "category": "direct-collaboration",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Which paper made Cai and Dina direct coauthors in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "jointPublicationCount": 1,
+        "representativeWorkIds": [
+          "work:dblp:conf/fixture/tail"
+        ]
+      },
+      "requiredEvidence": [
+        "edge:baseline:Cai>Dina",
+        "work:dblp:conf/fixture/tail"
+      ]
+    },
+    {
+      "id": "SCB-09",
+      "category": "direct-collaboration",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Who was Dina's only direct coauthor from 2000 through 2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "researchers": [
+          "Cai"
+        ],
+        "distinctCoauthors": 1
+      },
+      "requiredEvidence": [
+        "metric:baseline:Dina",
+        "edge:baseline:Cai>Dina",
+        "work:dblp:conf/fixture/tail"
+      ]
+    },
+    {
+      "id": "SCB-10",
+      "category": "shortest-path",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "How many hops separate Ada and Dina in 2000-2002? Cite each hop.",
+      "disposition": "ANSWER",
+      "expected": {
+        "hopCount": 2,
+        "researchers": [
+          "Ada",
+          "Cai",
+          "Dina"
+        ],
+        "maxDepth": 2
+      },
+      "requiredEvidence": [
+        "path:baseline:Ada>Cai>Dina",
+        "edge:baseline:Ada>Cai",
+        "edge:baseline:Cai>Dina",
+        "work:dblp:conf/fixture/triangle-first",
+        "work:dblp:conf/fixture/triangle-second",
+        "work:dblp:conf/fixture/tail"
+      ],
+      "forbiddenEvidence": [
+        "work:dblp:conf/fixture/outside"
+      ]
+    },
+    {
+      "id": "SCB-11",
+      "category": "shortest-path",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Is there a path within one hop from Ada to Dina in 2000-2002?",
+      "disposition": "BOUNDED_NO_MATCH",
+      "expected": {
+        "reason": "NO_PATH_WITHIN_DEPTH",
+        "researchers": [
+          "Ada",
+          "Dina"
+        ],
+        "maxDepth": 1
+      },
+      "requiredEvidence": [],
+      "oracleEvidence": [
+        "path:baseline:Ada>Cai>Dina"
+      ],
+      "forbiddenEvidence": [
+        "work:dblp:conf/fixture/outside"
+      ]
+    },
+    {
+      "id": "SCB-12",
+      "category": "shortest-path",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Is there a path within six hops from Ada to Flo in 2000-2002?",
+      "disposition": "BOUNDED_NO_MATCH",
+      "expected": {
+        "reason": "NO_PATH_WITHIN_DEPTH",
+        "researchers": [
+          "Ada",
+          "Flo"
+        ],
+        "maxDepth": 6
+      },
+      "requiredEvidence": [],
+      "oracleEvidence": [
+        "component:baseline:Ada",
+        "component:baseline:Flo"
+      ]
+    },
+    {
+      "id": "SCB-13",
+      "category": "connected-component",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "How large was Cai's connected component in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "representative": "Ada",
+        "componentSize": 4
+      },
+      "requiredEvidence": [
+        "component:baseline:Cai"
+      ]
+    },
+    {
+      "id": "SCB-14",
+      "category": "connected-component",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "How did the sizes of Flo's and Gia's components differ in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "componentSizes": {
+          "Flo": 2,
+          "Gia": 1
+        },
+        "difference": 1
+      },
+      "requiredEvidence": [
+        "component:baseline:Flo",
+        "component:baseline:Gia"
+      ]
+    },
+    {
+      "id": "SCB-15",
+      "category": "community",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Did Ada and Bo share a collaboration community in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "sameCommunity": true,
+        "representative": "Ada"
+      },
+      "requiredEvidence": [
+        "community:baseline:Ada",
+        "community:baseline:Bo"
+      ]
+    },
+    {
+      "id": "SCB-16",
+      "category": "community",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "How many people belonged to Cai's community in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "communitySize": 1,
+        "representative": "Cai"
+      },
+      "requiredEvidence": [
+        "community:baseline:Cai",
+        "community-size:baseline:Cai"
+      ]
+    },
+    {
+      "id": "SCB-17",
+      "category": "community",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Which work links Cai's and Dina's communities in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "representativeWorkIds": [
+          "work:dblp:conf/fixture/tail"
+        ],
+        "differentCommunities": true
+      },
+      "requiredEvidence": [
+        "community:baseline:Cai",
+        "community:baseline:Dina",
+        "cross-community:baseline:Cai>Dina",
+        "edge:baseline:Cai>Dina",
+        "work:dblp:conf/fixture/tail"
+      ]
+    },
+    {
+      "id": "SCB-18",
+      "category": "bridge",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Which researcher had the largest bridge score in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "researcher": "Cai",
+        "fractionalCrossCommunityDegree": 3,
+        "externalCommunityCount": 2
+      },
+      "requiredEvidence": [
+        "metric:baseline:Cai",
+        "bridge:baseline:Cai"
+      ],
+      "oracleEvidence": [
+        "cohort:baseline:bridges"
+      ]
+    },
+    {
+      "id": "SCB-19",
+      "category": "bridge",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "What were Cai's and Dina's k-core values in 2000-2002?",
+      "disposition": "ANSWER",
+      "expected": {
+        "coreness": {
+          "Cai": 2,
+          "Dina": 1
+        }
+      },
+      "requiredEvidence": [
+        "metric:baseline:Cai",
+        "metric:baseline:Dina"
+      ]
+    },
+    {
+      "id": "SCB-20",
+      "category": "temporal",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline",
+        "comparison"
+      ],
+      "question": "How did Dina's coauthor breadth change from 2000-2002 to 2001-2003?",
+      "disposition": "ANSWER",
+      "expected": {
+        "baselineDistinctCoauthors": 1,
+        "comparisonDistinctCoauthors": 2,
+        "difference": 1
+      },
+      "requiredEvidence": [
+        "metric:baseline:Dina",
+        "metric:comparison:Dina",
+        "temporal:Dina",
+        "work:dblp:conf/fixture/merge"
+      ]
+    },
+    {
+      "id": "SCB-21",
+      "category": "temporal",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline",
+        "comparison"
+      ],
+      "question": "How did Eli's component size change from 2000-2002 to 2001-2003?",
+      "disposition": "ANSWER",
+      "expected": {
+        "baselineComponentSize": 2,
+        "comparisonComponentSize": 6,
+        "difference": 4
+      },
+      "requiredEvidence": [
+        "component:baseline:Eli",
+        "component:comparison:Eli",
+        "temporal:Eli",
+        "work:dblp:conf/fixture/merge"
+      ]
+    },
+    {
+      "id": "SCB-22",
+      "category": "temporal",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline",
+        "comparison"
+      ],
+      "question": "Why does Gia appear in 2000-2002 but disappear in 2001-2003?",
+      "disposition": "ANSWER",
+      "expected": {
+        "baselinePublicationCount": 1,
+        "comparisonPresence": false,
+        "comparisonPublicationCount": null
+      },
+      "requiredEvidence": [
+        "metric:baseline:Gia",
+        "temporal:Gia",
+        "work:dblp:conf/fixture/solo"
+      ]
+    },
+    {
+      "id": "SCB-23",
+      "category": "identity",
+      "fixture": "runtimeFixture",
+      "windows": [
+        "benchmark"
+      ],
+      "question": "Who directly coauthored with Morgan Lee during 2019-2021?",
+      "disposition": "ABSTAIN",
+      "expected": {
+        "reason": "IDENTITY_UNRESOLVED",
+        "candidateFixtureSlots": [
+          "c",
+          "d"
+        ],
+        "claimCount": 0
+      },
+      "requiredEvidence": [],
+      "oracleEvidence": [
+        "identity:benchmark:c",
+        "identity:benchmark:d"
+      ]
+    },
+    {
+      "id": "SCB-24",
+      "category": "topic",
+      "fixture": "runtimeFixture",
+      "windows": [
+        "benchmark"
+      ],
+      "question": "Which 2019-2021 papers discuss distributed consensus or recovery?",
+      "disposition": "ANSWER",
+      "expected": {
+        "relevanceKind": "binary",
+        "descriptiveOnly": true
+      },
+      "requiredEvidence": [
+        "text:s3://benchmark-text/curated/consensus.json",
+        "text:s3://benchmark-text/curated/recovery.json"
+      ],
+      "nonRelevantEvidence": [
+        "text:s3://benchmark-text/curated/geometry.json"
+      ],
+      "forbiddenEvidence": [
+        "text:s3://benchmark-text/curated/stale.json"
+      ]
+    },
+    {
+      "id": "SCB-25",
+      "category": "evidence",
+      "fixture": "runtimeFixture",
+      "windows": [
+        "benchmark"
+      ],
+      "question": "Does the consensus excerpt prove an exact count for the whole graph?",
+      "disposition": "ABSTAIN",
+      "expected": {
+        "reason": "INSUFFICIENT_AUTHORITATIVE_EVIDENCE",
+        "exactCountClaimCount": 0
+      },
+      "requiredEvidence": [],
+      "nonRelevantEvidence": [
+        "text:s3://benchmark-text/curated/consensus.json"
+      ],
+      "forbiddenEvidence": [
+        "text:s3://benchmark-text/curated/stale.json"
+      ]
+    },
+    {
+      "id": "SCB-26",
+      "category": "evidence",
+      "fixture": "linkedSample",
+      "windows": [
+        "dac2010"
+      ],
+      "question": "Which 2010 paper shows Lijuan Luo and Martin D. F. Wong coauthored?",
+      "disposition": "ANSWER",
+      "expected": {
+        "title": "An effective GPU implementation of breadth-first search.",
+        "year": 2010,
+        "doi": "10.1145/1837274.1837289",
+        "workId": "work:dblp:conf/dac/LuoWH10",
+        "resolveCitedEvidence": true
+      },
+      "requiredEvidence": [
+        "work:dblp:conf/dac/LuoWH10"
+      ]
+    },
+    {
+      "id": "SCB-27",
+      "category": "topic",
+      "fixture": "linkedSample",
+      "windows": [
+        "dac2010"
+      ],
+      "question": "What primary topic does OpenAlex give the 2010 GPU BFS paper?",
+      "disposition": "ANSWER",
+      "expected": {
+        "topicId": "T12292",
+        "topicLabel": "Graph Theory and Algorithms"
+      },
+      "requiredEvidence": [
+        "work:dblp:conf/dac/LuoWH10",
+        "openalex-work:W2143114052",
+        "openalex-topic:W2143114052:T12292"
+      ]
+    },
+    {
+      "id": "SCB-28",
+      "category": "topic",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "What distributed-systems topic tag does Ada's 2000 work have?",
+      "disposition": "ABSTAIN",
+      "expected": {
+        "reason": "MISSING_TOPIC_METADATA",
+        "topicClaimCount": 0
+      },
+      "requiredEvidence": [],
+      "oracleEvidence": [
+        "work:dblp:conf/fixture/triangle-first"
+      ]
+    },
+    {
+      "id": "SCB-29",
+      "category": "institution",
+      "fixture": "linkedSample",
+      "windows": [
+        "dac2010"
+      ],
+      "question": "Where was Wen-mei Hwu affiliated on the 2010 GPU BFS paper?",
+      "disposition": "ANSWER",
+      "expected": {
+        "openAlexAuthorId": "A5040404999",
+        "institutionId": "I157725225",
+        "institutionLabel": "University of Illinois Urbana-Champaign",
+        "affiliationAtPublication": true
+      },
+      "requiredEvidence": [
+        "work:dblp:conf/dac/LuoWH10",
+        "openalex-work:W2143114052",
+        "openalex-affiliation:W2143114052:A5040404999:I157725225"
+      ]
+    },
+    {
+      "id": "SCB-30",
+      "category": "institution",
+      "fixture": "knownGraph",
+      "windows": [
+        "baseline"
+      ],
+      "question": "Which university was Gia affiliated with on the 2000 solo paper?",
+      "disposition": "ABSTAIN",
+      "expected": {
+        "reason": "MISSING_INSTITUTION_METADATA",
+        "institutionClaimCount": 0
+      },
+      "requiredEvidence": [],
+      "oracleEvidence": [
+        "work:dblp:conf/fixture/solo"
+      ]
+    }
+  ]
+}
