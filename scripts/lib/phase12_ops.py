@@ -219,12 +219,14 @@ class Target:
         return self.tf("output", "-raw", name)
 
 
-def gate_fields(gate, *names):
+def gate_fields(gate, *names, gate_commit=None):
     require(
         re.fullmatch(r"docs/agent-runs/phase-[0-9]{2}/human-gate\.md", gate),
         "human gate must be a phase human-gate.md on main",
     )
-    content = git("show", f"refs/heads/main:{gate}")
+    require(gate_commit is None or isinstance(gate_commit, str) and re.fullmatch(HEX_COMMIT, gate_commit),
+            "human gate snapshot must be a full Git commit SHA")
+    content = git("show", f"{gate_commit or 'refs/heads/main'}:{gate}")
     fields = {}
     for name in names:
         matches = [line[len(name) + 2:] for line in content.splitlines() if line.startswith(name + ": ")]
@@ -292,7 +294,7 @@ def approved_drain_run(args, target, commit, fields):
     return recorded | {"drainReceiptSha256": digest}
 
 
-def approved_run(args, target, commit):
+def approved_run(args, target, commit, *, gate_commit=None):
     expected = {
         "APPROVED-RUN-ID": args.run_id,
         "APPROVED-COMMIT": commit,
@@ -306,6 +308,7 @@ def approved_run(args, target, commit):
         "APPROVED-RUN-LIMIT-USD", "COST-ESTIMATE-USD", "BUDGET-REMAINING-USD",
         "APPROVED-PLAN-SHA256", "APPROVED-DEPLOYMENT-RECEIPT-SHA256",
         "APPROVED-STATE-MACHINE-VERSION-ARN",
+        gate_commit=gate_commit,
     )
     for name, value in expected.items():
         require(fields[name] == value, f"human gate {name} mismatch")
@@ -1540,14 +1543,18 @@ def verify_spark_execution(target, binding, evidence, deadline):
     evidence["sparkReadback"] = verify_spark_publication(read, prefix, binding)
 
 
-def pipeline(args, target):
+def pipeline(args, target, *, gate_commit=None, launch_trace_header=None):
     commit = clean_commit()
     require(re.fullmatch(RUN_ID, args.run_id), "invalid bounded run ID")
     require(args.wait_seconds is None or 60 <= args.wait_seconds <= 3900,
             "pipeline poll bound must be 60 to 3900 seconds")
+    trace_pattern = r"Root=1-[a-f0-9]{8}-[a-f0-9]{24};Parent=[a-f0-9]{16};Sampled=0"
+    require(launch_trace_header is None or not args.resume and isinstance(launch_trace_header, str)
+            and re.fullmatch(trace_pattern, launch_trace_header), "invalid bounded launch trace header")
+    trace_flags = ("--trace-header", launch_trace_header) if launch_trace_header else ()
     output = new_receipt(args.receipt)
     machine = pipeline_machine_arn(target, args.state_machine_arn)
-    approval, approved_workflow = approved_run(args, target, commit)
+    approval, approved_workflow = approved_run(args, target, commit, gate_commit=gate_commit)
     target.identify()
     binding = pipeline_binding(approved_workflow.get("binding"), commit)
     version = approved_workflow["versionArn"]
@@ -1597,7 +1604,7 @@ def pipeline(args, target):
                 try:
                     start = target.aws(
                         "stepfunctions", "start-execution", "--state-machine-arn", version,
-                        "--name", args.run_id, "--input", payload,
+                        "--name", args.run_id, "--input", payload, *trace_flags,
                     )
                 except OperationError:
                     evidence["submission"] = "RECONCILE"
@@ -1624,6 +1631,11 @@ def pipeline(args, target):
                     continue
             result, execution = execution, None
             evidence["startedAt"] = result.get("startDate", evidence.get("startedAt"))
+            if launch_trace_header is not None:
+                observed = result.get("traceHeader")
+                evidence["traceHeader"] = observed if isinstance(observed, str) and re.fullmatch(
+                    trace_pattern, observed,
+                ) else None
             status = result["status"]
             evidence["awsStatus"] = status
             evidence["status"] = status
