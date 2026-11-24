@@ -2,7 +2,8 @@ locals {
   availability_zone_index = {
     for index, zone in sort(tolist(var.availability_zones)) : zone => index
   }
-  public_network_enabled = var.enable_private_egress || var.enable_public_ingress
+  # Keep the free public wiring when removing only NAT from a retained Hadoop setup.
+  public_network_enabled = var.enable_private_egress || var.enable_public_ingress || local.pipeline_four_stage
   first_zone             = sort(tolist(var.availability_zones))[0]
   vpc_cidr               = "10.72.0.0/16"
 

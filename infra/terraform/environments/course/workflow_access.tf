@@ -49,7 +49,7 @@ resource "aws_iam_role_policy" "pipeline_emr" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         # The EMR authorization reference lists no resource type for RunJobFlow.
         Sid       = "CreateOnlyProjectClusters"
@@ -100,7 +100,7 @@ resource "aws_iam_role_policy" "pipeline_emr" {
         Action   = "s3:GetObject"
         Resource = "${aws_s3_bucket.lake["raw"].arn}/${var.bounded_pipeline.source_key}"
       },
-      {
+      ], local.pipeline_four_stage ? [] : [{
         Sid      = "VerifyPipelineOutputExists"
         Effect   = "Allow"
         Action   = "s3:ListBucket"
@@ -108,8 +108,24 @@ resource "aws_iam_role_policy" "pipeline_emr" {
         Condition = {
           StringLike = { "s3:prefix" = "${local.emr_pipeline_work_prefix}/*/hadoop/" }
         }
-      },
-    ]
+        }], local.pipeline_four_stage ? [{
+        Sid      = "CheckCanonicalHadoopSeal"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${aws_s3_bucket.lake["curated"].arn}/${local.emr_pipeline_work_prefix}/*/hadoop/_PUBLICATION_SUCCESS"
+        }] : [], local.pipeline_four_stage ? [{
+        Sid    = "ReadPinnedHadoopReleaseMetadata"
+        Effect = "Allow"
+        Action = "s3:GetObject"
+        Resource = [for asset in local.pipeline_graph_assets :
+          "${aws_s3_bucket.lake["artifact"].arn}/${asset.key}"
+        ]
+        }] : [], local.pipeline_runs_enabled ? [] : [{
+        Sid      = "DenyHistoricalWorkflowClusterStarts"
+        Effect   = "Deny"
+        Action   = "elasticmapreduce:RunJobFlow"
+        Resource = "*"
+    }])
   })
 }
 

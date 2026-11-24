@@ -26,11 +26,27 @@ locals {
     "--num-executors", "2", "--executor-cores", "1", "--executor-memory", "2g",
     "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_artifacts}/jobs/${local.pipeline_spark.jar}",
   ]
+  pipeline_graph_launcher_args = local.pipeline_four_stage ? [
+    "bash", "-c", file("${local.pipeline_script_dir}/run_bounded_hadoop_step.sh"),
+    "scholarchain-bounded-hadoop",
+    aws_s3_bucket.lake["artifact"].bucket, aws_s3_bucket.lake["curated"].bucket,
+    var.aws_account_id, var.bounded_pipeline.revision,
+    var.bounded_pipeline.hadoop_jar, var.bounded_pipeline.hadoop_graph.jar_checksum_sha256,
+    var.bounded_pipeline.hadoop_graph.publisher_checksum_sha256,
+    var.bounded_pipeline.hadoop_graph.ops_checksum_sha256,
+    aws_s3_bucket.lake["raw"].bucket, var.bounded_pipeline.source_key,
+    var.bounded_pipeline.hadoop_graph.source_sha256, var.bounded_pipeline.snapshot_label,
+  ] : []
+  pipeline_graph_assets = local.pipeline_four_stage ? [
+    { key = local.pipeline_hadoop, checksum = var.bounded_pipeline.hadoop_graph.jar_checksum_sha256, limit = 134217728 },
+    { key = local.pipeline_hadoop_script_keys[0], checksum = var.bounded_pipeline.hadoop_graph.publisher_checksum_sha256, limit = 1048576 },
+    { key = local.pipeline_hadoop_script_keys[1], checksum = var.bounded_pipeline.hadoop_graph.ops_checksum_sha256, limit = 1048576 },
+  ] : []
   pipeline_terminate = {
     Type           = "Task"
     Resource       = "arn:aws:states:::elasticmapreduce:terminateCluster.sync"
     Arguments      = { ClusterId = "{% $clusterId %}" }
-    TimeoutSeconds = 420
+    TimeoutSeconds = local.pipeline_four_stage ? 1440 : 420
     Catch          = [{ ErrorEquals = ["States.ALL"], Next = "CleanupUnconfirmed" }]
   }
 
@@ -62,11 +78,12 @@ locals {
     HeadBoundedInput = {
       Type     = "Task"
       Resource = "arn:aws:states:::aws-sdk:s3:headObject"
-      Arguments = {
-        Bucket  = aws_s3_bucket.lake["raw"].bucket
-        Key     = var.bounded_pipeline.source_key
-        IfMatch = "\"${var.bounded_pipeline.source_etag}\""
-      }
+      Arguments = merge({
+        Bucket              = aws_s3_bucket.lake["raw"].bucket
+        Key                 = var.bounded_pipeline.source_key
+        IfMatch             = "\"${var.bounded_pipeline.source_etag}\""
+        ExpectedBucketOwner = var.aws_account_id
+      }, local.pipeline_four_stage ? { ChecksumMode = "ENABLED" } : {})
       TimeoutSeconds = 20
       Catch          = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
       Next           = "CheckInputSize"
@@ -74,8 +91,11 @@ locals {
     CheckInputSize = {
       Type = "Choice"
       Choices = [{
-        Condition = "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 67108864 %}"
-        Next      = "CreateCluster"
+        Condition = local.pipeline_four_stage ? join(" ", [
+          "{% $states.input.ContentLength = 12587 and $states.input.ChecksumType = 'FULL_OBJECT'",
+          "and $states.input.ChecksumSHA256 = '${filebase64sha256(local.pipeline_sample_path)}' %}",
+        ]) : "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 67108864 %}"
+        Next = local.pipeline_four_stage ? "CheckReleaseArtifacts" : "CreateCluster"
       }]
       Default = "InvalidInput"
     }
@@ -86,7 +106,7 @@ locals {
       Arguments = merge({
         Name                  = "{% '${local.pipeline_name}-' & $runId %}"
         ReleaseLabel          = "emr-7.14.0"
-        Applications          = [{ Name = "Hadoop" }, { Name = "Spark" }]
+        Applications          = local.pipeline_four_stage ? [{ Name = "Hadoop" }] : [{ Name = "Hadoop" }, { Name = "Spark" }]
         LogUri                = local.pipeline_log_uri
         ServiceRole           = aws_iam_role.emr_service[0].name
         JobFlowRole           = aws_iam_instance_profile.emr_ec2[0].name
@@ -95,15 +115,6 @@ locals {
         VisibleToAllUsers     = true
         Tags                  = [for tag, value in local.pipeline_labels : { Key = tag, Value = value }]
         AutoTerminationPolicy = { IdleTimeout = 300 }
-        ManagedScalingPolicy = {
-          ComputeLimits = {
-            UnitType                     = "Instances"
-            MinimumCapacityUnits         = 1
-            MaximumCapacityUnits         = 3
-            MaximumCoreCapacityUnits     = 3
-            MaximumOnDemandCapacityUnits = 3
-          }
-        }
         Instances = {
           Ec2SubnetId                   = local.app_subnet_ids[0]
           EmrManagedMasterSecurityGroup = aws_security_group.emr_primary.id
@@ -116,6 +127,16 @@ locals {
             { Name = "Core", InstanceRole = "CORE", InstanceType = "m5.xlarge", InstanceCount = 1, Market = "ON_DEMAND" },
           ]
         }
+        }, local.pipeline_four_stage ? {} : {
+        ManagedScalingPolicy = {
+          ComputeLimits = {
+            UnitType                     = "Instances"
+            MinimumCapacityUnits         = 1
+            MaximumCapacityUnits         = 3
+            MaximumCoreCapacityUnits     = 3
+            MaximumOnDemandCapacityUnits = 3
+          }
+        }
         }, local.pipeline_bootstrap_key == null ? {} : {
         BootstrapActions = [{
           Name = "Approved bootstrap"
@@ -126,6 +147,7 @@ locals {
       })
       TimeoutSeconds = 40
       Assign         = { clusterId = "{% $states.result.ClusterId %}" }
+      Output         = "{% $states.result %}"
       Catch          = [{ ErrorEquals = ["States.ALL"], Next = "CreationUnconfirmed" }]
       Next           = "DescribeCluster"
     }
@@ -141,7 +163,7 @@ locals {
     CheckCluster = {
       Type = "Choice"
       Choices = [
-        { Condition = "{% $states.input.Cluster.Status.State = 'WAITING' %}", Next = "ExtractDblp" },
+        { Condition = "{% $states.input.Cluster.Status.State = 'WAITING' %}", Next = local.pipeline_four_stage ? "RunBoundedHadoop" : "ExtractDblp" },
         {
           Condition = join(" ", [
             "{% $nodePolls < 24 and $states.input.Cluster.Status.State",
@@ -157,72 +179,164 @@ locals {
       Assign = { nodePolls = "{% $nodePolls + 1 %}" }
       Next   = "WaitForCluster"
     }
-    WaitForCluster = { Type = "Wait", Seconds = 15, Next = "DescribeCluster" }
-    ExtractDblp = {
-      Type     = "Task"
-      Resource = "arn:aws:states:::elasticmapreduce:addStep.sync"
-      Arguments = {
-        ClusterId = "{% $clusterId %}"
-        Step = {
-          Name            = "Bounded DBLP extraction"
-          ActionOnFailure = "CONTINUE"
-          HadoopJarStep = {
-            Jar       = "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_hadoop}"
-            MainClass = "scholarchain.hadoop.dblp.DblpExtractJob"
-            Args = join(" ", [
-              "{% $append($append(${jsonencode(local.pipeline_hadoop_args_before)}, $hadoopOutput),",
-              "${jsonencode(local.pipeline_hadoop_args_after)}) %}",
-            ])
-          }
-        }
-      }
-      TimeoutSeconds = 600
-      Catch          = local.pipeline_error_cleanup
-      Next           = local.pipeline_spark == null ? "InspectOutput" : "RunSpark"
-    }
-    InspectOutput = {
-      Type     = "Task"
-      Resource = "arn:aws:states:::aws-sdk:s3:listObjectsV2"
-      Arguments = {
-        Bucket  = aws_s3_bucket.lake["curated"].bucket
-        Prefix  = "{% $workKey %}"
-        MaxKeys = 100
-      }
-      TimeoutSeconds = 20
-      Catch          = local.pipeline_error_cleanup
-      Next           = "CheckOutput"
-    }
-    CheckOutput = {
-      Type = "Choice"
-      Choices = [{
-        Condition = "{% $count($states.input.Contents[$contains(Key, /_run-manifest[.]json$/)]) = 1 %}"
-        Next      = "RecordManifest"
-      }]
-      Default = "TerminateFailed"
-    }
-    RecordManifest = {
-      Type = "Pass"
-      Assign = {
-        manifestKey = "{% $states.input.Contents[$contains(Key, /_run-manifest[.]json$/)].Key %}"
-      }
-      Next = "TerminateSucceeded"
-    }
+    WaitForCluster     = { Type = "Wait", Seconds = 15, Next = "DescribeCluster" }
     TerminateSucceeded = merge(local.pipeline_terminate, { Next = "ReportSuccess" })
     TerminateFailed    = merge(local.pipeline_terminate, { Next = "PipelineFailed" })
     PipelineFailed     = { Type = "Fail", Error = "PipelineFailedAfterTermination" }
     CleanupUnconfirmed = { Type = "Fail", Error = "ClusterTerminationUnconfirmed" }
-    ReportSuccess = {
-      Type = "Pass"
-      Output = {
-        runId          = "{% $runId %}"
-        clusterId      = "{% $clusterId %}"
-        logUri         = local.pipeline_log_uri
-        evidencePrefix = "{% $hadoopOutput %}"
-        manifestS3Uri  = "{% 's3://${aws_s3_bucket.lake["curated"].bucket}/' & $manifestKey %}"
+    }, jsondecode(local.pipeline_four_stage ? "{}" : jsonencode({
+      ExtractDblp = {
+        Type     = "Task"
+        Resource = "arn:aws:states:::elasticmapreduce:addStep.sync"
+        Arguments = {
+          ClusterId = "{% $clusterId %}"
+          Step = {
+            Name            = "Bounded DBLP extraction"
+            ActionOnFailure = "CONTINUE"
+            HadoopJarStep = {
+              Jar       = "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_hadoop}"
+              MainClass = "scholarchain.hadoop.dblp.DblpExtractJob"
+              Args = join(" ", [
+                "{% $append($append(${jsonencode(local.pipeline_hadoop_args_before)}, $hadoopOutput),",
+                "${jsonencode(local.pipeline_hadoop_args_after)}) %}",
+              ])
+            }
+          }
+        }
+        TimeoutSeconds = 600
+        Catch          = local.pipeline_error_cleanup
+        Next           = local.pipeline_spark == null ? "InspectOutput" : "RunSpark"
       }
-      End = true
-    }
-    }, local.pipeline_spark == null ? {} : {
+      InspectOutput = {
+        Type     = "Task"
+        Resource = "arn:aws:states:::aws-sdk:s3:listObjectsV2"
+        Arguments = {
+          Bucket  = aws_s3_bucket.lake["curated"].bucket
+          Prefix  = "{% $workKey %}"
+          MaxKeys = 100
+        }
+        TimeoutSeconds = 20
+        Catch          = local.pipeline_error_cleanup
+        Next           = "CheckOutput"
+      }
+      CheckOutput = {
+        Type = "Choice"
+        Choices = [{
+          Condition = "{% $count($states.input.Contents[$contains(Key, /_run-manifest[.]json$/)]) = 1 %}"
+          Next      = "RecordManifest"
+        }]
+        Default = "TerminateFailed"
+      }
+      RecordManifest = {
+        Type = "Pass"
+        Assign = {
+          manifestKey = "{% $states.input.Contents[$contains(Key, /_run-manifest[.]json$/)].Key %}"
+        }
+        Next = "TerminateSucceeded"
+      }
+      ReportSuccess = {
+        Type = "Pass"
+        Output = {
+          runId          = "{% $runId %}"
+          clusterId      = "{% $clusterId %}"
+          logUri         = local.pipeline_log_uri
+          evidencePrefix = "{% $hadoopOutput %}"
+          manifestS3Uri  = "{% 's3://${aws_s3_bucket.lake["curated"].bucket}/' & $manifestKey %}"
+        }
+        End = true
+      }
+      })), jsondecode(local.pipeline_four_stage ? jsonencode({
+      CheckReleaseArtifacts = {
+        Type = "Parallel"
+        Branches = [for asset in local.pipeline_graph_assets : {
+          StartAt = "HeadAsset"
+          States = {
+            HeadAsset = {
+              Type     = "Task"
+              Resource = "arn:aws:states:::aws-sdk:s3:headObject"
+              Arguments = {
+                Bucket              = aws_s3_bucket.lake["artifact"].bucket
+                ExpectedBucketOwner = var.aws_account_id
+                Key                 = asset.key
+                ChecksumMode        = "ENABLED"
+              }
+              TimeoutSeconds = 20
+              Next           = "VerifyAsset"
+            }
+            VerifyAsset = {
+              Type = "Choice"
+              Choices = [{
+                Condition = join(" ", [
+                  "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= ${asset.limit}",
+                  "and $states.input.ChecksumType = 'FULL_OBJECT'",
+                  "and $states.input.ChecksumSHA256 = '${asset.checksum}' %}",
+                ])
+                Next = "VerifiedAsset"
+              }]
+              Default = "InvalidAsset"
+            }
+            VerifiedAsset = { Type = "Succeed" }
+            InvalidAsset  = { Type = "Fail", Error = "PinnedReleaseAssetUnavailable" }
+          }
+        }]
+        Catch = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
+        Next  = "CreateCluster"
+      }
+      RunBoundedHadoop = {
+        Type     = "Task"
+        Resource = "arn:aws:states:::elasticmapreduce:addStep.sync"
+        Arguments = {
+          ClusterId = "{% $clusterId %}"
+          Step = {
+            Name            = "Bounded DBLP J01 J07 J08 J09"
+            ActionOnFailure = "CONTINUE"
+            HadoopJarStep = {
+              Jar  = "command-runner.jar"
+              Args = "{% $append(${jsonencode(local.pipeline_graph_launcher_args)}, $runId) %}"
+            }
+          }
+        }
+        TimeoutSeconds = 960
+        Catch          = local.pipeline_error_cleanup
+        Next           = "HeadPublicationSeal"
+      }
+      HeadPublicationSeal = {
+        Type     = "Task"
+        Resource = "arn:aws:states:::aws-sdk:s3:headObject"
+        Arguments = {
+          Bucket              = aws_s3_bucket.lake["curated"].bucket
+          ExpectedBucketOwner = var.aws_account_id
+          Key                 = "{% $workKey & '_PUBLICATION_SUCCESS' %}"
+        }
+        TimeoutSeconds = 20
+        Catch          = local.pipeline_error_cleanup
+        Next           = "CheckPublicationSeal"
+      }
+      CheckPublicationSeal = {
+        Type = "Choice"
+        Choices = [{
+          Condition = "{% $states.input.ContentLength = 72 %}"
+          Next      = "TerminateSucceeded"
+        }]
+        Default = "TerminateFailed"
+      }
+      ReportSuccess = {
+        Type = "Pass"
+        Output = {
+          mode                 = "hadoop-j09"
+          releaseLabel         = "emr-7.14.0"
+          codeVersion          = var.bounded_pipeline.revision
+          datasetSnapshot      = var.bounded_pipeline.snapshot_label
+          runId                = "{% $runId %}"
+          clusterId            = "{% $clusterId %}"
+          logUri               = "{% '${local.pipeline_log_uri}' & $clusterId & '/' %}"
+          evidencePrefix       = "{% $hadoopOutput %}"
+          manifestS3Uri        = "{% $hadoopOutput & 'j09/_run-manifest.json' %}"
+          publicationSealS3Uri = "{% $hadoopOutput & '_PUBLICATION_SUCCESS' %}"
+        }
+        End = true
+      }
+    }) : "{}"), local.pipeline_spark == null ? {} : {
     RunSpark = {
       Type     = "Task"
       Resource = "arn:aws:states:::elasticmapreduce:addStep.sync"
@@ -261,12 +375,13 @@ resource "aws_sfn_state_machine" "bounded" {
   name     = local.pipeline_name
   role_arn = aws_iam_role.pipeline.arn
   type     = "STANDARD"
+  publish  = local.pipeline_on
   definition = jsonencode({
     Comment        = "Bounded ScholarChain EMR workflow pinned by its reviewed Terraform plan."
     QueryLanguage  = "JSONata"
     StartAt        = local.pipeline_runs_enabled ? "ValidateRequest" : "PipelineDisabled"
     States         = jsondecode(local.pipeline_states)
-    TimeoutSeconds = 2700
+    TimeoutSeconds = local.pipeline_four_stage ? 3420 : 2700
   })
 
   logging_configuration {
@@ -282,7 +397,7 @@ resource "aws_sfn_state_machine" "bounded" {
     }
 
     precondition {
-      condition     = !local.pipeline_on || (var.enable_private_egress && var.ephemeral)
+      condition     = !local.pipeline_runs_enabled || (var.enable_private_egress && var.ephemeral)
       error_message = "Bounded course runs require explicit ephemeral mode and private egress."
     }
   }
@@ -297,9 +412,25 @@ resource "aws_sfn_state_machine" "bounded" {
     aws_iam_role_policy_attachment.emr_ec2,
     aws_s3_bucket_policy.lake_tls["raw"],
     aws_s3_bucket_policy.lake_tls["artifact"],
+    aws_s3_bucket_policy.lake_tls["curated"],
   ]
 }
 
 output "pipeline_state_machine_arn" {
   value = aws_sfn_state_machine.bounded.arn
+}
+
+output "pipeline_state_machine_version_arn" {
+  value = aws_sfn_state_machine.bounded.state_machine_version_arn
+}
+
+output "pipeline_run_binding" {
+  description = "Approved Hadoop publication scope for the independent operator readback."
+  value = jsonencode(local.pipeline_four_stage ? {
+    mode          = "hadoop-j09"
+    revision      = var.bounded_pipeline.revision
+    snapshotLabel = var.bounded_pipeline.snapshot_label
+    curatedBucket = aws_s3_bucket.lake["curated"].bucket
+    logBucket     = aws_s3_bucket.lake["log"].bucket
+  } : null)
 }

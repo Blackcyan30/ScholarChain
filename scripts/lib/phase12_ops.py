@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,7 +21,12 @@ HEX_COMMIT = r"[0-9a-f]{40}"
 HEX_SHA = r"[0-9a-f]{64}"
 RUN_ID = r"[a-z0-9][a-z0-9-]{0,47}"
 IMAGE_DIGEST = rf"sha256:{HEX_SHA}"
-PLAN_OPERATIONS = ("foundation", "release", "rollback")
+PLAN_OPERATIONS = ("foundation", "release", "rollback", "nat-off")
+NAT_DELETIONS = {"aws_nat_gateway.private_egress[0]", "aws_eip.nat[0]"}
+TERMINAL_EXECUTION_EVENTS = {
+    "SUCCEEDED": "ExecutionSucceeded", "FAILED": "ExecutionFailed",
+    "ABORTED": "ExecutionAborted", "TIMED_OUT": "ExecutionTimedOut",
+}
 ECS_TYPES = {"aws_ecs_task_definition", "aws_ecs_service"}
 STATEFUL = {
     "aws_s3_bucket", "aws_s3vectors_vector_bucket", "aws_s3vectors_index",
@@ -32,6 +37,18 @@ STATEFUL = {
 
 class OperationError(Exception):
     pass
+
+
+class AwsCommandError(OperationError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(f"AWS CLI returned {code}")
+
+
+class NatDrainError(OperationError):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(f"NAT-off drain {status}: {message}")
 
 
 def require(condition, message):
@@ -53,6 +70,13 @@ def command(args, *, timeout=30, live_output=False, env=None, stdin=None):
         raise OperationError(f"{args[0]} timed out after {timeout}s") from None
     except OSError:
         raise OperationError(f"could not start {args[0]}") from None
+    if result.returncode and args[0] == "aws" and result.stderr:
+        aws_error = re.search(
+            r"An error occurred \(([A-Za-z0-9_.:-]{1,80})\) when calling the \w+ operation",
+            result.stderr,
+        )
+        if aws_error is not None:
+            raise AwsCommandError(aws_error[1])
     require(result.returncode == 0, f"{args[0]} failed with exit {result.returncode}")
     return "" if live_output else result.stdout.strip()
 
@@ -106,10 +130,16 @@ def new_receipt(path):
     return output
 
 
-def load_receipt(path):
-    require(path.is_file() and path.stat().st_size <= 131072, "missing or oversized plan receipt")
-    result = parse_json(path.read_text(encoding="utf-8"), "plan receipt")
-    require(isinstance(result, dict), "invalid plan receipt")
+def load_receipt(path, *, expected_sha256=None, label="plan receipt"):
+    require(path.is_file(), f"missing {label}")
+    with path.open("rb") as source:
+        data = source.read(131073)
+    require(len(data) <= 131072, f"oversized {label}")
+    if expected_sha256 is not None:
+        require(hashlib.sha256(data).hexdigest() == expected_sha256,
+                f"approved {label} SHA-256 mismatch")
+    result = parse_json(data, label)
+    require(isinstance(result, dict), f"invalid {label}")
     return result
 
 
@@ -139,14 +169,14 @@ class Target:
             AWS_PAGER="", TF_IN_AUTOMATION="1", TF_INPUT="0",
         )
 
-    def aws(self, *args, json_output=True):
+    def aws(self, *args, json_output=True, timeout=30):
         flags = [
             "aws", "--profile", self.profile, "--region", REGION,
             "--cli-connect-timeout", "5", "--cli-read-timeout", "15", "--no-cli-pager",
         ]
         if json_output:
             flags += ["--output", "json"]
-        output = command([*flags, *args], env=self.env)
+        output = command([*flags, *args], env=self.env, timeout=timeout)
         return parse_json(output, "AWS CLI") if json_output else output
 
     def identify(self):
@@ -182,17 +212,60 @@ def gate_fields(gate, *names):
     return fields
 
 
-def approvals(gate, commit, environment, digest, cost):
+def approvals(gate, commit, environment, digest, cost, *, nat_off=False):
     fields = gate_fields(
         gate,
         "APPROVED-COMMIT", "APPROVED-ENVIRONMENT", "APPROVED-PLAN-SHA256",
         "COST-ESTIMATE-USD", "BUDGET-REMAINING-USD",
+        *(("APPROVED-OPERATION", "APPROVED-DRAIN-RECEIPT-SHA256", "APPROVED-RUN-ID",
+           "APPROVED-STATE-MACHINE-VERSION-ARN") if nat_off else ()),
     )
     require(fields["APPROVED-COMMIT"] == commit, "human gate commit mismatch")
     require(fields["APPROVED-ENVIRONMENT"] == environment, "human gate environment mismatch")
     require(fields["APPROVED-PLAN-SHA256"] == digest, "human gate plan SHA-256 mismatch")
     require(usd(fields["COST-ESTIMATE-USD"]) == cost, "human gate cost estimate mismatch")
     require(cost <= usd(fields["BUDGET-REMAINING-USD"]), "estimated cost exceeds remaining budget")
+    if nat_off:
+        require(fields["APPROVED-OPERATION"] == "nat-off",
+                "human gate must approve the NAT-off operation")
+    return fields
+
+
+def approved_drain_run(args, target, commit, fields):
+    path = getattr(args, "drain_receipt", None)
+    require(path is not None, "NAT-off requires --drain-receipt for the approved exact run")
+    digest = fields["APPROVED-DRAIN-RECEIPT-SHA256"]
+    recorded = load_receipt(path, expected_sha256=digest, label="NAT-off run receipt")
+    run = fields["APPROVED-RUN-ID"]
+    require(re.fullmatch(RUN_ID, run), "invalid approved drain run ID")
+    base = pipeline_machine_arn(target, recorded.get("stateMachineArn"))
+    version = fields["APPROVED-STATE-MACHINE-VERSION-ARN"]
+    require(re.fullmatch(re.escape(base) + r":[1-9][0-9]*", version),
+            "NAT-off gate must identify the approved numeric workflow version")
+    execution = base.replace(":stateMachine:", ":execution:") + ":" + run
+    workflow = base.rsplit(":", 1)[-1]
+    expected = {
+        "account": target.account, "environment": target.environment, "region": REGION,
+        "commit": commit, "runId": run, "executionArn": execution, "stateMachineVersionArn": version,
+        "clusterReconciliation": {"clusterName": f"{workflow}-{run}", "workflowTag": workflow,
+                                  "releaseLabel": "emr-7.14.0"},
+    }
+    require(all(recorded.get(key) == value for key, value in expected.items()),
+            "NAT-off receipt differs from the approved course run identity")
+    approval = recorded.get("approval")
+    require(isinstance(approval, dict) and
+            all(isinstance(approval.get(key), str) and re.fullmatch(HEX_SHA, approval[key])
+                for key in ("planSha256", "deploymentReceiptSha256")) and
+            isinstance(recorded.get("definitionSha256"), str) and
+            re.fullmatch(HEX_SHA, recorded["definitionSha256"]),
+            "NAT-off run receipt lacks the approved workflow and deployment binding")
+    recorded_status = recorded.get("awsStatus")
+    require(isinstance(recorded_status, str) and recorded_status in TERMINAL_EXECUTION_EVENTS and
+            (recorded.get("status") == recorded_status or
+             (recorded_status == "SUCCEEDED" and recorded.get("status") == "VALIDATION_FAILED")),
+            "NAT-off requires a terminal run receipt. Reconcile it with the read-only --resume.")
+    emr_end_time(recorded.get("stoppedAt"), "run receipt stop timestamp")
+    return recorded | {"drainReceiptSha256": digest}
 
 
 def approved_run(args, target, commit):
@@ -207,6 +280,8 @@ def approved_run(args, target, commit):
     fields = gate_fields(
         args.human_gate, *expected,
         "APPROVED-RUN-LIMIT-USD", "COST-ESTIMATE-USD", "BUDGET-REMAINING-USD",
+        "APPROVED-PLAN-SHA256", "APPROVED-DEPLOYMENT-RECEIPT-SHA256",
+        "APPROVED-STATE-MACHINE-VERSION-ARN",
     )
     for name, value in expected.items():
         require(fields[name] == value, f"human gate {name} mismatch")
@@ -214,18 +289,50 @@ def approved_run(args, target, commit):
     limit = usd(fields["APPROVED-RUN-LIMIT-USD"])
     balance = usd(fields["BUDGET-REMAINING-USD"])
     require(estimate <= limit <= balance, "approved run estimate or limit exceeds the budget")
-    return {"estimatedCostUsd": str(estimate), "approvedLimitUsd": str(limit)}
+    plan_hash = sha256(args.plan)
+    require(plan_hash == fields["APPROVED-PLAN-SHA256"], "approved pipeline plan SHA-256 mismatch")
+    deployed = load_receipt(
+        args.deployment_receipt, expected_sha256=fields["APPROVED-DEPLOYMENT-RECEIPT-SHA256"],
+        label="pipeline deployment receipt",
+    )
+    expected_deployment = {
+        "account": target.account, "environment": target.environment,
+        "region": REGION, "commit": commit, "planSha256": plan_hash,
+    }
+    require(all(deployed.get(key) == value for key, value in expected_deployment.items())
+            and deployed.get("operation") in {"foundation", "release"}
+            and deployed.get("status") in {"WORKFLOW_VERIFIED", "READY"},
+            "pipeline deployment receipt does not identify the approved landed plan")
+    workflow = deployed.get("workflow")
+    require(isinstance(workflow, dict) and workflow.get("arn") == args.state_machine_arn and
+            workflow.get("versionArn") == fields["APPROVED-STATE-MACHINE-VERSION-ARN"],
+            "pipeline deployment receipt does not identify the approved workflow version")
+    return {
+        "estimatedCostUsd": str(estimate), "approvedLimitUsd": str(limit), "planSha256": plan_hash,
+        "deploymentReceiptSha256": fields["APPROVED-DEPLOYMENT-RECEIPT-SHA256"],
+    }, workflow
 
 
 def change_summary(document, operation):
     require(operation in PLAN_OPERATIONS, "unsupported plan operation")
     counts = {name: 0 for name in ("create", "update", "delete")}
     notable = {"stateful": [], "iam": [], "high_cost": []}
+    nat_deleted = set()
     for item in document.get("resource_changes", []):
         actions = item["change"]["actions"]
         kind = item["type"]
         if actions in (["no-op"], ["read"]):
             continue
+        if operation == "nat-off":
+            address = item["address"]
+            allowed = address in NAT_DELETIONS or re.fullmatch(
+                r'aws_route\.app_egress\["us-east-2[a-z]"\]|'
+                r'aws_vpc_security_group_egress_rule\.private_https\["[a-z0-9_-]+"\]',
+                address,
+            )
+            require(actions == ["delete"] and allowed,
+                    f"NAT-off plan includes a non-egress change: {address}")
+            nat_deleted.add(address)
         require(set(actions) <= counts.keys(), "unrecognized planned resource action")
         for action in actions:
             counts[action] += 1
@@ -236,7 +343,7 @@ def change_summary(document, operation):
             notable["iam"].append(detail)
         if kind.startswith(("aws_ecs_", "aws_emr_", "aws_neptune_", "aws_nat_", "aws_lb")):
             notable["high_cost"].append(detail)
-        if "delete" in actions:
+        if "delete" in actions and operation != "nat-off":
             require(kind == "aws_ecs_task_definition" and "create" in actions,
                     f"replacement/deletion requires human handling: {item['address']}")
         if operation == "rollback":
@@ -249,6 +356,8 @@ def change_summary(document, operation):
                 other_fields = (before.keys() | after.keys()) - {"task_definition"}
                 require(all(before.get(name) == after.get(name) for name in other_fields),
                         "rollback may change only the service task definition")
+    if operation == "nat-off":
+        require(NAT_DELETIONS <= nat_deleted, "NAT-off plan must delete the course NAT and EIP")
     return {"actions": counts, **notable}
 
 
@@ -337,6 +446,33 @@ def verify_planned_images(document, image):
             )
 
 
+def planned_pipeline_workflow(document, target):
+    entries = [item for item in document.get("resource_changes", [])
+               if item.get("address") == "aws_sfn_state_machine.bounded"
+               and item.get("type") == "aws_sfn_state_machine"]
+    bootstrap = ("Land an inert foundation with bounded_pipeline = null, stage the pinned "
+                 "assets, then save a new enable plan against the deployed foundation.")
+    require(len(entries) == 1,
+            f"saved plan must contain the exact planned workflow definition. {bootstrap}")
+    change = entries[0]["change"]
+    after, unknown = change.get("after"), change.get("after_unknown", {})
+    require(isinstance(after, dict) and isinstance(unknown, dict) and
+            not any(unknown.get(key) for key in ("definition", "name", "role_arn", "type", "publish"))
+            and isinstance(after.get("definition"), str) and after.get("type") == "STANDARD"
+            and after.get("publish") is True and isinstance(after.get("name"), str),
+            f"planned workflow definition or publication settings are unknown. {bootstrap}")
+    name = after["name"]
+    base = pipeline_machine_arn(
+        target, f"arn:aws:states:{REGION}:{target.account}:stateMachine:{name}",
+    )
+    role = f"arn:aws:iam::{target.account}:role/{name}"
+    require(after.get("role_arn") == role, "planned workflow role is outside the approved scope")
+    definition, digest = workflow_definition_digest(after["definition"], "planned workflow definition")
+    require(definition.get("StartAt") == "ValidateRequest",
+            "planned workflow definition does not enable bounded starts")
+    return {"arn": base, "roleArn": role, "definitionSha256": digest}
+
+
 def inspect_plan(target, path, operation, digest):
     document = parse_json(target.tf("show", "-json", str(path)), "saved Terraform plan")
     summary = change_summary(document, operation)
@@ -349,7 +485,22 @@ def inspect_plan(target, path, operation, digest):
             document.get("variables", {}).get("runtime_stop_at", {}).get("value")
         )
     else:
-        require(not active, "foundation plans may not start runtime tasks")
+        require(not active, f"{operation} plans require zero active runtime tasks")
+    variables = document.get("variables", {})
+    if operation == "nat-off":
+        def setting(name):
+            return variables.get(name, {}).get("value")
+
+        pipeline_config = setting("bounded_pipeline")
+        require(isinstance(pipeline_config, dict) and pipeline_config.get("mode") == "hadoop-j09"
+                and setting("pipeline_accepts_new_runs") is False
+                and setting("enable_private_egress") is False
+                and setting("course_cleanup_enabled") is False,
+                "NAT-off requires retained inert Hadoop configuration and cleanup disabled")
+    if (variables.get("bounded_pipeline", {}).get("value") is not None
+            and variables.get("pipeline_accepts_new_runs", {}).get("value", True)
+            and not variables.get("course_cleanup_enabled", {}).get("value", False)):
+        summary["pipelineVersioned"] = planned_pipeline_workflow(document, target)
     return summary, active
 
 
@@ -403,7 +554,14 @@ def candidate(args, target, allowed):
     require(all(receipt.get(key) == value for key, value in expected.items()),
             "saved plan or target does not match the plan receipt")
     require(receipt.get("operation") in allowed, "saved plan has the wrong operation")
-    approvals(args.human_gate, commit, target.environment, digest, usd(receipt.get("estimatedCostUsd")))
+    nat_off = receipt["operation"] == "nat-off"
+    fields = approvals(args.human_gate, commit, target.environment, digest,
+                       usd(receipt.get("estimatedCostUsd")), nat_off=nat_off)
+    if nat_off:
+        receipt["drainRun"] = approved_drain_run(args, target, commit, fields)
+    else:
+        require(getattr(args, "drain_receipt", None) is None,
+                "--drain-receipt requires the NAT-off operation")
     return path, backend, receipt
 
 
@@ -455,10 +613,11 @@ def verify_services(target, active, image, digest):
 
 
 def deploy(args, target):
-    allowed = {"rollback"} if args.rollback else {"foundation", "release"}
+    nat_off = getattr(args, "nat_off", False)
+    allowed = {"nat-off"} if nat_off else ({"rollback"} if args.rollback else {"foundation", "release"})
     path, backend, receipt = candidate(args, target, allowed)
     output = new_receipt(args.receipt)
-    runtime = receipt["operation"] != "foundation"
+    runtime = receipt["operation"] in {"release", "rollback"}
     if runtime:
         require(args.base_url and args.question, "release and rollback require a smoke URL and question")
         smoke_preflight(args, receipt["commit"], receipt["planSha256"])
@@ -472,10 +631,8 @@ def deploy(args, target):
     require(active == receipt["activeServices"] and summary == receipt["summary"],
             "saved plan contents changed since review")
     image = verify_ecr(target, receipt) if runtime else None
-    require(sha256(path) == receipt["planSha256"], "saved plan changed before application")
     if runtime:
         runtime_stop_time(summary["runtimeStopAt"])
-    step(f"apply human-approved saved plan {receipt['planSha256']}")
     evidence = {key: receipt[key] for key in (
         "account", "region", "environment", "commit", "planSha256", "operation",
         "runtimeRevision", "imageDigest",
@@ -484,10 +641,24 @@ def deploy(args, target):
     if runtime:
         evidence["runtimeStopAt"] = summary["runtimeStopAt"]
     try:
+        if nat_off:
+            try:
+                evidence["natDrain"] = verify_nat_drain(target, receipt["drainRun"])
+            except NatDrainError as error:
+                evidence["status"] = error.status
+                evidence["natDrainError"] = str(error)
+                raise
+        require(sha256(path) == receipt["planSha256"], "saved plan changed before application")
+        step(f"apply human-approved saved plan {receipt['planSha256']}")
         target.tf("apply", "-input=false", "-lock-timeout=60s", str(path), timeout=900, live_output=True)
         evidence["status"] = "APPLIED"
         require(target.output("environment") == target.environment and target.output("region") == REGION,
                 "applied stack outputs did not identify the approved environment and region")
+        if summary.get("pipelineVersioned"):
+            evidence["workflow"] = capture_workflow(
+                target, receipt["commit"], summary["pipelineVersioned"],
+            )
+            evidence["status"] = "WORKFLOW_VERIFIED"
         if runtime:
             evidence["taskDefinitions"] = verify_services(target, active, image, receipt["imageDigest"])
             evidence["status"] = "REVISION_VERIFIED"
@@ -617,55 +788,456 @@ def pipeline_evidence(raw, run_id):
     return {
         name: details[name] for name in (
             "runId", "clusterId", "logUri", "evidencePrefix", "datasetSnapshot", "manifestS3Uri",
+            "mode", "codeVersion", "releaseLabel", "publicationSealS3Uri",
         ) if isinstance(details.get(name), str) and 0 < len(details[name]) <= 2048
     }
+
+
+def pipeline_binding(binding, commit):
+    if binding is None:
+        return binding
+    require(isinstance(binding, dict) and binding.keys() == {
+        "mode", "revision", "snapshotLabel", "curatedBucket", "logBucket",
+    }, "invalid Terraform pipeline run binding")
+    require(binding["mode"] == "hadoop-j09" and binding["revision"] == commit,
+            "pipeline run binding does not match the approved mode and revision")
+    fields = (
+        ("snapshotLabel", r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}"),
+        ("curatedBucket", r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"),
+        ("logBucket", r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"),
+    )
+    require(all(isinstance(binding[key], str) and re.fullmatch(pattern, binding[key])
+                for key, pattern in fields), "invalid Terraform pipeline binding fields")
+    return binding
+
+
+def pipeline_machine_arn(target, arn):
+    pattern = rf"arn:aws:states:{REGION}:{target.account}:stateMachine:[A-Za-z0-9_-]{{1,80}}"
+    require(isinstance(arn, str) and re.fullmatch(pattern, arn),
+            "pipeline ARN is outside the approved target")
+    return arn
+
+
+def workflow_definition_digest(raw, label):
+    definition = parse_json(raw, label)
+    require(isinstance(definition, dict) and isinstance(definition.get("States"), dict),
+            f"missing {label}")
+    try:
+        encoded = json.dumps(
+            definition, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode()
+    except (ValueError, RecursionError):
+        raise OperationError(f"invalid {label}") from None
+    return definition, hashlib.sha256(encoded).hexdigest()
+
+
+def workflow_definition(target, arn, base):
+    description = target.aws("stepfunctions", "describe-state-machine", "--state-machine-arn", arn)
+    workflow = base.rsplit(":", 1)[-1]
+    role = f"arn:aws:iam::{target.account}:role/{workflow}"
+    require(description.get("stateMachineArn") == arn and description.get("type") == "STANDARD" and
+            description.get("status") == "ACTIVE" and description.get("roleArn") == role,
+            "effective workflow identity is outside the approved scope")
+    definition, digest = workflow_definition_digest(
+        description.get("definition"), "effective workflow definition",
+    )
+    return definition, {"roleArn": role, "definitionSha256": digest,
+                        "revisionId": description.get("revisionId")}
+
+
+def check_workflow_version(target, base, version):
+    require(isinstance(version, str) and re.fullmatch(re.escape(base) + r":[1-9][0-9]*", version),
+            "expected a numeric immutable Step Functions version ARN")
+    definition, proof = workflow_definition(target, version, base)
+    require(definition.get("StartAt") == "ValidateRequest",
+            "approved workflow definition does not enable bounded starts")
+    return {"arn": base, "versionArn": version, **proof}
+
+
+def capture_workflow(target, commit, planned):
+    base = pipeline_machine_arn(target, target.output("pipeline_state_machine_arn"))
+    version = target.output("pipeline_state_machine_version_arn")
+    binding = pipeline_binding(parse_json(target.output("pipeline_run_binding"),
+                                          "Terraform pipeline run binding"), commit)
+    proof = check_workflow_version(target, base, version)
+    _, current = workflow_definition(target, base, base)
+    require(all(proof.get(key) == value and (key == "arn" or current.get(key) == value)
+                for key, value in planned.items()) and
+            all(proof[key] == value for key, value in current.items()),
+            "effective workflow definition or role differs from the approved saved plan")
+    return proof | {"binding": binding}
+
+
+def nat_drain_observation(target, base):
+    name = base.rsplit(":", 1)[-1]
+    definition, proof = workflow_definition(target, base, base)
+    if (definition.get("StartAt") != "PipelineDisabled" or
+            set(definition["States"]) != {"PipelineDisabled"} or
+            definition["States"]["PipelineDisabled"].get("Type") != "Fail"):
+        raise NatDrainError("DRAIN_RETRY", "the current workflow still permits starts")
+    if not isinstance(proof["revisionId"], str) or not proof["revisionId"]:
+        raise NatDrainError("DRAIN_UNKNOWN", "the disabled workflow revision is missing")
+    response = target.aws("iam", "get-role-policy", "--role-name", name,
+                          "--policy-name", "run-and-terminate-course-emr")
+    policy = response.get("PolicyDocument")
+    if isinstance(policy, str):
+        policy = parse_json(unquote(policy), "deployed workflow IAM policy")
+    denial = {"Sid": "DenyHistoricalWorkflowClusterStarts", "Effect": "Deny",
+              "Action": "elasticmapreduce:RunJobFlow", "Resource": "*"}
+    if not isinstance(policy, dict) or not isinstance(policy.get("Statement"), list):
+        raise NatDrainError("DRAIN_UNKNOWN", "the workflow launch policy is unreadable")
+    if denial not in policy["Statement"]:
+        raise NatDrainError("DRAIN_RETRY", "historical workflow versions lack a launch deny")
+    simulation = target.aws(
+        "iam", "simulate-principal-policy", "--policy-source-arn", proof["roleArn"],
+        "--action-names", "elasticmapreduce:RunJobFlow", "--no-paginate",
+    )
+    results = simulation.get("EvaluationResults")
+    if (simulation.get("IsTruncated") is not False or not isinstance(results, list)
+            or len(results) != 1 or results[0].get("EvalActionName") != denial["Action"]
+            or results[0].get("EvalResourceName") != "*"
+            or results[0].get("EvalDecision") not in {"explicitDeny", "implicitDeny", "allowed"}):
+        raise NatDrainError("DRAIN_UNKNOWN", "the IAM launch evaluation is incomplete")
+    if results[0]["EvalDecision"] != "explicitDeny":
+        raise NatDrainError("DRAIN_RETRY", "IAM evaluation has not reported an explicit launch deny")
+
+    # The base ARN enumerates executions across versions, including old published revisions.
+    executions = target.aws(
+        "stepfunctions", "list-executions", "--state-machine-arn", base,
+        "--status-filter", "RUNNING", "--no-paginate",
+    )
+    if not isinstance(executions.get("executions"), list) or executions.get("nextToken"):
+        raise NatDrainError("DRAIN_UNKNOWN", "the workflow execution inventory is incomplete")
+    if executions["executions"]:
+        raise NatDrainError("DRAIN_RETRY", "a workflow execution is still running")
+    clusters = target.aws(
+        "emr", "list-clusters", "--cluster-states", "STARTING", "BOOTSTRAPPING",
+        "RUNNING", "WAITING", "TERMINATING", "--no-paginate",
+    )
+    entries = clusters.get("Clusters")
+    if (not isinstance(entries, list) or clusters.get("Marker") or
+            any(not isinstance(cluster.get("Name"), str) for cluster in entries)):
+        raise NatDrainError("DRAIN_UNKNOWN", "the EMR cluster inventory is incomplete")
+    if any(cluster["Name"].startswith(name + "-") for cluster in entries):
+        raise NatDrainError("DRAIN_RETRY", "a course workflow cluster is still active")
+    return proof
+
+
+def drain_create_evidence(target, execution_arn, status, payload):
+    history = target.aws(
+        "stepfunctions", "get-execution-history", "--execution-arn", execution_arn,
+        "--include-execution-data", "--page-size", "100", "--max-items", "512",
+    )
+    events = history.get("events")
+    if (not isinstance(events, list) or len(events) < 2 or len(events) > 512
+            or history.get("NextToken") or history.get("nextToken")
+            or any(not isinstance(event, dict) or type(event.get("id")) is not int
+                   or event["id"] != number for number, event in enumerate(events, 1))
+            or events[0].get("type") != "ExecutionStarted"
+            or events[0].get("executionStartedEventDetails", {}).get("input") != payload
+            or events[-1].get("type") != TERMINAL_EXECUTION_EVENTS[status]
+            or any(event.get("type") == "ExecutionRedriven" for event in events)):
+        raise NatDrainError("DRAIN_UNKNOWN", "history is incomplete, redriven or differs from the approved run")
+
+    entries = [event for event in events if event.get("type") == "TaskStateEntered" and
+               event.get("stateEnteredEventDetails", {}).get("name") == "CreateCluster"]
+    exits = [event for event in events if event.get("type") == "TaskStateExited" and
+             event.get("stateExitedEventDetails", {}).get("name") == "CreateCluster"]
+    if not entries and not exits and status == "FAILED":
+        stopped = events[-2]
+        name = stopped.get("stateEnteredEventDetails", {}).get("name")
+        if (stopped.get("type") == "FailStateEntered" and name in {"InvalidRequest", "InvalidInput"}
+                and events[-1].get("previousEventId") == stopped["id"]):
+            return {"noClusterState": name, "historyEventId": stopped["id"]}
+
+    if len(entries) != 1 or len(exits) != 1 or exits[0]["id"] <= entries[0]["id"]:
+        raise NatDrainError("DRAIN_UNKNOWN",
+                            "cluster creation is ambiguous. Reconcile the CreateCluster history.")
+    event = exits[0]
+    while event["id"] > entries[0]["id"]:
+        previous = event.get("previousEventId")
+        if type(previous) is not int or not 0 < previous < event["id"]:
+            raise NatDrainError("DRAIN_UNKNOWN", "cluster creation history is incomplete")
+        event = events[previous - 1]
+    if event["id"] != entries[0]["id"]:
+        raise NatDrainError("DRAIN_UNKNOWN", "cluster response is unrelated to the recorded CreateCluster state")
+    details = parse_json(exits[0]["stateExitedEventDetails"].get("output"), "CreateCluster history output")
+    cluster = details.get("ClusterId") if isinstance(details, dict) else None
+    if not isinstance(cluster, str) or not re.fullmatch(r"j-[A-Za-z0-9]{1,64}", cluster):
+        raise NatDrainError("DRAIN_UNKNOWN", "CreateCluster history lacks the exact EMR cluster ID")
+    return {"clusterId": cluster, "historyEventId": exits[0]["id"]}
+
+
+def verify_drain_run(target, run):
+    base, version = run["stateMachineArn"], run["stateMachineVersionArn"]
+    execution_arn, name = run["executionArn"], run["runId"]
+    version_proof = check_workflow_version(target, base, version)
+    if version_proof["definitionSha256"] != run["definitionSha256"]:
+        raise NatDrainError("DRAIN_UNKNOWN", "approved immutable workflow definition differs from receipt")
+    payload = json.dumps({"runId": name}, separators=(",", ":"))
+    try:
+        execution = describe_approved_execution(target, execution_arn, base, version, name, payload)
+    except AwsCommandError as error:
+        if error.code == "ExecutionDoesNotExist":
+            raise NatDrainError(
+                "DRAIN_UNKNOWN", "approved execution is missing or expired. Reconcile its exact history.",
+            ) from None
+        raise
+    status = execution.get("status")
+    if status in {"RUNNING", "PENDING_REDRIVE"}:
+        raise NatDrainError("DRAIN_RETRY",
+                            f"approved execution is {status}. Reconcile with --resume.")
+    if status not in TERMINAL_EXECUTION_EVENTS or status != run["awsStatus"] or execution.get("redriveCount", 0):
+        raise NatDrainError("DRAIN_UNKNOWN",
+                            "terminal execution differs from the signed receipt. Reconcile with --resume.")
+    stopped_at = emr_end_time(execution.get("stopDate"), "Step Functions stop timestamp")
+    if stopped_at != emr_end_time(run.get("stoppedAt"), "run receipt stop timestamp"):
+        raise NatDrainError("DRAIN_UNKNOWN", "execution stop time differs from the signed receipt")
+    proof = drain_create_evidence(target, execution_arn, status, payload)
+    cluster_id = proof.get("clusterId")
+    if any(run.get(key, {}).get("clusterId") not in (None, cluster_id)
+           for key in ("output", "clusterTermination")):
+        raise NatDrainError("DRAIN_UNKNOWN", "matching cluster ID differs from the signed receipt")
+    if status == "SUCCEEDED":
+        output = pipeline_evidence(execution.get("output"), name)
+        if output["clusterId"] != cluster_id or output.get("mode") != "hadoop-j09":
+            raise NatDrainError("DRAIN_UNKNOWN", "successful execution lacks matching Hadoop cluster lineage")
+    if cluster_id is not None:
+        cluster = target.aws("emr", "describe-cluster", "--cluster-id", cluster_id).get("Cluster", {})
+        scope = run["clusterReconciliation"]
+        if (cluster.get("Id") != cluster_id or cluster.get("Name") != scope["clusterName"]
+                or cluster.get("ReleaseLabel") != scope["releaseLabel"] or
+                {"Key": "ScholarChainWorkflow", "Value": scope["workflowTag"]} not in cluster.get("Tags", [])):
+            raise NatDrainError("DRAIN_UNKNOWN", "matching EMR cluster identity was not confirmed")
+        terminal = cluster.get("Status", {})
+        state = terminal.get("State")
+        if state in {"STARTING", "BOOTSTRAPPING", "RUNNING", "WAITING", "TERMINATING"}:
+            raise NatDrainError("DRAIN_RETRY",
+                                f"approved EMR cluster is {state}. Wait for termination.")
+        if state not in {"TERMINATED", "TERMINATED_WITH_ERRORS"}:
+            raise NatDrainError("DRAIN_UNKNOWN", "matching EMR cluster status is unknown")
+        proof.update(clusterState=state, clusterEndedAt=emr_end_time(terminal.get("Timeline", {}).get("EndDateTime")))
+    return {"runId": name, "executionArn": execution_arn, "stateMachineVersionArn": version,
+            "awsStatus": status, "stoppedAt": stopped_at,
+            "drainReceiptSha256": run.get("drainReceiptSha256"), **proof}
+
+
+def verify_nat_drain(target, run):
+    try:
+        base = pipeline_machine_arn(target, target.output("pipeline_state_machine_arn"))
+        if base != run["stateMachineArn"]:
+            raise NatDrainError("DRAIN_UNKNOWN", "approved run is outside the current course workflow")
+        exact = verify_drain_run(target, run)
+        fence = nat_drain_observation(target, base)
+        return {
+            "stateMachineArn": base, "disabledDefinitionSha256": fence["definitionSha256"],
+            "disabledRevisionId": fence["revisionId"], "run": exact,
+            "runningExecutions": 0, "activeWorkflowClusters": 0,
+        }
+    except NatDrainError:
+        raise
+    except (OperationError, AttributeError, KeyError, TypeError) as error:
+        message = str(error) if isinstance(error, OperationError) else "unreadable inventory response"
+        raise NatDrainError("DRAIN_UNKNOWN", message) from None
+
+
+def describe_approved_execution(target, execution_arn, base, version, name, payload, *, timeout=30):
+    result = target.aws("stepfunctions", "describe-execution", "--execution-arn", execution_arn,
+                        timeout=timeout)
+    require(result.get("executionArn") == execution_arn and result.get("name") == name and
+            result.get("stateMachineArn") == base and result.get("stateMachineVersionArn") == version
+            and result.get("stateMachineAliasArn") is None and result.get("input") == payload,
+            "execution identity, input or immutable version differs from approval")
+    return result
+
+
+def emr_end_time(value, label="EMR termination timestamp"):
+    try:
+        if type(value) in (int, float):
+            stamp = datetime.fromtimestamp(value, timezone.utc)
+        else:
+            require(isinstance(value, str), f"invalid {label}")
+            stamp = datetime.fromisoformat(value.removesuffix("Z") + (
+                "+00:00" if value.endswith("Z") else ""
+            ))
+        require(stamp.utcoffset() is not None and 2009 <= stamp.year < 2100, f"invalid {label}")
+        return stamp.astimezone(timezone.utc).isoformat()
+    except (ValueError, OverflowError, OSError):
+        raise OperationError(f"invalid {label}") from None
+
+
+def verify_hadoop_execution(target, binding, evidence, deadline):
+    report = evidence["output"]
+    run_id, cluster_id = report["runId"], report["clusterId"]
+    prefix = f"s3://{binding['curatedBucket']}/pipeline-work/{run_id}/hadoop/"
+    expected = {
+        "mode": "hadoop-j09", "releaseLabel": "emr-7.14.0", "codeVersion": binding["revision"],
+        "datasetSnapshot": binding["snapshotLabel"], "evidencePrefix": prefix,
+        "manifestS3Uri": prefix + "j09/_run-manifest.json",
+        "publicationSealS3Uri": prefix + "_PUBLICATION_SUCCESS",
+        "logUri": f"s3://{binding['logBucket']}/emr/{cluster_id}/",
+    }
+    require(all(report.get(key) == value for key, value in expected.items()),
+            "workflow result differs from approved mode, revision or publication scope")
+
+    workflow = evidence["stateMachineArn"].rsplit(":", 1)[-1]
+    cluster = target.aws("emr", "describe-cluster", "--cluster-id", cluster_id).get("Cluster", {})
+    status = cluster.get("Status", {})
+    ended_at = status.get("Timeline", {}).get("EndDateTime")
+    require(cluster.get("Id") == cluster_id and cluster.get("Name") == f"{workflow}-{run_id}"
+            and cluster.get("ReleaseLabel") == expected["releaseLabel"]
+            and [app.get("Name") for app in cluster.get("Applications", [])] == ["Hadoop"]
+            and {"Key": "ScholarChainWorkflow", "Value": workflow} in cluster.get("Tags", [])
+            and status.get("State") == "TERMINATED",
+            "approved Hadoop cluster termination was not confirmed")
+    evidence["clusterTermination"] = {"clusterId": cluster_id, "state": "TERMINATED",
+                                      "endedAt": emr_end_time(ended_at),
+                                      "releaseLabel": expected["releaseLabel"]}
+
+    remaining = int(deadline - time.monotonic())
+    require(remaining > 0, "pipeline deadline reached before Hadoop readback")
+    result = command([
+        sys.executable, "-E", "-B", str(ROOT / "scripts/lib/bounded_hadoop_publication.py"),
+        "verify", "--run-id", run_id, "--bucket", binding["curatedBucket"],
+        "--expected-bucket-owner", target.account, "--snapshot-label", binding["snapshotLabel"],
+        "--code-version", binding["revision"],
+    ], env=target.env, timeout=min(remaining, 420))
+    readback = parse_json(result, "bounded Hadoop publication verification")
+    fields = ("runId", "mode", "evidencePrefix", "manifestS3Uri", "publicationSealS3Uri",
+              "datasetSnapshot", "codeVersion")
+    require(isinstance(readback, dict) and all(readback.get(key) == report[key] for key in fields)
+            and (readback.get("acceptedRecords"), readback.get("rejectedRecords"),
+                 readback.get("pairRecords")) == (264, 0, 107),
+            "independent Hadoop readback differs from the approved result")
+    pointers = {
+        "j09S3Uri": prefix + "j09/",
+        "inputInventoryS3Uri": prefix + "j09/_input-inventory.json",
+        "publicationIndexS3Uri": prefix + "_publication-index.json",
+    }
+    stages = readback.get("stageRunIds")
+    require(type(readback.get("schemaVersion")) is int and readback["schemaVersion"] == 1 and
+            all(readback.get(key) == uri for key, uri in pointers.items()) and
+            all(isinstance(readback.get(key), str) and re.fullmatch(HEX_SHA, readback[key])
+                for key in ("j09ManifestSha256", "inputInventorySha256", "publicationIndexSha256")) and
+            isinstance(stages, list) and len(stages) == 4 and
+            all(isinstance(run, str) and re.fullmatch(r"run:[0-9a-f]{32}", run) for run in stages) and
+            len(set(stages)) == 4, "missing or invalid Hadoop v1 handoff proof")
+    evidence["hadoopReadback"] = readback
 
 
 def pipeline(args, target):
     commit = clean_commit()
     require(re.fullmatch(RUN_ID, args.run_id), "invalid bounded run ID")
-    require(60 <= args.wait_seconds <= 1800, "pipeline poll bound must be 60 to 1800 seconds")
+    require(args.wait_seconds is None or 60 <= args.wait_seconds <= 3900,
+            "pipeline poll bound must be 60 to 3900 seconds")
     output = new_receipt(args.receipt)
-    arn_pattern = rf"arn:aws:states:{REGION}:{target.account}:stateMachine:[A-Za-z0-9_-]{{1,80}}"
-    require(re.fullmatch(arn_pattern, args.state_machine_arn), "pipeline ARN is outside the approved target")
-    approval = approved_run(args, target, commit)
+    machine = pipeline_machine_arn(target, args.state_machine_arn)
+    approval, approved_workflow = approved_run(args, target, commit)
     target.identify()
-    require(target.output("pipeline_state_machine_arn") == args.state_machine_arn, "pipeline ARN mismatch")
-    machine = args.state_machine_arn
+    binding = pipeline_binding(approved_workflow.get("binding"), commit)
+    version = approved_workflow["versionArn"]
+    if not args.resume:
+        require(target.output("pipeline_state_machine_arn") == machine, "pipeline ARN mismatch")
+        require(target.output("pipeline_state_machine_version_arn") == version,
+                "deployed pipeline version differs from approval")
+        require(parse_json(target.output("pipeline_run_binding"), "Terraform pipeline run binding")
+                == binding, "deployed pipeline binding differs from approval")
+    version_proof = check_workflow_version(target, machine, version)
+    require(all(approved_workflow.get(key) == value for key, value in version_proof.items()),
+            "effective immutable workflow definition differs from the approved deployment")
+    if not args.resume:
+        _, current = workflow_definition(target, machine, machine)
+        require(all(version_proof[key] == value for key, value in current.items()),
+                "active workflow definition differs from approval")
+    maximum_wait = 3900 if binding is not None else 1800
+    wait_seconds = maximum_wait if args.wait_seconds is None else args.wait_seconds
+    require(wait_seconds <= maximum_wait, f"pipeline mode permits at most {maximum_wait} seconds")
     expected_execution = machine.replace(":stateMachine:", ":execution:") + ":" + args.run_id
+    payload = json.dumps({"runId": args.run_id}, separators=(",", ":"))
     evidence = {
         "commit": commit, "account": target.account, "region": REGION,
         "environment": target.environment, "runId": args.run_id, "stateMachineArn": machine,
         "executionArn": expected_execution, "status": "SUBMISSION_UNKNOWN",
+        "stateMachineVersionArn": version, "definitionSha256": version_proof["definitionSha256"],
         "approval": {"gate": args.human_gate, "profile": target.profile, **approval},
     }
+    if binding is not None:
+        workflow = machine.rsplit(":", 1)[-1]
+        evidence["clusterReconciliation"] = {
+            "clusterName": f"{workflow}-{args.run_id}", "workflowTag": workflow,
+            "releaseLabel": "emr-7.14.0",
+        }
     try:
-        step(f"submit approved bounded pipeline runId={args.run_id}")
-        start = target.aws(
-            "stepfunctions", "start-execution", "--state-machine-arn", machine,
-            "--name", args.run_id, "--input", json.dumps({"runId": args.run_id}, separators=(",", ":")),
-        )
-        require(start.get("executionArn") == expected_execution, "execution ARN mismatch")
-        evidence["startedAt"] = start.get("startDate")
-        evidence["status"] = "RUNNING"
-        evidence["awsStatus"] = "RUNNING"
-        deadline = time.monotonic() + args.wait_seconds
-        while time.monotonic() < deadline:
-            result = target.aws("stepfunctions", "describe-execution", "--execution-arn", expected_execution)
+        execution = None
+        if not args.resume:
+            try:
+                execution = describe_approved_execution(
+                    target, expected_execution, machine, version, args.run_id, payload,
+                )
+            except AwsCommandError as error:
+                if error.code != "ExecutionDoesNotExist":
+                    raise
+            if execution is None:
+                step(f"submit approved bounded pipeline runId={args.run_id}")
+                try:
+                    start = target.aws(
+                        "stepfunctions", "start-execution", "--state-machine-arn", version,
+                        "--name", args.run_id, "--input", payload,
+                    )
+                except OperationError:
+                    evidence["submission"] = "RECONCILE"
+                else:
+                    require(start.get("executionArn") == expected_execution, "execution ARN mismatch")
+                    evidence["startedAt"] = start.get("startDate")
+            else:
+                evidence["submission"] = "EXISTING"
+        else:
+            evidence["submission"] = "RESUME_ONLY"
+        deadline = time.monotonic() + wait_seconds
+        while (remaining := deadline - time.monotonic()) > 0:
+            if execution is None:
+                try:
+                    execution = describe_approved_execution(
+                        target, expected_execution, machine, version, args.run_id, payload,
+                        timeout=min(30, remaining),
+                    )
+                except AwsCommandError as error:
+                    if error.code != "ExecutionDoesNotExist":
+                        raise
+                    evidence["status"] = "AWAITING_VISIBILITY"
+                    time.sleep(min(10, max(0, deadline - time.monotonic())))
+                    continue
+            result, execution = execution, None
+            evidence["startedAt"] = result.get("startDate", evidence.get("startedAt"))
             status = result["status"]
             evidence["awsStatus"] = status
+            evidence["status"] = status
             if status != "RUNNING":
-                evidence["status"] = status
                 evidence["stoppedAt"] = result.get("stopDate")
+                workflow_error = result.get("error")
+                if isinstance(workflow_error, str) and re.fullmatch(
+                    r"[A-Za-z0-9_.:-]{1,128}", workflow_error,
+                ):
+                    evidence["workflowError"] = workflow_error
                 require(status == "SUCCEEDED", f"pipeline failed: {status}; see evidence for its execution ARN")
                 evidence["status"] = "VALIDATION_FAILED"
                 evidence["output"] = pipeline_evidence(result.get("output", "{}"), args.run_id)
+                if binding is not None:
+                    verify_hadoop_execution(target, binding, evidence, deadline)
+                else:
+                    require(evidence["output"].get("mode") != "hadoop-j09",
+                            "four-stage Hadoop mode lacks a Terraform binding")
                 evidence["missingPointers"] = [] if "datasetSnapshot" in evidence["output"] else [
                     "datasetSnapshot",
                 ]
                 evidence["status"] = "SUCCEEDED"
                 return
             time.sleep(min(10, max(0, deadline - time.monotonic())))
+        if evidence["status"] == "AWAITING_VISIBILITY":
+            evidence["status"] = "VISIBILITY_TIMEOUT"
+            raise OperationError(
+                "pipeline visibility deadline reached; use --resume with a new receipt",
+            )
         evidence["status"] = "POLL_TIMEOUT"
         raise OperationError("pipeline polling deadline reached; reconcile execution and EMR using the receipt")
     finally:
@@ -696,7 +1268,12 @@ def parser(action):
     if action in {"deploy", "smoke", "pipeline"}:
         result.add_argument("--human-gate", required=True, help="phase human-gate.md path on local main")
     if action == "deploy":
-        result.add_argument("--rollback", action="store_true", help=argparse.SUPPRESS)
+        operations = result.add_mutually_exclusive_group()
+        operations.add_argument("--rollback", action="store_true", help=argparse.SUPPRESS)
+        operations.add_argument("--nat-off", action="store_true",
+                                help="apply an approved NAT-only plan after workflow drain")
+        result.add_argument("--drain-receipt", type=Path,
+                            help="signed terminal one-run receipt for NAT-off")
     if action in {"deploy", "pipeline"}:
         result.add_argument("--receipt", type=Path, required=True)
     if action in {"deploy", "smoke"}:
@@ -706,7 +1283,11 @@ def parser(action):
     if action == "pipeline":
         result.add_argument("--state-machine-arn", required=True)
         result.add_argument("--run-id", required=True)
-        result.add_argument("--wait-seconds", type=int, default=1800)
+        result.add_argument("--plan", type=Path, required=True)
+        result.add_argument("--deployment-receipt", type=Path, required=True)
+        result.add_argument("--resume", action="store_true", help="read an existing run without starting it")
+        result.add_argument("--wait-seconds", type=int,
+                            help="poll and verify budget in seconds (legacy 1800, Hadoop J09 3900)")
     return result
 
 

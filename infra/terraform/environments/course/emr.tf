@@ -1,6 +1,7 @@
 variable "bounded_pipeline" {
   description = "Approved EMR execution inputs. Null disables cluster creation."
   type = object({
+    mode            = optional(string, "legacy")
     revision        = string
     source_key      = string
     source_etag     = string
@@ -8,6 +9,12 @@ variable "bounded_pipeline" {
     hadoop_jar      = string
     ebs_kms_key_arn = string
     bootstrap       = optional(string)
+    hadoop_graph = optional(object({
+      source_sha256             = string
+      jar_checksum_sha256       = string
+      publisher_checksum_sha256 = string
+      ops_checksum_sha256       = string
+    }))
     spark = optional(object({
       jar        = string
       main_class = string
@@ -39,17 +46,41 @@ variable "bounded_pipeline" {
     )
     error_message = "The optional Spark entry point must be an approved ScholarChain job with bounded arguments."
   }
+
+  validation {
+    condition = var.bounded_pipeline == null ? true : (
+      var.bounded_pipeline.mode == "legacy" ? var.bounded_pipeline.hadoop_graph == null :
+      var.bounded_pipeline.mode == "hadoop-j09" && try(
+        var.bounded_pipeline.spark == null && var.bounded_pipeline.bootstrap == null &&
+        var.bounded_pipeline.hadoop_graph.source_sha256 == local.pipeline_sample_sha256 &&
+        filesha256(local.pipeline_sample_path) == local.pipeline_sample_sha256 &&
+        can(regex("^[A-Za-z0-9+/]{43}=$", var.bounded_pipeline.hadoop_graph.jar_checksum_sha256)) &&
+        var.bounded_pipeline.hadoop_graph.publisher_checksum_sha256 == filebase64sha256("${local.pipeline_script_dir}/bounded_hadoop_publication.py") &&
+        var.bounded_pipeline.hadoop_graph.ops_checksum_sha256 == filebase64sha256("${local.pipeline_script_dir}/phase12_ops.py"),
+        false
+      )
+    )
+    error_message = "Use legacy mode or pin the tracked DBLP sample, Hadoop JAR and both checked-in Python files in hadoop-j09 mode without Spark or a bootstrap."
+  }
 }
 
 locals {
-  pipeline_on        = var.bounded_pipeline != null
-  pipeline_name      = "${local.name_prefix}-bounded-pipeline"
-  pipeline_arn       = "arn:aws:states:${var.region}:${var.aws_account_id}:stateMachine:${local.pipeline_name}"
-  pipeline_log_uri   = "s3://${aws_s3_bucket.lake["log"].bucket}/emr/"
-  pipeline_work_uri  = "s3://${aws_s3_bucket.lake["curated"].bucket}/${local.emr_pipeline_work_prefix}/"
-  pipeline_artifacts = local.pipeline_on ? "releases/${var.bounded_pipeline.revision}" : null
-  pipeline_hadoop    = local.pipeline_on ? "${local.pipeline_artifacts}/jobs/${var.bounded_pipeline.hadoop_jar}" : null
-  pipeline_spark     = try(var.bounded_pipeline.spark, null)
+  pipeline_on            = var.bounded_pipeline != null
+  pipeline_name          = "${local.name_prefix}-bounded-pipeline"
+  pipeline_arn           = "arn:aws:states:${var.region}:${var.aws_account_id}:stateMachine:${local.pipeline_name}"
+  pipeline_log_uri       = "s3://${aws_s3_bucket.lake["log"].bucket}/emr/"
+  pipeline_work_uri      = "s3://${aws_s3_bucket.lake["curated"].bucket}/${local.emr_pipeline_work_prefix}/"
+  pipeline_artifacts     = local.pipeline_on ? "releases/${var.bounded_pipeline.revision}" : null
+  pipeline_hadoop        = local.pipeline_on ? "${local.pipeline_artifacts}/jobs/${var.bounded_pipeline.hadoop_jar}" : null
+  pipeline_spark         = try(var.bounded_pipeline.spark, null)
+  pipeline_four_stage    = try(var.bounded_pipeline.mode == "hadoop-j09", false)
+  pipeline_script_dir    = "${path.module}/../../../../scripts/lib"
+  pipeline_sample_path   = "${local.pipeline_script_dir}/../../datasets/samples/dblp/dblp-sample.xml"
+  pipeline_sample_sha256 = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
+  pipeline_hadoop_script_keys = local.pipeline_four_stage ? [
+    "${local.pipeline_artifacts}/jobs/bounded_hadoop_publication.py",
+    "${local.pipeline_artifacts}/jobs/phase12_ops.py",
+  ] : []
   pipeline_bootstrap = try(var.bounded_pipeline.bootstrap, null)
   pipeline_bootstrap_key = local.pipeline_bootstrap == null ? null : (
     "${local.pipeline_artifacts}/bootstrap/${local.pipeline_bootstrap}"

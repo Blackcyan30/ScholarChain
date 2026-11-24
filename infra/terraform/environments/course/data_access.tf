@@ -11,6 +11,10 @@ locals {
     for stage in ["hadoop", "spark"] :
     "${aws_s3_bucket.lake["curated"].arn}/${local.emr_pipeline_work_prefix}/*/${stage}/*"
   ]
+  # Legacy Hadoop writes snapshot directories. Seal only the four-stage evidence keys.
+  emr_hadoop_proof_arns = [for name in [
+    "j09/*", "stages/*", "_driver-result.json", "_publication-index.json", "_PUBLICATION_SUCCESS",
+  ] : "${aws_s3_bucket.lake["curated"].arn}/${local.emr_pipeline_work_prefix}/*/hadoop/${name}"]
   emr_input_object_arns = [
     "${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*",
     "${aws_s3_bucket.lake["artifact"].arn}/releases/*/jobs/*",
@@ -94,7 +98,50 @@ resource "aws_iam_policy" "data_emr" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = jsondecode(local.pipeline_four_stage ? jsonencode([
+      {
+        Sid    = "ReadOnlyApprovedHadoopInputsAndRun"
+        Effect = "Allow"
+        Action = "s3:GetObject"
+        Resource = concat([
+          "${aws_s3_bucket.lake["raw"].arn}/${var.bounded_pipeline.source_key}",
+          "${aws_s3_bucket.lake["artifact"].arn}/${local.pipeline_hadoop}",
+          ], local.emr_hadoop_proof_arns,
+        [for key in local.pipeline_hadoop_script_keys : "${aws_s3_bucket.lake["artifact"].arn}/${key}"])
+      },
+      {
+        Sid      = "LocateCourseBuckets"
+        Effect   = "Allow"
+        Action   = "s3:GetBucketLocation"
+        Resource = local.emr_bucket_arns
+      },
+      {
+        Sid       = "ListHadoopRun"
+        Effect    = "Allow"
+        Action    = "s3:ListBucket"
+        Resource  = aws_s3_bucket.lake["curated"].arn
+        Condition = { StringLike = { "s3:prefix" = "${local.emr_pipeline_work_prefix}/*/hadoop/" } }
+      },
+      {
+        Sid       = "CreateHadoopRunObjects"
+        Effect    = "Allow"
+        Action    = "s3:PutObject"
+        Resource  = local.emr_hadoop_proof_arns
+        Condition = { StringEquals = { "s3:if-none-match" = "*" } }
+      },
+      {
+        Sid      = "WriteEmrLogs"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+        Resource = local.emr_log_object_arn
+      },
+      {
+        Sid      = "ListPendingLogUploads"
+        Effect   = "Allow"
+        Action   = "s3:ListBucketMultipartUploads"
+        Resource = aws_s3_bucket.lake["log"].arn
+      },
+      ]) : jsonencode([
       {
         Sid      = "ListPipelineBuckets"
         Effect   = "Allow"
@@ -126,7 +173,7 @@ resource "aws_iam_policy" "data_emr" {
         Action   = "s3:DeleteObject"
         Resource = local.emr_work_object_arns
       },
-    ]
+    ]))
   })
 }
 
