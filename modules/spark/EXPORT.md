@@ -265,6 +265,17 @@ The nullable comparisons are `distinctCoauthorChange`, `averageCoauthorsChange`,
 The table is present when comparison years are supplied.
 The other output and replay tables describe the primary window.
 
+Every exported GraphNode carries the export manifest's `runId` in `properties.graphRunId`.
+The corresponding Neptune vertex column is `graphRunId:String(single)`.
+Typed records retain the provenance run in `provenance.runId`.
+The CSV retains it in `runId:String(single)`.
+For Topic and Institution vertices, both identify the upstream source run.
+
+The manifest parameter `exportFormatVersion=2` identifies this artifact format.
+The version enters the configuration digest and run ID for both publication paths.
+An unchanged `--code-version` therefore still gives the new format its own run prefix.
+Earlier sealed exports remain at their original run prefixes.
+
 - `replay/graph/part-*` contains versioned GraphNode, GraphEdge, CoauthorEdge and
   WorkRecord envelopes for constructing the bounded Track 2 GraphBatch.
 - `replay/neptune/` holds typed vertex and edge CSV shards.

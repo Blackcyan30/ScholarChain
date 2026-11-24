@@ -17,6 +17,8 @@ import scholarchain.core.wire.Wire
 
 object SparkExportMain:
   private val Job = "S01-temporal-collaboration-export"
+  // Bump when the exported artifact format changes so sealed output keeps its identity.
+  private val ExportFormatVersion = "2"
   private val MaximumPartitions = 128
   private val MaximumDecisionOrigins = 64
   private val MaximumPathPairs = 16
@@ -513,6 +515,7 @@ object SparkExportMain:
       )
     )
     val params = Map(
+      "exportFormatVersion" -> ExportFormatVersion,
       "graphPolicy" -> SparkRecords.Policy,
       "acceptedIdentityPolicy" -> AcceptedIdentity.Policy,
       "decisionComponentMaxRounds" -> AcceptedIdentity.MaxRounds.toString,

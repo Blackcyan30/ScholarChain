@@ -44,7 +44,7 @@ private[spark] object LoadArtifacts extends Serializable:
 
   private val provenanceFields =
     Vector("policyVersion", "promptVersion", "runId", "snapshotId", "sourceRecordIds", "sourceType")
-  private val vertexProperties = Vector("identityStatus", "year")
+  private val vertexProperties = Vector("identityStatus", "year", GraphRecords.GraphRunIdProperty)
   private val edgeProperties = Vector(
     "coauthorEdgeId",
     "firstCollaborationYear",

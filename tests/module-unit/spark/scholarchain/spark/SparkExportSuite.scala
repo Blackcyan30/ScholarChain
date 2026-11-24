@@ -129,6 +129,8 @@ final class SparkExportSuite extends FunSuite:
     val directory = Files.createDirectory(root.resolve(name))
     write(directory.resolve("works"), works)
     write(directory.resolve("mentions"), works.flatMap(_.authors))
+    val snapshots = works.flatMap(_.provenance.snapshotId).distinct.sorted
+    val inputRuns = works.map(_.provenance.runId).distinct.sorted
     val parameters = Map("policyVersion" -> "graph-export-v2")
     val digest = IdHash.textHash(name)
     val runId = StableIds.runId(
@@ -137,8 +139,8 @@ final class SparkExportSuite extends FunSuite:
       1,
       digest,
       1,
-      Vector(snapshot),
-      Vector(inputRun),
+      snapshots,
+      inputRuns,
       parameters
     )
     val run = RunManifest(
@@ -148,8 +150,8 @@ final class SparkExportSuite extends FunSuite:
       1,
       digest,
       1,
-      Vector(snapshot),
-      Vector(inputRun),
+      snapshots,
+      inputRuns,
       parameters
     )
     Files.writeString(directory.resolve("_run-manifest.json"), Wire.write(run), UTF_8)
@@ -624,6 +626,158 @@ final class SparkExportSuite extends FunSuite:
     assertEquals(provenance.getType("snapshotId").getRepetition, OPTIONAL)
   }
 
+  test("exported vertices carry graph membership without reusing the legacy export") {
+    val upstreamRun = "run:" + "e" * 32
+    val upstream = Provenance(
+      SourceType.OpenAlex,
+      Vector("W1000000001"),
+      Some("snapshot:openalex:spark-test"),
+      upstreamRun,
+      Some("openalex-parse-v1"),
+      None
+    )
+    val sourceId = upstream.sourceRecordIds.head
+    val topicId = "topic:openalex:T10001"
+    val institutionId = "institution:openalex:I1000000001"
+    val workId = StableIds.workId(SourceType.OpenAlex, sourceId).toOption.get
+    val base = work("conf/test/Enriched", 2011, "A")
+    val mention = base.authors.head.copy(
+      mentionId = StableIds.mentionId(SourceType.OpenAlex, sourceId, 0),
+      workId = workId,
+      institutionIds = Vector(institutionId),
+      provenance = upstream
+    )
+    val enriched = base.copy(
+      workId = workId,
+      source = SourceType.OpenAlex,
+      sourceRecordId = sourceId,
+      venueId = Some("venue:openalex:S1000000001"),
+      authors = Vector(mention),
+      provenance = upstream
+    )
+    val topicLabel = "Storage, \"Distributed\""
+    val topicSource = upstream.copy(sourceRecordIds = Vector("T10001"))
+    val institutionSource = upstream.copy(sourceRecordIds = Vector("I1000000001"))
+    val input = fixture("graph-membership", Vector(enriched))
+    write(
+      input.resolve("topics"),
+      Vector(Topic(topicId, topicLabel, Normalization.label(topicLabel), None, topicSource))
+    )
+    write(
+      input.resolve("institutions"),
+      Vector(Institution(institutionId, "Example University", None, Some("US"), institutionSource))
+    )
+    write(
+      input.resolve("metadata"),
+      Vector(
+        SourceWorkMetadata(
+          workId,
+          SourceType.OpenAlex,
+          sourceId,
+          Vector.empty,
+          Vector(topicId),
+          None,
+          upstream
+        )
+      )
+    )
+
+    val outputRoot = root.resolve("graph-membership-output")
+    val spec = SparkExportMain.Spec(
+      input.toString,
+      outputRoot.toString,
+      "fixture",
+      window,
+      2,
+      "p06-analytics-v1"
+    )
+    // Freeze the pre-membership manifest for this exact J09 input and resolved configuration.
+    val legacyManifest = Using.resource(
+      getClass.getResourceAsStream("/pre-graph-membership-run-manifest.json")
+    )(file => read[RunManifest](String(file.readAllBytes(), UTF_8)))
+    val inputManifest = read[RunManifest](Files.readString(input.resolve("_run-manifest.json")))
+    assertEquals(legacyManifest.inputRunIds, Vector(inputManifest.runId))
+    val legacySuffix = s"run_id=${legacyManifest.runId.stripPrefix("run:")}/window=2010-2012"
+    val legacyBase = s"s3://fixture/spark/$legacySuffix"
+    val legacyOutput = outputRoot.resolve(legacySuffix)
+    val legacyGraph = legacyOutput.resolve("replay/graph")
+    val legacyNodes = Vector(
+      GraphNode(topicId, NodeClass.Topic, topicLabel, Map.empty, topicSource),
+      GraphNode(
+        institutionId,
+        NodeClass.Institution,
+        "Example University",
+        Map.empty,
+        institutionSource
+      )
+    )
+    write(legacyGraph, legacyNodes)
+    val legacyPart = legacyGraph.resolve("part-00000")
+    val legacyLoad = LoadManifest(
+      legacyManifest.runId,
+      "S3",
+      s"$legacyBase/replay/graph/part-00000",
+      sha(legacyPart),
+      2L,
+      Vector(inputManifest.runId),
+      SparkRecords.provenance(legacyManifest.runId, inputManifest.runId)
+    )
+    val legacyFiles = Vector(
+      legacyPart,
+      Files
+        .writeString(legacyOutput.resolve("_run-manifest.json"), Wire.write(legacyManifest) + "\n"),
+      Files
+        .writeString(legacyOutput.resolve("_load-manifests.ndjson"), Wire.write(legacyLoad) + "\n"),
+      Files.writeString(legacyOutput.resolve("_counters.json"), "{\"nodes\":6}\n"),
+      Files.createFile(legacyOutput.resolve("_SUCCESS"))
+    )
+    val legacyHashes = legacyFiles.map(sha)
+
+    val result = SparkExportMain.run(spark, spec)
+    val exportRun = result.runManifest.runId
+    assertNotEquals(exportRun, legacyManifest.runId)
+    assertNotEquals(result.runManifest.configDigest, legacyManifest.configDigest)
+    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("2"))
+    assertEquals(result.runManifest.inputRunIds, legacyManifest.inputRunIds)
+    assertEquals(result.runManifest.codeVersion, legacyManifest.codeVersion)
+    assertNotEquals(result.baseUri, legacyBase)
+    assertNotEquals(exportRun, upstreamRun)
+    val nodes = replay(result, "GraphNode").map(read[GraphNode]).map(n => n.nodeId -> n).toMap
+    assertEquals(nodes.size, 6)
+    assertEquals(nodes(topicId).provenance, topicSource)
+    assertEquals(nodes(institutionId).provenance, institutionSource)
+    assertEquals(nodes(workId).provenance.runId, exportRun)
+    assertEquals(nodes(workId).properties.get("year"), Some("2011"))
+
+    val output = Path.of(result.outputPath)
+    val vertexFiles = Using.resource(Files.list(output.resolve("replay/neptune"))) { files =>
+      files.iterator.asScala.filter(_.getFileName.toString.startsWith("vertices-")).toVector
+    }
+    val csv = spark.read
+      .option("header", "true")
+      .option("escape", "\"")
+      .option("mode", "FAILFAST")
+      .csv(vertexFiles.map(_.toString)*)
+    val rows = csv.take(7).map(row => csv.columns.zip(row.toSeq).toMap).toVector
+    assertEquals(rows.size, 6)
+    assertEquals(rows.map(_("~id").toString).toSet, nodes.keySet)
+    val membership = rows.map { row =>
+      val node = nodes(row("~id").toString)
+      assertEquals(row("displayName:String(single)"), node.label)
+      assertEquals(row("runId:String(single)"), node.provenance.runId)
+      assertEquals(
+        ujson.read(row("sourceRecordIds:String(single)").toString).arr.toVector,
+        node.provenance.sourceRecordIds.map(ujson.Str(_))
+      )
+      node.properties.get("graphRunId") -> row.get("graphRunId:String(single)").map(_.toString)
+    }
+    assertEquals(membership.distinct, Vector(Some(exportRun) -> Some(exportRun)))
+    val vertexHashes = vertexFiles.map(sha)
+    assertEquals(SparkExportMain.run(spark, spec), result)
+    assertEquals(vertexFiles.map(sha), vertexHashes)
+    assertEquals(legacyFiles.map(sha), legacyHashes)
+  }
+
   test("cloud publication exposes verified files under the workflow prefix") {
     val w = work("conf/test/PublishedPair", 2011, "A", "B")
     val input = fixture("cloud-input", Vector(w))
@@ -645,8 +799,10 @@ final class SparkExportSuite extends FunSuite:
     val runPart = s"run_id=${result.runManifest.runId.stripPrefix("run:")}"
     val output = published.resolve(runPart).resolve("window=2010-2012")
     assertEquals(result.baseUri, s"$prefix/$runPart/window=2010-2012")
+    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("2"))
     assert(Files.isRegularFile(output.resolve("_SUCCESS")))
-    assert(Files.isRegularFile(output.resolve("_publication-index.ndjson")))
+    val publicationIndex = output.resolve("_publication-index.ndjson")
+    val publicationHash = sha(publicationIndex)
     val selected = ujson.read(result.runManifest.parameters("decisionArtifacts")).arr.head
     assertEquals(selected("uri").str, accepted.toUri.toASCIIString)
     assertEquals(selected("sha256").str, sha(accepted))
@@ -662,6 +818,7 @@ final class SparkExportSuite extends FunSuite:
       artifact
     }
     assertEquals(runExport(), result)
+    assertEquals(sha(publicationIndex), publicationHash)
     Files.delete(artifacts.head)
     intercept[IllegalArgumentException](runExport())
     Files.delete(output.resolve("_SUCCESS"))
