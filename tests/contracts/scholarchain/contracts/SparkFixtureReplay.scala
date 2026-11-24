@@ -157,6 +157,8 @@ object SparkFixtureReplay {
     private val windowEnd = runManifest.parameters("windowEndYear").toInt
     private val exportFormatVersion =
       runManifest.parameters.getOrElse("exportFormatVersion", "1").toInt
+    private val vectorShardRows = 1024
+    private val vectorShardBytes = (if (exportFormatVersion >= 4) 8 else 4) * 1024 * 1024
     private val base = s"s3://$bucket/spark/${root.getParent.getFileName}/${root.getFileName}/"
     private val objects = new MemoryObjects
     private val dynamo = new MemoryDynamo
@@ -205,6 +207,10 @@ object SparkFixtureReplay {
         )
         if (manifest.destination != "NEPTUNE") {
           val file = local(manifest.artifactUri)
+          if (manifest.destination == "S3_VECTORS" && exportFormatVersion >= 4) {
+            assert(Files.size(file) <= vectorShardBytes, s"oversized vector shard $file")
+            assert(manifest.recordCount <= vectorShardRows, s"too many vector rows in $file")
+          }
           equal(digest(Files.readAllBytes(file)), manifest.contentHash, manifest.artifactUri)
           if (!file.getFileName.toString.endsWith(".parquet"))
             equal(rows(file).size.toLong, manifest.recordCount, s"record count $file")
@@ -576,7 +582,7 @@ object SparkFixtureReplay {
         VectorStore(port, "phase-six-replay-vectors", policy),
         embedder,
         Set(bucket),
-        BatchLimits(1024, 65536, 1)
+        BatchLimits(vectorShardRows, 65536, 1)
       )
       val documents = manifests.filter(_.destination == "S3_VECTORS").flatMap { manifest =>
         val file = local(manifest.artifactUri)
@@ -613,7 +619,7 @@ object SparkFixtureReplay {
         }
         objects.seed(manifest.artifactUri, Files.readAllBytes(file), manifest.sourcePointers)
         val previousCalls = calls.size
-        val published = worker.runLoadManifest(manifest, 4 * 1024 * 1024)
+        val published = worker.runLoadManifest(manifest, vectorShardBytes)
         val failures = published.filterNot(_.status == JobStatus.Published)
         assert(
           failures.isEmpty,
@@ -626,7 +632,7 @@ object SparkFixtureReplay {
           "authoritative text supplied to embedder"
         )
         val submissions = port.submissions
-        val replay = worker.runLoadManifest(manifest, 4 * 1024 * 1024)
+        val replay = worker.runLoadManifest(manifest, vectorShardBytes)
         equal(
           replay.map(_.status),
           Vector.fill(exported.size)(JobStatus.Skipped),
@@ -636,13 +642,14 @@ object SparkFixtureReplay {
         equal(port.submissions, submissions, "replay does not resubmit vectors")
         equal(calls.size, previousCalls + exported.size, "replay does not re-embed text")
         published.zip(exported).foreach { (result, document) =>
-          val key = VectorKey.deriveCurrent(
+          val key = VectorKey.deriveForRun(
             document.documentId,
             document.textHash,
             embedder.modelVersion,
             document.textS3Uri,
             windowStart,
-            windowEnd
+            windowEnd,
+            document.provenance.runId
           )
           equal(result.key, Some(key), document.documentId)
           val (index, vector) = port.entries(key)

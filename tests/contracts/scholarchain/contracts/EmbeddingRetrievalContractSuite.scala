@@ -102,7 +102,8 @@ class EmbeddingRetrievalContractSuite extends munit.FunSuite {
     val ledger = DynamoStore(new MemoryLedger)
     val port = new MemoryVectors
     val calls = mutable.ArrayBuffer.empty[(String, String)]
-    val policy = VectorPolicy(3, 2048, 2, 2, 3, 8192, Set("embeddingModel", "vectorSchemaVersion"))
+    val policy =
+      VectorPolicy(3, 2048, 2, 2, 3, 8192, Set("embeddingModel", "vectorSchemaVersion", "runId"))
     val store = VectorStore(port, "phase-eight-vectors", policy)
     val paperPath = ObjectPath(textBucket, Zone.Reports, runId, "v1", "graph-mining.txt")
     val retrieval = SemanticRetrieval(
@@ -245,6 +246,51 @@ class EmbeddingRetrievalContractSuite extends munit.FunSuite {
     val corrupted = env.context()
     assert(corrupted("passages").arr.isEmpty)
     assertEquals(corrupted("excludedHitCount").num, 1.0)
+  }
+
+  test("run-bound publication retains both vectors for the same immutable document") {
+    val env = new Harness
+    val batch = env.worker()
+    val original = env.paper(env.paperPath)
+    val otherRun = "run:520eca9b1e154fad8900bc68708b312f"
+    val later = original.copy(provenance = original.provenance.copy(runId = otherRun))
+    assertEquals(batch.storeText(original, env.paperPath, text), WriteOutcome.Created)
+
+    val manifests = Vector(original, later).map { document =>
+      EmbeddingManifest(document.provenance.runId, Vector(EmbeddingJob(document, Map.empty)))
+    }
+    val firstPublications = manifests.map(manifest => batch.run(manifest).head)
+    assertEquals(firstPublications.map(_.status), Vector.fill(2)(JobStatus.Published))
+    val keys = firstPublications.map(_.key.getOrElse(fail("missing publication key")))
+    assertEquals(keys.distinct.size, 2)
+
+    val replays = manifests.map(manifest => batch.run(manifest).head)
+    assertEquals(replays.map(_.status), Vector.fill(2)(JobStatus.Skipped))
+    assertEquals(replays.map(_.key), firstPublications.map(_.key))
+    assertEquals(env.port.submissions, 2)
+    manifests.zip(keys).foreach { (manifest, key) =>
+      val filter = Map("runId" -> ujson.Str(manifest.runId))
+      val hits = env.store.query(index, query, 3, filter).matches
+      assertEquals(hits.map(_.key), Vector(key))
+      assertEquals(hits.head.metadata("runId"), ujson.Str(manifest.runId))
+    }
+
+    val historicalKey = VectorKey.deriveCurrent(
+      original.documentId,
+      original.textHash,
+      model.wire,
+      original.textS3Uri,
+      original.windowStartYear,
+      original.windowEndYear
+    )
+    assert(!keys.contains(historicalKey))
+    val current = env.port.entries(keys.head)
+    env.port.entries(historicalKey) = current.copy(key = historicalKey)
+    val schema2 = Map("vectorSchemaVersion" -> ujson.Str("2"))
+    assertEquals(
+      env.store.query(index, query, 3, schema2).matches.map(_.key).toSet,
+      keys.toSet + historicalKey
+    )
   }
 
   test("a truncated NDJSON manifest cannot publish an earlier valid row") {
