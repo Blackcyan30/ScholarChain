@@ -1040,18 +1040,49 @@ class GroundedAnswerSuite extends munit.FunSuite:
             )
           )
         )
-    val result = workflow(Vector.empty, model, acceptingAudit, semanticStage = Some(semanticStage))
-      .run(QueryRequest(id, "Explain collaboration"), provenance)
-      .fold(issue => fail(issue.toString), identity)
-    assert(!result.response.abstained)
-    assertEquals(result.response.claims.size, 1)
-    val text = result.response.claims.head.text
-    assert(text.contains("source excerpt"))
-    assert(!text.contains('\n'))
-    val quote = text.substring(text.indexOf('"'), text.lastIndexOf('"') + 1)
-    assertEquals(ujson.read(quote).str, excerpt)
-    assert(result.audit.claimStatuses.contains(VerificationStatus.Unsupported))
-    assertEquals(result.audit.graphRunId, None)
+    val runner = workflow(Vector.empty, model, acceptingAudit, semanticStage = Some(semanticStage))
+    val request = QueryRequest(id, "Explain collaboration")
+    Vector(runner.run(request, provenance), runner.runSemanticOnly(request, provenance)).foreach {
+      response =>
+        val result = response.fold(issue => fail(issue.toString), identity)
+        assert(!result.response.abstained)
+        assertEquals(result.response.claims.size, 1)
+        val text = result.response.claims.head.text
+        assert(text.contains("source excerpt"))
+        assert(!text.contains('\n'))
+        val quote = text.substring(text.indexOf('"'), text.lastIndexOf('"') + 1)
+        assertEquals(ujson.read(quote).str, excerpt)
+        assert(result.audit.claimStatuses.contains(VerificationStatus.Unsupported))
+        assertEquals(result.audit.graphRunId, None)
+        assertEquals(
+          result.response.evidenceIds,
+          result.evidence.get.bundle.items.map(_.evidenceId)
+        )
+    }
+  }
+
+  test("vector-only exact work abstains even when graph facts would be available") {
+    val model = new AnswerModel:
+      def version: String = "offline-v1"
+      def complete(input: ModelInput): Either[QueryIssue, ModelReply] = fail("unexpected synthesis")
+    val unavailableMetrics = new CollaborationMetrics(new MetricReader:
+      def read(selection: MetricSelection): Either[QueryIssue, MetricRows] =
+        fail("unexpected graph read"))
+    val runner = workflow(Vector.empty, model, acceptingAudit, metricsStage = unavailableMetrics)
+    val requests =
+      Vector("Who has the most distinct coauthors?", "Who are collaborators of Alex Kim?")
+    requests.foreach { question =>
+      val result = runner
+        .runSemanticOnly(QueryRequest(id, question), provenance)
+        .fold(issue => fail(issue.toString), identity)
+      assert(result.response.abstained)
+      assert(result.response.answer.contains("vector-only"))
+      assert(result.response.evidenceIds.isEmpty)
+      assertEquals(
+        result.audit.stages.filterNot(_.status == StageStatus.Skipped).map(_.stage),
+        Vector(QueryStage.Planning)
+      )
+    }
   }
 
   test("a lost audit receipt permits semantically identical retries with different timings") {

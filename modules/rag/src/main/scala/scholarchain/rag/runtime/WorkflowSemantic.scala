@@ -19,6 +19,12 @@ trait WorkflowSemantic:
       communities: Vector[CommunityResult]
   ): Either[QueryIssue, Vector[SemanticContextResult]]
 
+  private[runtime] def retrieveOnly(
+      plan: PlannedQuery,
+      windows: Vector[YearWindow]
+  ): Either[QueryIssue, Vector[SemanticContextResult]] =
+    retrieve(plan, windows, Vector.empty, Vector.empty, Vector.empty, Vector.empty)
+
 trait SemanticFilterLookup:
   /** Resolve each requested label to an exact published vector metadata selector. */
   def resolve(filters: QueryFilters): Either[QueryIssue, Map[String, String]]
@@ -56,6 +62,23 @@ final class IndexedWorkflowSemantic(
       paths: Vector[PathsResult],
       communities: Vector[CommunityResult]
   ): Either[QueryIssue, Vector[SemanticContextResult]] =
+    retrieveWith(plan, windows, targets(researcherIds, metrics, paths, communities))
+
+  override private[runtime] def retrieveOnly(
+      plan: PlannedQuery,
+      windows: Vector[YearWindow]
+  ): Either[QueryIssue, Vector[SemanticContextResult]] =
+    import VectorIndex.*
+    val available = Vector(TopicInstitution, Paper, Researcher, Community, Path)
+      .filter(indexes.contains)
+      .map(Target(_, Map.empty))
+    retrieveWith(plan, windows, available)
+
+  private def retrieveWith(
+      plan: PlannedQuery,
+      windows: Vector[YearWindow],
+      searches: Vector[Target]
+  ): Either[QueryIssue, Vector[SemanticContextResult]] =
     val cap = plan.retrieval.vectorLimit
     val filters = plan.constraints.filters
     if windows.isEmpty || windows.size > 2 || cap < 1 || cap > QueryBounds.MaxVectorLimit then
@@ -66,7 +89,7 @@ final class IndexedWorkflowSemantic(
       results <- retrieveSelected(
         plan.plan.question,
         windows,
-        targets(researcherIds, metrics, paths, communities),
+        searches,
         selectors,
         cap
       )
