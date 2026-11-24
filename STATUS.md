@@ -68,8 +68,8 @@ C2 final (C14, record it verbatim in your STATUS.md section; after any compactio
 
 ## Track 2
 
-- Codex, `track-2`. [Phase 7/8 gate][p08-gate].
-- [C1-C20](docs/agent-runs/human-decisions-2026-11-23.md). Shared `3888f54` via `4807b86`.
+- Codex, `track-2`. [C1-C20](docs/agent-runs/human-decisions-2026-11-23.md).
+- Shared `3888f54` via `4807b86`, Phase 10 build/probe/contracts and Track 2 memory.
 
 ```text
   C2 final (C14, record it verbatim in your STATUS.md section; after any compaction it
@@ -86,37 +86,32 @@ C2 final (C14, record it verbatim in your STATUS.md section; after any compactio
     rollout file under ~/.codex/sessions (turn_context "model").
 ```
 
-### Phase 9
+### Phase 12
 
-P09-B1 closed on typed rerun. P09-B2 holds uncommitted drafts.
-
-### Phase 10
-
-Local REST scope reviewed. C20 1,240 passed, six ignored. [Report][p10].
-Shared changes: `build.sbt`, `project/check-packaged-prompts.jsh`, new contract files
-and the Track 2 `PROJECT_MEMORY.md` entry.
-
-```text
-under one gate at the end of phase 10,
-   then straight on to phase 12 (C18, C19).
-```
+Reviewed offline foundation `9834ee1`, data `043e2a5`, operations `7ffcf02`,
+and execution `9e144fb`. Offline Terraform checks and 22 operation mocks passed.
+No AWS calls. Phase 12 Track 2 spend $0. Human ratification is next.
+[Phase report][report].
 
 ### Parked
 
-- [P09-B2][p09-b2], rag-engineer: mixed ranking scope, await one more retry approval.
-- P10-B1, human: decide line 1655 scope for native JDK framing errors.
-- P10-B2: historical temporary cleanup denial. Assembly verified.
-- [P10-B3][p10], service-engineer: production entry point and adapters await P09/config.
-- [P08-B9][p08-gate] stays on Track 1. [P08-B10][gate] is human-owned evidence.
+- P12-B1, human: optional assertion denied. [Details][p12].
+- P12-B2, human: combined executable-mode/help check denied. [Details][p12].
+- P12-B3, human: cleanup source review denied. [Details][p12].
+- P12-B4, human: live plan and apply held under C19. [Details][p12].
+- P12-B5, human: optional Git configuration query denied. [Evidence][review12].
+- Earlier open items P09-B2, P10-B1/B3 and P08-B10 are in the [combined gate][gate].
 
-Next Phase 12, infra-engineer: offline Terraform authoring, fmt check, init with
-backend disabled and validate. Live plan and apply stay parked.
 Due Nov 25 at 23:00 CST. [Deadline plan][deadline].
 
-[p08-gate]: docs/agent-runs/phase-08/gate-decision-2026-11-23.md
-[p09-b2]: docs/agent-runs/phase-09/run-log.md#p09-b2
-[p10]: docs/agent-runs/phase-10/phase-report.md
+[p12]: docs/agent-runs/phase-12/foundation-local.md
+[report]: docs/agent-runs/phase-12/phase-report.md
+[gate12]: docs/agent-runs/phase-12/gate-packet.md
+[review12]: docs/agent-runs/phase-12/gate-review.md
 [deadline]: docs/agent-runs/phase-08/deadline-plan.md
 [gate]: docs/agent-runs/phase-10/gate-packet-corrected.md
 
-[Combined Phase 9/10 human gate][gate]
+[Corrected Phase 9/10 human gate][gate], checkpoint `6fe6a8a`.
+[Phase 12 offline human gate][gate12].
+
+GATE: WAITING FOR HUMAN

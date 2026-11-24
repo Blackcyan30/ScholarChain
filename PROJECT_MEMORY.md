@@ -167,7 +167,23 @@ The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
   Preserve the independent route groups and durable-success evidence visibility.
   P09-B2 and deployment configuration hold the live runtime binding.
   Continue offline Phase 12 without awaiting the combined gate.
-  [Phase 9/10 gate](docs/agent-runs/phase-10/gate-packet.md).
+  [Corrected Phase 9/10 gate](docs/agent-runs/phase-10/gate-packet-corrected.md).
+- Phase 12 foundation `9834ee1` uses a repo-local pinned Terraform and signed provider.
+  The course root defines locked S3 state and private two-AZ networking.
+  The foundation checks ran offline with $0 spend.
+  Review the assembled root offline before any later credentialed work.
+  [Foundation evidence](docs/agent-runs/phase-12/foundation-local.md).
+- Phase 12 storage `043e2a5` preserves persistent vector indexes and current evidence.
+  EMR can retry within the curated run path, where noncurrent versions expire in a day.
+  Exact raw staging rules preserve immutable snapshots.
+  [Storage evidence](docs/agent-runs/phase-12/data-local.md).
+- Phase 12 execution `9e144fb` separates blocking new starts from EMR role removal.
+  A later approved change must block starts, verify propagation and archive the drain
+  before another approved plan may remove pipeline inputs or relax S3 protections.
+  The five Bash wrappers at `7ffcf02` use approval-bound runs and read-only standalone
+  smoke. Human cleanup review stays parked. The assembled Phase 12 scope spent $0
+  offline. Keep live planning and any spend for a separately authorized later step.
+  [Phase report](docs/agent-runs/phase-12/phase-report.md).
 
 ## Open decisions
 

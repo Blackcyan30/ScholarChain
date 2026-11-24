@@ -1,0 +1,12 @@
+# Replace the example account, owner and expiry before the live plan review.
+aws_account_id  = "111122223333"
+owner           = "replace-with-project-owner"
+expiration_date = "2026-11-27"
+
+environment            = "course"
+ephemeral              = true
+course_cleanup_enabled = false
+
+enable_private_egress = false
+enable_public_ingress = false
+ingress_ipv4_cidrs    = []
