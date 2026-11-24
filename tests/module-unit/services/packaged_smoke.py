@@ -7,18 +7,19 @@ from contextlib import contextmanager
 from hashlib import md5, sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from math import isfinite
 from pathlib import Path
 import re
 import socket
 import subprocess
+from tempfile import TemporaryFile
 from threading import Event, Lock, Thread
-from time import monotonic, sleep
+from time import monotonic, sleep, time_ns
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 
 
-RUN = "run:" + "a" * 32
 RESEARCHER = "researcher:sc1:" + "b" * 32
 SECOND_RESEARCHER = "researcher:sc1:" + "c" * 32
 THIRD_RESEARCHER = "researcher:sc1:" + "d" * 32
@@ -28,10 +29,11 @@ SNAPSHOT = "snapshot:dblp:local-packaged-smoke"
 METRIC_VERSION = "researcher-graph-analytics-v1"
 TOKEN = "fixture-only-bearer-token-used-by-the-local-packaged-smoke"
 BUCKET = "scholarchain-local-fixture"
-ROOT = "local-publication/run_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/window=2000-2024"
 METRICS = "replay/runtime-metrics/part-00000"
 MANIFEST = "_load-manifests.ndjson"
 INDEX = "_publication-index.ndjson"
+RUN_MANIFEST = "_run-manifest.json"
+NEPTUNE_ERROR_TEXT = "fixture-specific private Neptune error"
 TABLES = {name: f"fixture-{name}" for name in (
     "RunLedger", "EntityLinkCache", "QuerySession", "EvidenceBundle", "ArtifactRegistry"
 )}
@@ -57,6 +59,20 @@ def provenance(policy, records):
 
 def wire(record_type, **fields):
     return dict(recordType=record_type, schemaVersion=1, **fields)
+
+
+RUN_CONFIG_DIGEST = digest(b"local packaged smoke configuration")
+RUN = stable_key("run", "scholarchain/run/v1", "spark-graph-export", "fixture-v1",
+                 "1", RUN_CONFIG_DIGEST, "1", "1", SNAPSHOT, "0", "2",
+                 "windowEndYear", "2024", "windowStartYear", "2000")
+ROOT = f"local-publication/run_id={RUN.split(':')[1]}/window=2000-2024"
+
+
+def run_manifest():
+    return encoded(wire("RunManifest", runId=RUN, jobName="spark-graph-export",
+                        codeVersion="fixture-v1", configVersion=1, configDigest=RUN_CONFIG_DIGEST,
+                        attempt=1, inputSnapshotIds=[SNAPSHOT], inputRunIds=[],
+                        parameters={"windowStartYear": "2000", "windowEndYear": "2024"}))
 
 
 def metric(researcher, count):
@@ -121,10 +137,11 @@ class CloudFixture:
             (RESEARCHER, 2), (SECOND_RESEARCHER, 1),
         ))
         manifest = encoded(load_manifest("S3", f"{ROOT}/{METRICS}", metrics, 2, [RUN])) + b"\n"
+        published = ((MANIFEST, manifest), (METRICS, metrics), (RUN_MANIFEST, run_manifest()))
         index = b"".join(encoded({"path": path, "sha256": digest(raw).split(":")[1]}) + b"\n"
-                         for path, raw in ((MANIFEST, manifest), (METRICS, metrics)))
+                         for path, raw in published)
         self.manifest_hash = digest(manifest)
-        for name, raw in ((METRICS, metrics), (MANIFEST, manifest), (INDEX, index),
+        for name, raw in (*published, (INDEX, index),
                           ("_SUCCESS", (digest(index) + "\n").encode())):
             self.objects[f"/{BUCKET}/{ROOT}/{name}"] = (raw, {})
 
@@ -265,6 +282,9 @@ class CloudFixture:
                 return 200, {"results": [row for row in rows if row["node"]["nodeId"] > params["afterId"]]}
             if params["nodeId"] == RESEARCHER:
                 return 200, {"results": [graph_node(RESEARCHER, "Researcher A")]}
+            if params["nodeId"] == SECOND_RESEARCHER:
+                sleep(0.060)
+                return 500, {"message": NEPTUNE_ERROR_TEXT}
             return 200, {"results": []}
         raise AssertionError((method, path, target))
 
@@ -396,9 +416,9 @@ def wait_until_ready(process, endpoint):
 
 
 @contextmanager
-def service(java, jar, environment):
+def service(java, jar, environment, *, stdout=subprocess.PIPE):
     process = subprocess.Popen([java, "-Xmx256m", "-jar", jar], env=environment,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                               stdout=stdout, stderr=subprocess.PIPE, text=True)
     try:
         yield process
     finally:
@@ -412,6 +432,44 @@ def service(java, jar, environment):
             process.communicate()
             raise AssertionError("packaged service did not shut down") from None
         assert not terminated_early, f"packaged role exited {process.returncode}: {err.strip()}"
+
+
+def expect_foreign_snapshot_rejected(java, jar, fixture, endpoint):
+    config = environment(fixture, endpoint, "query")
+    graph = json.loads(config["SCHOLARCHAIN_GRAPH_CONFIG"])
+    graph["tenants"]["course"]["snapshotId"] = "snapshot:dblp:foreign-2024"
+    config["SCHOLARCHAIN_GRAPH_CONFIG"] = encoded(graph).decode()
+    try:
+        failed = subprocess.run([java, "-Xmx256m", "-jar", jar], env=config, capture_output=True,
+                                text=True, timeout=8, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise AssertionError(
+            "query stayed running with a foreign snapshot and the right digest"
+        ) from error
+    assert failed.returncode == 1
+    assert "The approved graph publication could not be verified." in failed.stderr
+
+
+def verify_neptune_metrics(output, environment_name, query_count, started_ms, finished_ms):
+    metrics = [json.loads(line) for line in output.splitlines() if line.startswith('{"_aws":')]
+    assert len(metrics) == query_count, metrics
+    labels = [{"Name": "QueryDurationMs", "Unit": "Milliseconds"},
+              {"Name": "QueryErrors", "Unit": "Count"}]
+    for metric in metrics:
+        assert metric.keys() == {"_aws", "Environment", "QueryDurationMs", "QueryErrors"}, metric
+        assert metric["Environment"] == environment_name
+        aws = metric["_aws"]
+        timestamp = aws["Timestamp"]
+        assert type(timestamp) is int and started_ms <= timestamp <= finished_ms, aws
+        assert aws["CloudWatchMetrics"] == [
+            {"Namespace": "ScholarChain/Neptune", "Dimensions": [["Environment"]], "Metrics": labels}
+        ]
+        duration = metric["QueryDurationMs"]
+        assert type(duration) in (int, float) and isfinite(duration) and duration >= 0, metric
+        assert type(metric["QueryErrors"]) is int and metric["QueryErrors"] in (0, 1)
+    assert [metric["QueryErrors"] for metric in metrics] == [0] * (query_count - 1) + [1]
+    assert metrics[-1]["QueryDurationMs"] >= 50, metrics[-1]
+    assert all(value not in output for value in (NEPTUNE_ERROR_TEXT, "MATCH (n)", RESEARCHER, TOKEN))
 
 
 def smoke(java, jar):
@@ -442,6 +500,7 @@ def smoke(java, jar):
             assert f"s3://{BUCKET}/{ROOT}/{METRICS}" in evidence["sourceUri"]
             status, audit = request(base, f"/v1/explain/{answer['queryId']}")
             assert status == 200 and audit["evidenceIds"] == [evidence_id], (status, audit)
+            assert audit["plan"]["provenance"]["snapshotId"] == SNAPSHOT
             assert request(base, "/v1/query", body=question, key="packaged-proof") == (200, answer)
             assert request(base, f"/v1/evidence/{evidence_id}", authorize=False)[0] == 401
             question["retrieval"]["mode"] = "hybrid"
@@ -458,22 +517,38 @@ def smoke(java, jar):
         print("evidence: the separate packaged role reads the same stored evidence")
 
         graph = environment(fixture, endpoint, "graph")
+        graph["SCHOLARCHAIN_ENVIRONMENT"] = "course"
         base = f"http://127.0.0.1:{graph['SCHOLARCHAIN_PORT']}"
-        with service(java, jar, graph) as process:
-            wait_until_ready(process, base)
-            status, node = request(base, f"/v1/graph/nodes/{RESEARCHER}")
-            assert status == 200 and node["label"] == "Researcher A", (status, node)
-            assert node["provenance"]["runId"] == RUN
-            neighbors = f"/v1/graph/nodes/{RESEARCHER}/neighbors?limit=1"
-            status, first = request(base, neighbors)
-            assert status == 200 and first["neighbors"][0]["node"]["nodeId"] == SECOND_RESEARCHER, (status, first)
-            token = first["nextCursor"]
-            assert token and SECOND_RESEARCHER not in token
-            status, second = request(base, f"{neighbors}&cursor={token}")
-            assert status == 200 and second["neighbors"][0]["node"]["nodeId"] == THIRD_RESEARCHER, (status, second)
-            assert second["nextCursor"] is None
-            assert request(base, f"{neighbors.replace('limit=1', 'limit=2')}&cursor={token}")[0] == 400
+        with TemporaryFile(mode="w+t", encoding="utf-8") as metrics:
+            with service(java, jar, graph, stdout=metrics) as process:
+                wait_until_ready(process, base)
+                # Isolate authenticated calls from any cold-start readiness probes.
+                metric_start = metrics.seek(0, 2)
+                graph_calls = fixture.calls["/opencypher"]
+                started_ms = time_ns() // 1_000_000
+                status, node = request(base, f"/v1/graph/nodes/{RESEARCHER}")
+                assert status == 200 and node["label"] == "Researcher A", (status, node)
+                assert node["provenance"]["runId"] == RUN
+                neighbors = f"/v1/graph/nodes/{RESEARCHER}/neighbors?limit=1"
+                status, first = request(base, neighbors)
+                assert status == 200, (status, first)
+                assert first["neighbors"][0]["node"]["nodeId"] == SECOND_RESEARCHER, first
+                token = first["nextCursor"]
+                assert token and SECOND_RESEARCHER not in token
+                status, second = request(base, f"{neighbors}&cursor={token}")
+                assert status == 200, (status, second)
+                assert second["neighbors"][0]["node"]["nodeId"] == THIRD_RESEARCHER, second
+                assert second["nextCursor"] is None
+                wrong_limit = neighbors.replace("limit=1", "limit=2")
+                assert request(base, f"{wrong_limit}&cursor={token}")[0] == 400
+                status, failure = request(base, f"/v1/graph/nodes/{SECOND_RESEARCHER}")
+                assert status == 503 and failure["traceId"], (status, failure)
+                finished_ms = time_ns() // 1_000_000
+            metrics.seek(metric_start)
+            verify_neptune_metrics(metrics.read(), "course", fixture.calls["/opencypher"] - graph_calls,
+                                   started_ms, finished_ms)
         print("graph: scoped node and two authenticated cursor pages from the Neptune stand-in")
+        print("Neptune telemetry: one redacted duration and error count per SDK query")
 
         worker = environment(fixture, endpoint, "worker")
         with service(java, jar, worker):
@@ -522,6 +597,8 @@ def smoke(java, jar):
                                 text=True, timeout=8, check=False)
         assert failed.returncode == 1 and "The approved graph publication could not be verified." in failed.stderr
         print("mismatched publication hash: exited before listening")
+        expect_foreign_snapshot_rejected(java, jar, fixture, endpoint)
+        print("foreign snapshot with the right publication hash: exited before listening")
 
 
 if __name__ == "__main__":

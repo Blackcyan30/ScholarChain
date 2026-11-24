@@ -68,12 +68,17 @@ private[runtime] enum ServiceBinding:
   )
   case Worker(queue: String, dynamoTables: Map[Table, String], vectors: VectorConfig)
 
-private[runtime] final case class ServiceConfig(region: Region, binding: ServiceBinding)
+private[runtime] final case class ServiceConfig(
+    region: Region,
+    environmentName: String,
+    binding: ServiceBinding
+)
 
 private[runtime] object ServiceConfig:
   import StartupIssue.*
 
   private val regionPattern = "[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+".r
+  private val environmentPattern = "[a-z][a-z0-9-]{0,15}".r
   private val tablePattern = "[a-zA-Z0-9_.-]{3,255}".r
   private val identityPattern = "[a-zA-Z0-9][a-zA-Z0-9._@:-]{0,127}".r
   private val digestPattern = "[0-9a-f]{64}".r
@@ -165,7 +170,14 @@ private[runtime] object ServiceConfig:
               .flatMap(document => validated(InvalidWorkerConfig)(decodeTables(document)))
           yield ServiceBinding.Worker(queue, tables, vectors)
         case _ => Left(InvalidComponent)
-    yield ServiceConfig(region, binding)
+    yield ServiceConfig(
+      region,
+      environment
+        .get("SCHOLARCHAIN_ENVIRONMENT")
+        .filter(environmentPattern.matches)
+        .getOrElse("local"),
+      binding
+    )
 
   private def http(
       environment: Map[String, String],

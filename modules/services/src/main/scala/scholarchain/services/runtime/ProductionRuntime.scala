@@ -49,9 +49,9 @@ private[runtime] object ProductionRuntime:
     try
       val region = config.region
       config.binding match
-        case binding: ServiceBinding.Query          => bindQuery(region, binding, resources)
+        case binding: ServiceBinding.Query          => bindQuery(config, binding, resources)
         case ServiceBinding.Graph(http, graph, key) =>
-          val browser = graphBrowser(neptune(region, graph, resources), graph)
+          val browser = graphBrowser(neptune(config, graph, resources), graph)
           val reader = new ProductionGraph(browser)
           val readiness = Operations(() => reader.ready(graph.tenants.keysIterator))
           bind(
@@ -83,12 +83,17 @@ private[runtime] object ProductionRuntime:
         resources.close()
         Left(StartupIssue.StartupFailed)
 
-  private def bindQuery(region: Region, binding: ServiceBinding.Query, resources: Resources): Unit =
+  private def bindQuery(
+      config: ServiceConfig,
+      binding: ServiceBinding.Query,
+      resources: Resources
+  ): Unit =
+    val region = config.region
     val store = dynamo(region, binding.http.dynamoTables, resources)
     val s3 = resources.add(
       S3Client.builder().region(region).overrideConfiguration(sdkSettings(3000)).build()
     )
-    val graph = neptune(region, binding.graph, resources)
+    val graph = neptune(config, binding.graph, resources)
     val reader = new S3BoundedTextReader(s3)
     val vectors = vectorStore(region, binding.vectors, resources)
     val embedder = embedding(region, binding.vectors, resources)
@@ -117,7 +122,7 @@ private[runtime] object ProductionRuntime:
     val tenants = binding.graph.tenants.view.mapValues { scope =>
       val publication = scope.publication.getOrElse(throw new InvalidPublication)
       val ports = BoundedGraphReaders
-        .load(s3, scope.views.default, publication.uri, publication.sha256)
+        .load(s3, scope.views.default, publication.uri, publication.sha256, Some(scope.snapshotId))
         .fold(_ => throw new InvalidPublication, identity)
       val uri = java.net.URI.create(publication.uri)
       val prefix = uri.getRawPath.stripPrefix("/").stripSuffix("_load-manifests.ndjson") + "texts/"
@@ -218,16 +223,21 @@ private[runtime] object ProductionRuntime:
     new NeptuneGraphBrowser(client, config.tenants.view.mapValues(_.views.default.runId).toMap)
 
   private def neptune(
-      region: Region,
-      config: GraphConfig,
+      config: ServiceConfig,
+      graph: GraphConfig,
       resources: Resources
   ): NeptunedataClient =
     resources.add(
       NeptunedataClient
         .builder()
-        .region(region)
-        .endpointOverride(config.endpoint)
-        .overrideConfiguration(sdkSettings(2000))
+        .region(config.region)
+        .endpointOverride(graph.endpoint)
+        .overrideConfiguration(
+          sdkSettings(2000)
+            .toBuilder()
+            .addExecutionInterceptor(new NeptuneQueryMetrics(config.environmentName))
+            .build()
+        )
         .build()
     )
 
