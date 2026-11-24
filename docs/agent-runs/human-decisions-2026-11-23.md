@@ -183,3 +183,84 @@ C20 One shared Mac. Both tracks run on one Mac with 8 GB of memory, so:
 Then re-read AGENTS.md, your track's STATUS.md section and git log of your branch, and
 continue with the block below.
 ```
+
+## C21 human brief (verbatim)
+
+```text
+C21 (C14 human decision, typed by me in chat. Record it verbatim in your STATUS.md
+section and in docs/agent-runs/human-decisions-2026-11-23.md, and follow it after any
+compaction.)
+
+The human brief. I talk only to you now and I read only the chat. I do not open
+reports, gate packets, STATUS.md or notes. If something is not in your chat message, I
+will not know it. Write a brief at every gate, when nothing unparked remains, before a
+cut-off, and whenever I ask about progress or what to do. Give full detail. Be as long
+as needed to be complete, in short plain sentences, with no padding.
+
+SWEEP FIRST, from files, not memory. By default the scope is the work you are running
+now: the current phase or phases of your track. When I ask for the whole project,
+sweep every phase and both tracks.
+In scope:
+- The Parked items, reports, deferred.md and gate packet of the current phases.
+- Carry-forward: open items from earlier phases that touch the current work. Search all
+  reports for MANUAL ACTION REQUIRED and RISKS that are not none and that name a
+  current phase, its module, or a later AWS run of it; read only those hits.
+- The spec and rubric items of the current phases. Flag anything that would lose marks,
+  or that would not run on AWS as built: runtime or version mismatches, output that
+  never reaches S3, missing production wiring, missing evidence.
+- git status of your worktree. Uncommitted work is a risk of loss; say how big it is.
+- The other track only where its open items block or change yours.
+Materiality: report what has a real chance of costing marks, the deadline, money or
+finished work. Leave out unlikely edge cases and nits, or give them one line under
+Parked. Do not start new work to chase them.
+Mark each item resolved (cite where) or open. Every material open item goes in the
+brief.
+
+THE BRIEF, in this order:
+
+What you need to do: a numbered list of every action that is mine, one line each,
+pointing to its section below.
+
+Bottom line: main and track commit SHAs and whether main can fast-forward, what is
+committed vs only in the worktree, hours left to Wed Nov 25 23:00 CST, phases done
+and left, on track or not, and any time lost waiting on me.
+
+Then one section per problem or decision, ranked by risk to marks or the deadline,
+with the heading "## N. <plain title> · <ID> · <Decide | Approve | Run | FYI>":
+- What is wrong: concrete facts (versions, files, counts, an example input). Say what
+  is verified and what is inferred or unproven, and the evidence.
+- Why it matters: marks (name the rubric or spec item), deadline, money, lost work,
+  and what it blocks later.
+- Options: at least the simplest and the cheapest correct options you checked,
+  including managed AWS offerings and current releases (check AWS docs), each with
+  its tradeoff. Your recommendation, why, and the steps you will take if I approve.
+- Nearby gaps: related problems you found while checking this one.
+- What I need from you: the exact decision or act, and a ready reply line.
+Never use a park ID or a term without a one-line plain explanation.
+
+Commands for me, in order: the folder and branch, the exact command with full SHAs,
+what I should see, and what to do if I see something else.
+
+What you do next without me, in order.
+
+Parked and not needing me now: one plain line each.
+
+Not checked: what you could not verify.
+
+One reply: a single block with all your recommended decisions, so I can approve
+everything in one paste or edit a line.
+
+BEFORE YOU SEND IT, spawn a fresh code-reviewer (typed, read-only) with the brief and
+the sweep sources, and ask: what is missing, understated or a weak recommendation that
+could cost marks, the deadline, money or work? Fix the brief with what it finds.
+
+Also save the same brief as a new file
+~/obsidian_notes/Prompts/ScholarChain/ScholarChain - Brief YYYY-MM-DD HHMM.md
+(CST time), so the commands stay copyable. One sentence per line, at most 90 characters
+per line, no em dashes, never overwrite an earlier brief. If the write is denied, say
+so in chat. The file is a copy; the chat message is the brief.
+
+To make it permanent: factory-engineer prepares a constitutional diff that adds C21 to
+the orchestrator entry in docs/agents.md and to the gate packet format in
+docs/agent-runs/README.md, for my ratification at the next gate..
+```
