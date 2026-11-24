@@ -257,6 +257,7 @@ for mod in ("core", "hadoop", "entity-resolution", "spark", "storage", "rag", "s
 samples.append("modules/entity-resolution/src/main/resources/adjudication-v1.md")
 # The phase record split (docs/agents.md section 1, list E): each path, its one writer.
 expect = {"docs/agent-runs/README.md": "factory-engineer",
+          "target/gate/receipt.txt": "orchestrator",
           "docs/agent-runs/phase-01/human-gate.md": "human",
           "docs/agent-runs/phase-01/prompt.md": "orchestrator",
           "docs/agent-runs/phase-01/handoff.md": "orchestrator",

@@ -26,12 +26,13 @@ print(" ".join(map(str, c)) if isinstance(c, list) else c)
 # double-quoted string with no $( or backtick, is replaced by MSG before every check
 # below. Such a value never runs, so no pattern is lost; flags outside it still match.
 # Anything else (unquoted, concatenated, a substitution) is kept and checked as before.
-# R3: quoted search patterns of grep, egrep, fgrep and rg (never rg --pre) are data too.
+# Literal search patterns and Git config query keys are data too.
+# Search file operands, including quoted paths and -f values, are still checked.
 # Only a git or grep word in command position is read this way, and nothing is masked
 # when the text could run as code (a pipe into a shell, eval or source, $( or a
 # backtick, xargs into a shell, or a shell -c).
 cmd=$(printf '%s' "$cmd" | python3 -c '
-import re, sys
+import re, shlex, sys
 raw = sys.stdin.read()
 n, Q, STOP = len(raw), "\x27\"", " \t;&|\n()<>"
 def words(i):
@@ -59,6 +60,51 @@ def quoted(v):
         return True
     return (re.fullmatch(r"\"(?:\\.|[^\"\\])*\"", v) is not None
             and "$(" not in v and "`" not in v)
+def literal(v):
+    # Unquoted glob patterns could expand to multiple file operands.
+    return quoted(v) or re.fullmatch(r"[\w./-]+", v) is not None
+def search_patterns(ws, rg):
+    spans, implicit, explicit, options = [], None, False, True
+    short_flags = "bFHilnopqsvwx" + ("PS" if rg else "aEGLPrR")
+    regex_opts = ("-e", "--regexp")
+    pattern_file_opts = ("-f", "--file")
+    glob_opts = ("-g", "--glob", "--iglob") if rg else ()
+    long_flags = {"--ignore-case", "--case-sensitive", "--smart-case", "--fixed-strings",
+                  "--line-number", "--word-regexp", "--line-regexp", "--invert-match",
+                  "--files-with-matches", "--files-without-match", "--only-matching",
+                  "--count", "--quiet", "--recursive", "--with-filename", "--no-filename"}
+    i = 0
+    while i < len(ws):
+        s, e = ws[i]
+        word = raw[s:e]
+        if options and word == "--":
+            options = False
+        elif options and shlex.split(word)[0].startswith("-") and word != "-":
+            flag, equals, _ = word.partition("=")
+            # Ripgrep accepts glob filters after positionals without changing their roles.
+            if implicit is not None and flag not in glob_opts:
+                return []
+            if flag in regex_opts + pattern_file_opts + glob_opts:
+                explicit = explicit or flag not in glob_opts
+                if not equals:
+                    i += 1
+                    if i == len(ws):
+                        return []
+                    s, e = ws[i]
+                else:
+                    s += len(flag) + 1
+                if flag in regex_opts and literal(raw[s:e]):
+                    spans.append((s, e))
+            elif word not in long_flags and not (
+                    re.fullmatch(r"-[A-Za-z]+", word)
+                    and all(c in short_flags for c in word[1:])):
+                return []
+        elif implicit is None:
+            implicit = (s, e)
+        i += 1
+    if not explicit and implicit and literal(raw[slice(*implicit)]):
+        spans.append(implicit)
+    return spans
 WRAPS = ("env", "command", "exec", "time", "nohup", "nice", "timeout", "xargs")
 def at_command(i):
     # The word at i starts a command: after a separator or a wrapper, never after
@@ -76,10 +122,10 @@ if re.search(r"\|\s*(?:" + SHELL + r"|eval|source|\.)(?:\s|$)|\beval\b|\$\(|`|"
              r"\bxargs\s+(?:-\S+\s+)*" + SHELL + r"\b|"
              r"\b" + SHELL + r"\s+(?:-\S+\s+)*-[a-zA-Z]*c\b", raw):
     sys.stdout.write(raw); sys.exit(0)    # text may run as code: mask nothing
-for m in re.finditer(r"(?:^|(?<=[\s;&|(]))(?:grep|egrep|fgrep|rg)(?=[ \t])", raw):
+for m in re.finditer(r"(?:^|(?<=[\s;&|(]))(grep|egrep|fgrep|rg)(?=[ \t])", raw):
     ws = words(m.end())
     if at_command(m.start()) and not any(raw[s:e].startswith("--pre") for s, e in ws):
-        spans += [w for w in ws if quoted(raw[w[0]:w[1]])]   # search patterns are data
+        spans += search_patterns(ws, m.group(1) == "rg")
 for m in re.finditer(r"(?:^|(?<=[\s;&|(]))git(?=[ \t])", raw):
     if not at_command(m.start()):
         continue
@@ -89,7 +135,19 @@ for m in re.finditer(r"(?:^|(?<=[\s;&|(]))git(?=[ \t])", raw):
     while j < len(tx) and tx[j].startswith("-"):
         j += 2 if tx[j] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace",
                             "--config-env") else 1
-    if j >= len(tx) or tx[j] not in ("commit", "merge"):
+    if j >= len(tx):
+        continue
+    if tx[j] == "config":
+        scope = {"--global", "--system", "--local", "--worktree", "--show-origin",
+                 "--show-scope", "--name-only", "--null", "--includes", "--no-includes"}
+        opts = [(t, w) for t, w in zip(tx[j + 1:], ws[j + 1:]) if t not in scope]
+        values = [t.strip(Q) for t, _ in opts]
+        if values and values[-1].lower() == "core.hookspath" and values[:-1] in (
+                [], ["get"], ["--get"], ["--get-all"], ["--get-regexp"], ["get", "--all"],
+                ["get", "--regexp"]):
+            spans.append(opts[-1][1])
+        continue
+    if tx[j] not in ("commit", "merge"):
         continue
     k = j + 1
     while k < len(tx):
@@ -215,7 +273,37 @@ def flags(args, hit, vals, longval, longhit, optional=""):
         i += 1
     return False
 
+def cleanup_inspection(argv):
+    """Allow ordinary read/stage shapes after shell quoting has been decoded."""
+    name, args = os.path.basename(argv[0]), argv[1:]
+    if name in {"shellcheck", "cat", "head", "tail", "grep", "egrep", "fgrep",
+                "wc", "ls", "stat", "nl"}:
+        return True
+    if name in {"bash", "sh"}:
+        return len(args) in (2, 3) and args[:-1] in (["-n"], ["-n", "--"])
+    if name == "sed":
+        return len(args) == 3 and args[0] == "-n" and bool(
+            re.fullmatch(r"[0-9]+(,[0-9]+)?p", args[1]))
+    if name == "rg":
+        return not any(a.startswith("--pre") for a in args)
+    if name != "git":
+        return False
+    while args and args[0] in ("-C", "-P", "--no-pager"):
+        args = args[2 if args[0] == "-C" else 1:]
+    if not args or args[0] not in {"add", "stage", "diff", "log", "show", "status",
+                                   "grep", "ls-files"}:
+        return False
+    sub, rest = args[0], args[1:]
+    opts = rest[:rest.index("--")] if "--" in rest else rest
+    if any(a.startswith(("--ext-d", "--outp", "--textc")) for a in opts):
+        return False
+    def pager_prefix(key):
+        return len(key) > 2 and "--open-files-in-pager".startswith(key)
+    return sub != "grep" or not flags(opts, "O", "ABCef", set(), pager_prefix)
+
 def analyze(argv, depth):
+    if any("cleanup.sh" in a for a in argv) and not cleanup_inspection(argv):
+        blocks.append("running scripts/cleanup.sh (human only)")
     while argv:
         a = argv[0]
         if a == "eval":
@@ -393,15 +481,14 @@ if [[ "$cmd" =~ (emr|ecs|application-autoscaling|autoscaling) ]]; then
   done
 fi
 
-# scripts/cleanup.sh is human-only; agents may only inspect it.
-if [[ "$cmd" == *cleanup.sh* ]]; then
-  ok=1
-  while IFS= read -r seg; do
-    [[ "$seg" == *cleanup.sh* ]] || continue
-    seg="${seg#"${seg%%[![:space:]]*}"}"
-    [[ "$seg" =~ ^(bash$s+-n|sh$s+-n|shellcheck|cat|head|tail|grep|wc|ls|stat|git$s+(diff|log|show|status))$s ]] || ok=0
-  done < <(printf '%s\n' "$cmd" | tr ';&|' '\n\n\n')
-  [ "$ok" -eq 1 ] || block "running scripts/cleanup.sh (human only)"
+# Cleanup inspection must reach the structural classifier. Keep shell constructs whose
+# code or file operands it does not inspect out of this exemption.
+if [[ "$cmd" == *cleanup.sh* || "$canon" == *cleanup.sh* ]]; then
+  cleanup_sink='sh|bash|zsh|dash|ksh|eval|source|env|command|exec|xargs|time|nohup'
+  if [[ "$verdict" != "OK" || "$canon" != *cleanup.sh* || "$cmd" == *'$('* ||
+        "$cmd" == *'`'* || "$cmd" == *'<<'* || "$norm" =~ \|$s*($cleanup_sink)($s|$) ]]; then
+    block "running scripts/cleanup.sh (human only)"
+  fi
 fi
 
 # Shell writes to human-gate.md (human only). The structural pass above blocks real

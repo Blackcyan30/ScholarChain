@@ -23,6 +23,7 @@ every hop stays visible in reports and phase records.
 | `.scalafmt.conf` | build-engineer | - | sbt check |
 | `.gitignore`, compose files, `docker/**` | build-engineer | - | sbt check |
 | `toolchain/**` | toolchain-engineer | - | ledger check |
+| Root `target/**` agent scratch | orchestrator | - | ignored, one writer |
 | `modules/core/**` | domain-engineer | - | contract tests |
 | `datasets/**` | dataset-engineer | - | manifest checks |
 | `modules/hadoop/**` | hadoop-engineer | - | sample run |
@@ -110,6 +111,10 @@ Modes: `allow` grants writes, `except` removes paths from that actor's own `allo
 Actors `human`, `generated` and `none` are never an agent: their paths are blocked for
 every agent tool call.
 
+Root `target/` stays ignored.
+The orchestrator owns explicit writes to scratch there.
+Build tools and their generated outputs follow the ordinary build contract.
+
 ```territory
 factory-engineer            allow    AGENTS.md
 factory-engineer            allow    CLAUDE.md
@@ -134,6 +139,7 @@ human                       allow    docs/spec/**
 human                       allow    docs/agent-runs/**/human-gate.md
 orchestrator                allow    docs/agent-runs/*/prompt.md
 orchestrator                allow    docs/agent-runs/*/handoff.md
+orchestrator                allow    target/**
 factory-engineer            append   docs/agent-runs/inbox/*Z-factory-engineer-*
 build-engineer              append   docs/agent-runs/inbox/*Z-build-engineer-*
 dependency-updater          append   docs/agent-runs/inbox/*Z-dependency-updater-*
@@ -238,8 +244,9 @@ territory, which blocks implementation writes.
 Shell commands pass through this hook too (denied-action amendment, section 4): it
 blocks shell writes to any path the Write or Edit deny rules of `.claude/settings.json`
 protect, under both harnesses (Bash matcher).
-Territory itself is not enforced for shell writes; there the fallback is the role
-instructions, the pre-commit gate and the code-reviewer ownership axis on every diff.
+Explicit shell writes to root `target/` scratch follow its territory row.
+Other shell writes rely on the role instructions, the pre-commit gate and the
+code-reviewer ownership axis alongside the deny and append-only rules.
 
 ## 3. Lifecycle to agent routing
 
