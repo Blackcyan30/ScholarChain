@@ -121,6 +121,14 @@ class ResolutionBatchBedrockSuite extends FunSuite:
         }
       assertEquals(rows.size, 3)
       assert(rows.forall(_.decision == MatchOutcome.Unresolved))
+      assertEquals(
+        rows.map(_.reasonCodes.last),
+        Vector(
+          "ADJUDICATION_TRANSPORT_FAILURE",
+          "ADJUDICATION_INSUFFICIENT_EVIDENCE",
+          "ADJUDICATION_CALL_LIMIT_REACHED"
+        )
+      )
       assertEquals(rows.flatMap(_.modelId), Vector(modelId))
       assertEquals(
         rows.flatMap(_.provenance.promptVersion),

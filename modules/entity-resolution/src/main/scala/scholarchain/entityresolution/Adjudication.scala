@@ -251,12 +251,20 @@ object AdjudicationReply:
         def visitEnd(index: Int): ujson.Value = obj.visitEnd(index)
 
 /** Local runners omit this port. A supplied port still observes the policy's eligibility guard. */
-final class Adjudicator(
+final class Adjudicator private[entityresolution] (
     prompt: AdjudicationPrompt,
     modelVersion: String,
     port: AdjudicationPort,
-    cache: AdjudicationCache
+    cache: AdjudicationCache,
+    acquireCallPermit: () => Boolean
 ):
+  def this(
+      prompt: AdjudicationPrompt,
+      modelVersion: String,
+      port: AdjudicationPort,
+      cache: AdjudicationCache
+  ) = this(prompt, modelVersion, port, cache, () => true)
+
   require(modelVersion.trim.nonEmpty, "model version is required")
 
   /** Score the current source selection before deciding whether a model or cached review applies.
@@ -305,15 +313,17 @@ final class Adjudicator(
     )
     val verified = cache
       .getOrFetch(key) {
-        val raw = try port.complete(prompt, request.json)
-        catch case NonFatal(_) => Left("model transport failure")
-        raw.left.map(_ => "ADJUDICATION_TRANSPORT_FAILURE").flatMap { text =>
-          AdjudicationReply
-            .read(text, request)
-            .left
-            .map(_ => "INVALID_ADJUDICATION_REPLY")
-            .map(_ => text)
-        }
+        if !acquireCallPermit() then Left("ADJUDICATION_CALL_LIMIT_REACHED")
+        else
+          val raw = try port.complete(prompt, request.json)
+          catch case NonFatal(_) => Left("model transport failure")
+          raw.left.map(_ => "ADJUDICATION_TRANSPORT_FAILURE").flatMap { text =>
+            AdjudicationReply
+              .read(text, request)
+              .left
+              .map(_ => "INVALID_ADJUDICATION_REPLY")
+              .map(_ => text)
+          }
       }
       .flatMap(text =>
         AdjudicationReply.read(text, request).left.map(_ => "INVALID_ADJUDICATION_REPLY")

@@ -304,20 +304,21 @@ object ResolutionBatchMain:
         case Some(bedrock) =>
           Using.resource(openBedrockClient()) { client =>
             val transport = BedrockAdjudicationPort(bedrock.modelId, client)
-            val capped: AdjudicationPort = (prompt, evidenceJson) =>
+            val acquireCallPermit = () =>
               if modelCalls == bedrock.callLimit then
                 modelCallsSkipped += 1
-                Left("Bedrock call limit reached")
+                false
               else
                 modelCalls += 1
-                transport.complete(prompt, evidenceJson)
+                true
             resolve(
               Some(
                 Adjudicator(
                   bedrock.prompt,
                   bedrock.modelId,
-                  capped,
-                  AdjudicationCache.inMemory()
+                  transport,
+                  AdjudicationCache.inMemory(),
+                  acquireCallPermit
                 )
               )
             )

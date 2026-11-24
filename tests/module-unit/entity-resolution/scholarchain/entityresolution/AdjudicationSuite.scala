@@ -61,6 +61,7 @@ class AdjudicationSuite extends FunSuite:
     val cache = AdjudicationCache.inMemory()
     val prompt = AdjudicationPrompt.bundled
     var calls = 0
+    var permitsChecked = 0
     val port: AdjudicationPort = (_, request) =>
       calls += 1
       val fields = ujson.read(request)("fields")
@@ -69,17 +70,26 @@ class AdjudicationSuite extends FunSuite:
         Set(first.title, second.title)
       )
       Right(reply(AdjudicationRequest.from(candidate, ambiguous, evidence), "abstain"))
-    val adjudicator = Adjudicator(prompt, "test-model", port, cache)
+    val adjudicator = Adjudicator(
+      prompt,
+      "test-model",
+      port,
+      cache,
+      () => {
+        permitsChecked += 1
+        permitsChecked == 1
+      }
+    )
     val disabledPolicy = ResolutionPolicy(policy.config.copy(llmBandMin = 0.80, llmBandMax = 0.80))
     val disabled = disabledPolicy.evaluate(candidate, run, evidence)
     assertEquals(adjudicator.resolve(disabledPolicy, candidate, run, evidence), disabled)
-    assertEquals(calls, 0)
+    assertEquals((permitsChecked, calls), (0, 0))
     val firstResult = adjudicator.resolve(policy, candidate, run, evidence).fold(fail(_), identity)
     assertEquals(firstResult.decision.decision, MatchOutcome.Unresolved)
     assertEquals(firstResult.decision.modelId, Some("test-model"))
     assertEquals(firstResult.decision.provenance.promptVersion, Some(prompt.version))
     assertEquals(adjudicator.resolve(policy, candidate, run, evidence), Right(firstResult))
-    assertEquals(calls, 1)
+    assertEquals((permitsChecked, calls), (1, 1))
   }
 
   test("every version and the model input independently distinguish cache entries") {
