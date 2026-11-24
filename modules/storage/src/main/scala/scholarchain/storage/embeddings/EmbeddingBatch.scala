@@ -26,7 +26,7 @@ import scholarchain.storage.s3.{
   StoredObject,
   WriteOutcome
 }
-import scholarchain.storage.vectors.{VectorIndex, VectorInput, VectorStore}
+import scholarchain.storage.vectors.{VectorIndex, VectorInput, VectorKey, VectorStore}
 
 /** Model identity includes both the model and its version. */
 trait Embedder:
@@ -128,7 +128,9 @@ final class EmbeddingBatch(
       job: EmbeddingJob,
       published: EmbeddingAttempt
   ): JobResult =
-    if job.attributes.forall((key, value) => published.selectors.get(key).contains(value)) then
+    if published.runId != job.document.provenance.runId then
+      JobResult(None, JobStatus.Conflict, "publication belongs to a different run")
+    else if job.attributes.forall((key, value) => published.selectors.get(key).contains(value)) then
       JobResult(Some(published.storedVectorKey), JobStatus.Skipped, "already published")
     else
       JobResult(
@@ -137,7 +139,7 @@ final class EmbeddingBatch(
         "published selectors differ or are missing; reindex with a new revision"
       )
 
-  def workIdentity(doc: SemanticDocument, model: String): String =
+  private def workFields(doc: SemanticDocument, model: String): Vector[String] =
     val fields = Vector(
       vectors.bucket,
       index(doc).name,
@@ -150,9 +152,28 @@ final class EmbeddingBatch(
       model
     )
     require(fields.forall(ExportHashFields.valid), "invalid logical identity")
-    "embedding:" + IdHash.digest("scholarchain/embedding-work/v1", fields)
+    fields
 
-  private def workKey(key: String): TableKey = TableKey.artifact(key, "embedding-work-v1")
+  def workIdentity(doc: SemanticDocument, model: String): String =
+    val runId = doc.provenance.runId
+    require(StableIds.isRunId(runId), "invalid work run ID")
+    "embedding:v2:" + IdHash.digest(
+      "scholarchain/embedding-work/v2",
+      runId +: workFields(doc, model)
+    )
+
+  private def workKey(key: String): TableKey =
+    val version =
+      if key.startsWith("embedding:v2:") then "embedding-work-v2" else "embedding-work-v1"
+    TableKey.artifact(key, version)
+
+  private def selectedWork(doc: SemanticDocument, model: String, scoped: String): String =
+    val legacy =
+      "embedding:" + IdHash.digest("scholarchain/embedding-work/v1", workFields(doc, model))
+    val sameRun = ledger.read(workKey(legacy)).exists { item =>
+      read[WorkState](item.payload).runId == doc.provenance.runId
+    }
+    if sameRun && ledger.read(workKey(scoped)).isEmpty then legacy else scoped
 
   private def reserve(key: String, runId: String): Either[JobStatus, (StoredItem, WorkState)] =
     val itemKey = workKey(key)
@@ -203,10 +224,40 @@ final class EmbeddingBatch(
 
   /** The load artifact is UTF-8 NDJSON of schema-versioned SemanticDocument records. */
   def runLoadManifest(manifest: LoadManifest, maxManifestBytes: Int): Vector[JobResult] =
+    run(readLoadManifest(manifest, maxManifestBytes, limits.maxJobs))
+
+  /** Validate the complete bounded shard before beginning any batch or model call. */
+  def runLoadManifestBatched(
+      manifest: LoadManifest,
+      maxManifestBytes: Int,
+      maxManifestJobs: Int,
+      beforeBatch: () => Unit
+  ): Vector[JobResult] =
+    require(beforeBatch != null, "missing batch readiness callback")
+    val decoded = readLoadManifest(manifest, maxManifestBytes, maxManifestJobs)
+    val model = embedder.modelVersion
+    val identities = decoded.jobs.iterator.map(job => workIdentity(job.document, model)).toSet
+    require(identities.size == decoded.jobs.size, "duplicate logical job in load manifest")
+    decoded.jobs
+      .grouped(limits.maxJobs)
+      .flatMap { jobs =>
+        beforeBatch()
+        run(EmbeddingManifest(decoded.runId, jobs))
+      }
+      .toVector
+
+  private def readLoadManifest(
+      manifest: LoadManifest,
+      maxManifestBytes: Int,
+      maxManifestJobs: Int
+  ): EmbeddingManifest =
     require(manifest != null && Validation.errors(manifest).isEmpty, "invalid load manifest")
     require(manifest.destination == "S3_VECTORS", "wrong load destination")
     require(maxManifestBytes > 0 && maxManifestBytes < Int.MaxValue, "invalid manifest bound")
-    require(manifest.recordCount <= limits.maxJobs, "manifest count exceeds configured bound")
+    require(
+      maxManifestJobs > 0 && manifest.recordCount <= maxManifestJobs,
+      "manifest count exceeds configured bound"
+    )
     val (bucket, key) = location(manifest.artifactUri)
     val raw = reader
       .get(bucket, key, maxManifestBytes)
@@ -234,7 +285,7 @@ final class EmbeddingBatch(
         .fold(error => throw IllegalArgumentException(error.message), identity)
       EmbeddingJob(doc, Map.empty)
     }
-    run(EmbeddingManifest(manifest.runId, jobs))
+    EmbeddingManifest(manifest.runId, jobs)
 
   def run(manifest: EmbeddingManifest): Vector[JobResult] =
     require(manifest != null, "manifest is required")
@@ -324,13 +375,14 @@ final class EmbeddingBatch(
         case versionPattern(_, _, number) => number.toIntOption
         case _                            => None
       require(dimensions.contains(vectors.dimension), "model dimensions do not match vector index")
-      val vectorKey = scholarchain.storage.vectors.VectorKey.deriveCurrent(
+      val vectorKey = VectorKey.deriveForRun(
         doc.documentId,
         doc.textHash,
         model,
         doc.textS3Uri,
         doc.windowStartYear,
-        doc.windowEndYear
+        doc.windowEndYear,
+        doc.provenance.runId
       )
       val logical = workIdentity(doc, model)
       Right((doc, model, vectorKey, logical))
@@ -339,12 +391,13 @@ final class EmbeddingBatch(
       case NonFatal(e) => Left(JobResult(None, JobStatus.Failed, detail(e)))
 
     preflight match
-      case Left(failure)                           => Left(failure)
-      case Right((doc, model, vectorKey, logical)) =>
+      case Left(failure)                          => Left(failure)
+      case Right((doc, model, vectorKey, scoped)) =>
         val key = Some(vectorKey)
         try {
-          if !seen.add(logical) then
+          if !seen.add(scoped) then
             return Left(JobResult(key, JobStatus.InProgress, "duplicate key in manifest"))
+          val logical = selectedWork(doc, model, scoped)
           if ledger.claimEmbedding(logical, doc.textHash, model) == WriteResult.Conflict then
             return Left(JobResult(key, JobStatus.Conflict, "embedding identity conflict"))
           ledger.publishedEmbedding(logical) match

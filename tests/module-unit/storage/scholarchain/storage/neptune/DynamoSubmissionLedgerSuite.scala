@@ -81,6 +81,31 @@ class DynamoSubmissionLedgerSuite extends FunSuite:
     assertEquals(ledger(port).claim(manifest), Claim.InProgress)
   }
 
+  test("one caller reacquires a known-unsent claim and the old receipt cannot settle it") {
+    val port = new MemoryPort
+    val original = ledger(port).reserve(manifest).toOption.get
+    original.releaseUnsent()
+    val changed = manifest.copy(contentHash = "sha256:" + "0" * 64)
+    assertEquals(ledger(port).claim(changed), Claim.Conflict)
+
+    val start = new CountDownLatch(1)
+    val pool = Executors.newFixedThreadPool(2)
+    try
+      val tasks = Vector.fill(2)(pool.submit(new Callable[Either[Claim, SubmissionAttempt]]:
+        override def call(): Either[Claim, SubmissionAttempt] =
+          assert(start.await(5, TimeUnit.SECONDS))
+          ledger(port).reserve(manifest)))
+      start.countDown()
+      val reservations = tasks.map(_.get(5, TimeUnit.SECONDS))
+      assertEquals(reservations.flatMap(_.left.toOption), Vector(Claim.InProgress))
+      val current = reservations.flatMap(_.toOption).head
+      intercept[IllegalStateException](original.releaseUnsent())
+      intercept[IllegalStateException](original.unknown())
+      current.submitted(Map("loadId" -> "loader-job-02"))
+      assertEquals(ledger(port).claim(manifest), Claim.Submitted)
+    finally pool.shutdownNow()
+  }
+
   test("an uncertain Neptune submission survives restart without another request") {
     val port = new MemoryPort
     var calls = 0

@@ -77,6 +77,23 @@ class VectorStoreSuite extends FunSuite:
       document.textS3Uri
     )
     VectorMetadata.validateContent(VectorIndex.Researcher, legacyKey, legacy)
+    val windowKey = VectorKey.deriveCurrent(
+      document.documentId,
+      document.textHash,
+      input.modelVersion,
+      document.textS3Uri,
+      document.windowStartYear,
+      document.windowEndYear
+    )
+    VectorMetadata.validateContent(VectorIndex.Researcher, windowKey, stored.metadata)
+    assertNotEquals(windowKey, stored.key)
+    intercept[IllegalArgumentException] {
+      VectorMetadata.validateContent(
+        VectorIndex.Researcher,
+        stored.key,
+        stored.metadata.updated("runId", ujson.Str("run:" + "0" * 32))
+      )
+    }
     intercept[IllegalArgumentException] {
       VectorMetadata.validateContent(
         VectorIndex.Researcher,
@@ -129,6 +146,46 @@ class VectorStoreSuite extends FunSuite:
       Map("embeddingModel" -> ujson.Str("model-v1"), "vectorSchemaVersion" -> ujson.Str("2"))
     )
     assertEquals(port.filters("vectorSchemaVersion"), ujson.Str("2"))
+  }
+
+  test("a run filter accepts only a configured stable run and rejects cross-run hits") {
+    var result = VectorQueryResult(Vector.empty, Vector.empty)
+    val port = new MemoryPort:
+      override def query(
+          bucket: String,
+          index: VectorIndex,
+          vector: Vector[Float],
+          topK: Int,
+          suppliedFilters: Map[String, ujson.Value]
+      ): VectorQueryResult =
+        filters = suppliedFilters
+        result
+    val store = VectorStore(port, "vectors", policy.copy(filterFields = Set("runId", "other")))
+    val requestedRun = ujson.Str(document.provenance.runId)
+    val otherRun = ujson.Str("run:" + "0" * 32)
+    val vector = Vector(0.1f, 0.2f)
+    assertEquals(
+      store.write(VectorIndex.Researcher, Vector(input.copy(attributes = Map.empty))).written.size,
+      1
+    )
+    val stored = port.calls.flatten.head
+    val matching = VectorMatch(stored.key, Some(0.1f), stored.metadata)
+    val outside = VectorMatch(stored.key, Some(0.2f), stored.metadata.updated("runId", otherRun))
+    result = VectorQueryResult(Vector(matching, outside), Vector.empty)
+    val observed = store.query(VectorIndex.Researcher, vector, 2, Map("runId" -> requestedRun))
+    assertEquals(port.filters, Map("runId" -> requestedRun))
+    assertEquals(observed.matches, Vector(matching))
+    assertEquals(observed.rejected.size, 1)
+    intercept[IllegalArgumentException] {
+      store.query(VectorIndex.Researcher, vector, 2, Map("runId" -> ujson.Str("invalid")))
+    }
+    intercept[IllegalArgumentException] {
+      store.query(VectorIndex.Researcher, vector, 2, Map("other" -> requestedRun))
+    }
+    intercept[IllegalArgumentException] {
+      VectorStore(port, "vectors", policy)
+        .query(VectorIndex.Researcher, vector, 2, Map("runId" -> requestedRun))
+    }
   }
 
   test("keys reject malformed document IDs and bind the text pointer") {
