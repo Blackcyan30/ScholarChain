@@ -1,0 +1,59 @@
+{
+  "dataOrigin": "Fabricated records for the offline HTTP contract fixture",
+  "request": {
+    "schemaVersion": 1,
+    "question": "Which coauthors worked with Inés Valdés between 2021 and 2023?",
+    "mode": "synchronous",
+    "constraints": { "yearFrom": 2021, "yearTo": 2023 },
+    "retrieval": {
+      "mode": "graph-only",
+      "graphLimit": 4,
+      "vectorLimit": 2,
+      "maxPathDepth": 2
+    }
+  },
+  "answerExample": {
+    "mode": "synchronous",
+    "summary": "Inés Valdés coauthored with Elena Müller in 2021 and Søren Xu in 2023.",
+    "claims": [
+      {
+        "text": "Inés Valdés coauthored with Elena Müller in 2021.",
+        "evidenceIds": ["evidence:8a669434f66dfc1cb630ddaa5b34b41b"],
+        "verificationStatus": "VERIFIED"
+      },
+      {
+        "text": "Inés Valdés coauthored with Søren Xu in 2023.",
+        "evidenceIds": ["evidence:171d593c15bfae54f48c58aba81a0617"],
+        "verificationStatus": "VERIFIED"
+      }
+    ]
+  },
+  "evidenceExamples": [
+    {
+      "evidenceId": "evidence:8a669434f66dfc1cb630ddaa5b34b41b",
+      "evidenceType": "GRAPH_PATH",
+      "sourceDataset": "dblp",
+      "sourceRecordId": "conf/fixture/ValdesM21",
+      "sourceUri": "urn:scholarchain:graph:conf/fixture/ValdesM21",
+      "snapshot": "2024-06-01",
+      "graphPath": [
+        "researcher:sc1:ae5b2bf0ff50be31fa87f23076c10e8b",
+        "work:dblp:conf/fixture/ValdesM21",
+        "researcher:sc1:0e7b9b6cf716625dccfe4223f41bc8c2"
+      ]
+    },
+    {
+      "evidenceId": "evidence:171d593c15bfae54f48c58aba81a0617",
+      "evidenceType": "GRAPH_PATH",
+      "sourceDataset": "dblp",
+      "sourceRecordId": "conf/fixture/ValdesX23",
+      "sourceUri": "urn:scholarchain:graph:conf/fixture/ValdesX23",
+      "snapshot": "2024-06-01",
+      "graphPath": [
+        "researcher:sc1:ae5b2bf0ff50be31fa87f23076c10e8b",
+        "work:dblp:conf/fixture/ValdesX23",
+        "researcher:sc1:35da0e4b4d4b7a79ef7b3cc5a0c4f1c8"
+      ]
+    }
+  ]
+}

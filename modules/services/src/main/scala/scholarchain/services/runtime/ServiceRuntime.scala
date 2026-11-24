@@ -1,0 +1,151 @@
+package scholarchain.services.runtime
+
+import java.net.InetSocketAddress
+import scala.util.control.NonFatal
+import scholarchain.services.http.*
+import scholarchain.services.query.{QueryService, QuerySettings}
+import scholarchain.services.read.{
+  AuditedQueryExecution,
+  GraphReader,
+  GraphReadService,
+  PublishingQueryExecution,
+  QueryArchive,
+  QueryReadService,
+  ReadExecutor
+}
+import scholarchain.storage.dynamodb.DynamoStore
+
+enum ServiceComponent:
+  case Queries, EvidenceAndExplain, Graph
+
+final case class ServiceRuntimeSettings(
+    query: QuerySettings = QuerySettings(),
+    http: HttpLimits = HttpLimits(),
+    httpWorkers: Int = 8,
+    readTimeoutMs: Long = 2000,
+    graphTimeoutMs: Long = 1500,
+    readWorkers: Int = 4,
+    readQueue: Int = 16,
+    components: Set[ServiceComponent] = ServiceComponent.values.toSet,
+    graphWorkers: Int = 4,
+    graphQueue: Int = 16,
+    graphCircuitFailureThreshold: Int = 3,
+    graphCircuitResetMs: Long = 30000
+):
+  require(httpWorkers >= 1 && httpWorkers <= 32, "invalid HTTP worker count")
+  require(readTimeoutMs >= 1 && readTimeoutMs <= 5000, "invalid read timeout")
+  require(graphTimeoutMs >= 1 && graphTimeoutMs <= 5000, "invalid graph timeout")
+  require(readWorkers >= 1 && readWorkers <= 32, "invalid read worker count")
+  require(readQueue >= 1 && readQueue <= 128, "invalid read queue capacity")
+  require(graphWorkers >= 1 && graphWorkers <= 32, "invalid graph worker count")
+  require(graphQueue >= 1 && graphQueue <= 128, "invalid graph queue capacity")
+  require(
+    graphCircuitFailureThreshold >= 1 && graphCircuitFailureThreshold <= 100,
+    "invalid graph circuit threshold"
+  )
+  require(graphCircuitResetMs >= 1 && graphCircuitResetMs <= 900000, "invalid graph circuit reset")
+
+final class ServiceApplication private[runtime] (
+    val dispatcher: ApiDispatcher,
+    closeResources: () => Unit
+) extends AutoCloseable:
+  override def close(): Unit = closeResources()
+
+final class ServiceRuntime private (transport: JdkHttpTransport, application: ServiceApplication)
+    extends AutoCloseable:
+  def address: InetSocketAddress = transport.address
+  override def close(): Unit =
+    try transport.close()
+    finally application.close()
+
+object ServiceRuntime:
+  def start(
+      bind: InetSocketAddress,
+      execution: AuditedQueryExecution,
+      store: DynamoStore,
+      graph: GraphReader,
+      authorization: Authorization,
+      operations: Operations,
+      cursorKey: Array[Byte],
+      settings: ServiceRuntimeSettings = ServiceRuntimeSettings()
+  ): ServiceRuntime =
+    val app = application(execution, store, graph, authorization, operations, cursorKey, settings)
+    try new ServiceRuntime(JdkHttpTransport.start(bind, app.dispatcher, settings.httpWorkers), app)
+    catch
+      case NonFatal(error) =>
+        app.close()
+        throw error
+
+  def application(
+      execution: AuditedQueryExecution,
+      store: DynamoStore,
+      graph: GraphReader,
+      authorization: Authorization,
+      operations: Operations,
+      cursorKey: Array[Byte],
+      settings: ServiceRuntimeSettings = ServiceRuntimeSettings()
+  ): ServiceApplication =
+    val readers = new ReadExecutor(settings.readWorkers, settings.readQueue, "archive")
+    val writers = new ReadExecutor(settings.readWorkers, settings.readQueue, "publish")
+    val graphReads = new ReadExecutor(settings.graphWorkers, settings.graphQueue, "graph")
+    val archive = new QueryArchive(store)
+    lazy val queries: QueryService = new QueryService(
+      new PublishingQueryExecution(
+        execution,
+        archive,
+        writers,
+        settings.readTimeoutMs,
+        (id, context) => queries.artifactState(id, context)
+      ),
+      store,
+      settings.query
+    )
+    def close(): Unit =
+      queries.close()
+      readers.close()
+      writers.close()
+      graphReads.close()
+
+    try
+      val reads = new QueryReadService(archive, queries, readers, settings.readTimeoutMs)
+      val graphApi = new GraphReadService(
+        graph,
+        graphReads,
+        cursorKey,
+        settings.graphTimeoutMs,
+        circuitFailureThreshold = settings.graphCircuitFailureThreshold,
+        circuitResetMs = settings.graphCircuitResetMs
+      )
+      val dispatcher = new ApiDispatcher(
+        queries,
+        reads,
+        graphApi,
+        reads,
+        componentAccess(authorization, settings),
+        operations,
+        settings.http
+      )
+      new ServiceApplication(dispatcher, () => close())
+    catch
+      case NonFatal(error) =>
+        close()
+        throw error
+
+  private def componentAccess(
+      delegate: Authorization,
+      settings: ServiceRuntimeSettings
+  ): Authorization =
+    new Authorization:
+      override def challenge: String = delegate.challenge
+
+      override def authorize(credentials: String, route: RouteAccess): Either[ApiError, Caller] =
+        val component = route match
+          case RouteAccess.Query | RouteAccess.Job | RouteAccess.JobResult =>
+            Some(ServiceComponent.Queries)
+          case RouteAccess.Evidence | RouteAccess.QueryEvidence | RouteAccess.Explain =>
+            Some(ServiceComponent.EvidenceAndExplain)
+          case RouteAccess.GraphNode | RouteAccess.GraphNeighbors => Some(ServiceComponent.Graph)
+          case RouteAccess.Metrics                                => None
+        if component.forall(settings.components.contains) then
+          delegate.authorize(credentials, route)
+        else Left(ApiError.NotFound)
