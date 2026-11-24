@@ -15,12 +15,13 @@ import scala.util.Using
 import munit.FunSuite
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.fs.{Path as HadoopPath}
+import org.apache.hadoop.io.{NullWritable, Text}
 import org.apache.parquet.hadoop.ParquetFileReader
 import org.apache.parquet.hadoop.util.HadoopInputFile
 import org.apache.parquet.schema.Type.Repetition.{OPTIONAL, REQUIRED}
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.{BINARY, INT32, INT64}
 import org.apache.parquet.schema.GroupType
-import org.apache.spark.HashPartitioner
+import org.apache.spark.{HashPartitioner, SparkException}
 import org.apache.spark.sql.SparkSession
 
 import scholarchain.core.ids.{IdHash, Normalization, StableIds}
@@ -697,22 +698,23 @@ final class SparkExportSuite extends FunSuite:
     )(file => read[RunManifest](String(file.readAllBytes(), UTF_8)))
     val inputManifest = read[RunManifest](Files.readString(input.resolve("_run-manifest.json")))
     assertEquals(legacyManifest.inputRunIds, Vector(inputManifest.runId))
-    val v2Parameters = legacyManifest.parameters.updated("exportFormatVersion", "2")
-    val v2Digest = IdHash.textHash(
-      ujson.write(ujson.Obj.from(v2Parameters.toVector.sorted.map((k, v) => k -> ujson.Str(v))))
-    )
-    val v2Run = StableIds.runId(
-      legacyManifest.jobName,
-      legacyManifest.codeVersion,
-      legacyManifest.configVersion,
-      v2Digest,
-      legacyManifest.attempt,
-      legacyManifest.inputSnapshotIds,
-      legacyManifest.inputRunIds,
-      v2Parameters
-    )
-    val v2Manifest =
-      legacyManifest.copy(runId = v2Run, configDigest = v2Digest, parameters = v2Parameters)
+    def earlierManifest(version: String): RunManifest =
+      val parameters = legacyManifest.parameters.updated("exportFormatVersion", version)
+      val digest = IdHash.textHash(
+        ujson.write(ujson.Obj.from(parameters.toVector.sorted.map((k, v) => k -> ujson.Str(v))))
+      )
+      val runId = StableIds.runId(
+        legacyManifest.jobName,
+        legacyManifest.codeVersion,
+        legacyManifest.configVersion,
+        digest,
+        legacyManifest.attempt,
+        legacyManifest.inputSnapshotIds,
+        legacyManifest.inputRunIds,
+        parameters
+      )
+      legacyManifest.copy(runId = runId, configDigest = digest, parameters = parameters)
+    val earlier = Vector("2", "3").map(earlierManifest)
     val legacyNodes = Vector(
       GraphNode(topicId, NodeClass.Topic, topicLabel, Map.empty, topicSource),
       GraphNode(
@@ -746,17 +748,19 @@ final class SparkExportSuite extends FunSuite:
         Files.writeString(output.resolve("_counters.json"), "{\"nodes\":6}\n"),
         Files.createFile(output.resolve("_SUCCESS"))
       )
-    val v2Nodes = legacyNodes.map(n => n.copy(properties = Map("graphRunId" -> v2Run)))
     val legacyFiles = seedEarlierExport(legacyManifest, legacyNodes) ++
-      seedEarlierExport(v2Manifest, v2Nodes)
+      earlier.flatMap { manifest =>
+        val nodes = legacyNodes.map(n => n.copy(properties = Map("graphRunId" -> manifest.runId)))
+        seedEarlierExport(manifest, nodes)
+      }
     val legacyHashes = legacyFiles.map(sha)
 
     val result = SparkExportMain.run(spark, spec)
     val exportRun = result.runManifest.runId
     assertNotEquals(exportRun, legacyManifest.runId)
-    assertNotEquals(exportRun, v2Run)
+    assert(earlier.forall(_.runId != exportRun))
     assertNotEquals(result.runManifest.configDigest, legacyManifest.configDigest)
-    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("3"))
+    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("4"))
     assertEquals(result.runManifest.inputRunIds, legacyManifest.inputRunIds)
     assertEquals(result.runManifest.codeVersion, legacyManifest.codeVersion)
     assertNotEquals(exportRun, upstreamRun)
@@ -817,7 +821,7 @@ final class SparkExportSuite extends FunSuite:
     val runPart = s"run_id=${result.runManifest.runId.stripPrefix("run:")}"
     val output = published.resolve(runPart).resolve("window=2010-2012")
     assertEquals(result.baseUri, s"$prefix/$runPart/window=2010-2012")
-    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("3"))
+    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("4"))
     assert(Files.isRegularFile(output.resolve("_SUCCESS")))
     val publicationIndex = output.resolve("_publication-index.ndjson")
     val publicationHash = sha(publicationIndex)
@@ -933,6 +937,82 @@ final class SparkExportSuite extends FunSuite:
       }
       CloudExportPublication.verify(local, target, metadata, result.baseUri)
     }
+  }
+
+  test("one Spark partition exports more than 1024 embedding jobs as bounded shards") {
+    val input = fixture(
+      "vector-shard-limit",
+      Vector.tabulate(513)(i => work(s"conf/test/Vector$i", 2011, s"Vector researcher $i"))
+    )
+    val published = root.resolve("vector-shard-published")
+    val result = cloudRun(
+      cloudSpec(input).copy(partitions = 1),
+      root.resolve("vector-shard-stage"),
+      published
+    )
+    val output = published
+      .resolve(s"run_id=${result.runManifest.runId.stripPrefix("run:")}")
+      .resolve("window=2010-2012")
+    val index = Files
+      .readAllLines(output.resolve("_publication-index.ndjson"), UTF_8)
+      .asScala
+      .map(ujson.read(_))
+      .map(row => row("path").str -> s"sha256:${row("sha256").str}")
+      .toMap
+    val vectorShards = result.manifests.filter(_.destination == "S3_VECTORS")
+    assert(
+      vectorShards.forall(_.recordCount <= 1024),
+      clues(vectorShards.map(_.recordCount))
+    )
+    assertEquals(vectorShards.map(_.recordCount).sorted, Vector(2L, 1024L))
+    val documents = vectorShards.flatMap { manifest =>
+      val path = manifest.artifactUri.stripPrefix(result.baseUri + "/")
+      val file = output.resolve(path)
+      assert(Files.size(file) <= 8L * 1024 * 1024)
+      assertEquals(sha(file), manifest.contentHash)
+      assertEquals(index(path), manifest.contentHash)
+      val rows = Files.readAllLines(file, UTF_8).asScala.map(read[SemanticDocument]).toVector
+      assertEquals(rows.size.toLong, manifest.recordCount)
+      rows.map(_.documentId)
+    }
+    assertEquals(documents.size, 1026)
+    assertEquals(documents.distinct.sorted, documents)
+  }
+
+  private def writeVectorRows(output: Path, lineBytes: Vector[Int]): Unit =
+    spark.sparkContext
+      .parallelize(lineBytes, 1)
+      .map { size =>
+        val start = "{\"payload\":\""
+        val end = "\"}"
+        val payloadBytes = size - start.length - end.length - 1
+        val value = start + ("界" * (payloadBytes / 3)) + (" " * (payloadBytes % 3)) + end
+        NullWritable.get() -> new Text(value)
+      }
+      .saveAsNewAPIHadoopFile(
+        output.toString,
+        classOf[NullWritable],
+        classOf[Text],
+        classOf[BoundedVectorShardOutputFormat]
+      )
+
+  test("vector shards count UTF-8 bytes and allow the exact inclusive limit") {
+    val output = root.resolve("vector-shard-byte-limit")
+    val half = 4 * 1024 * 1024
+    writeVectorRows(output, Vector(half, half, half))
+    assertEquals(parts(output).map(Files.size).sorted, Vector(half.toLong, 2L * half))
+  }
+
+  test("a single oversized UTF-8 vector row fails before publication") {
+    val output = root.resolve("vector-shard-oversized-row")
+    val error = intercept[SparkException] {
+      writeVectorRows(output, Vector(8 * 1024 * 1024 + 1))
+    }
+    val causes = Iterator.iterate[Throwable](error)(_.getCause).takeWhile(_ != null)
+    assert(causes.exists { cause =>
+      Option(cause.getMessage).exists(_.contains("single vector job exceeds 8388608 UTF-8 bytes"))
+    })
+    assert(!Files.exists(output.resolve("_SUCCESS")))
   }
 
   test("cloud publication rejects a mismatched J09 manifest before writing output") {

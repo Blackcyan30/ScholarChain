@@ -271,7 +271,7 @@ Typed records retain the provenance run in `provenance.runId`.
 The CSV retains it in `runId:String(single)`.
 For Topic and Institution vertices, both identify the upstream source run.
 
-The manifest parameter `exportFormatVersion=3` identifies this artifact format.
+The manifest parameter `exportFormatVersion=4` identifies this artifact format.
 The version enters the configuration digest and run ID for both publication paths.
 An unchanged `--code-version` therefore still gives the new format its own run prefix.
 Earlier sealed exports remain at their original run prefixes.
@@ -296,6 +296,8 @@ Earlier sealed exports remain at their original run prefixes.
 - `replay/vector-jobs/part-*` holds version 1 SemanticDocument envelopes.
   Each S3_VECTORS manifest names one UTF-8 NDJSON shard and its byte hash and
   line count.
+  Each shard contains at most 1,024 rows and 8 MiB, counting its LF delimiters.
+  A single row beyond the byte limit fails the export before publication.
   The document's `textS3Uri` maps to a file under `texts/`.
 - `_load-manifests.ndjson` contains v1 LoadManifest envelopes.
   Each ordinary S3 manifest binds one Parquet part or one graph or metric replay shard
@@ -340,7 +342,11 @@ The manifest binds every algorithm version, selected path pair, limit, partition
 publication window and selected decision artifact to the run ID.
 Spark persists reused canonical, topology, community and metric relations with
 `MEMORY_AND_DISK` storage and releases them after export.
-Replay NDJSON coalesces to at most the configured number of partitions.
+Graph, metric and DynamoDB replay NDJSON coalesce to at most the configured number of
+partitions.
+Vector jobs hash-partition and sort by document ID in Spark, then each partition
+streams numbered shards through Hadoop's output committer.
+The driver inspects one file descriptor per shard without collecting document rows.
 Base graph, metric and evidence Parquet outputs keep their computed RDD partitions
 under the run and window directory.
 Each pair's complete supporting work IDs and each paper's full team must fit

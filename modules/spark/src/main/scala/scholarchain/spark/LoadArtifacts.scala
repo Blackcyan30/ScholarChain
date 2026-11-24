@@ -5,12 +5,13 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.util.HexFormat
 
-import org.apache.hadoop.fs.{FileSystem, Path}
-import org.apache.hadoop.io.Text
+import org.apache.hadoop.fs.{FSDataOutputStream, FileSystem, Path}
+import org.apache.hadoop.io.{NullWritable, Text}
 import org.apache.hadoop.mapreduce.{RecordWriter, TaskAttemptContext}
 import org.apache.hadoop.mapreduce.lib.output.FileOutputFormat
 import org.apache.parquet.hadoop.ParquetFileReader
 import org.apache.parquet.hadoop.util.HadoopInputFile
+import org.apache.spark.HashPartitioner
 import org.apache.spark.rdd.RDD
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.util.SerializableConfiguration
@@ -32,6 +33,41 @@ final class ExportTextOutputFormat extends FileOutputFormat[Text, Text]:
         finally stream.close()
 
       override def close(context: TaskAttemptContext): Unit = ()
+
+/** Commit the numbered NDJSON chunks with their parent Hadoop task attempt. */
+final class BoundedVectorShardOutputFormat extends FileOutputFormat[NullWritable, Text]:
+  override def getRecordWriter(context: TaskAttemptContext): RecordWriter[NullWritable, Text] =
+    val part = getDefaultWorkFile(context, "")
+    val fs = part.getFileSystem(context.getConfiguration)
+    new RecordWriter[NullWritable, Text]:
+      private val maxRows = 1024
+      private val maxBytes = 8L * 1024 * 1024
+      private var nextChunk = 0L
+      private var rows = 0
+      private var bytes = 0L
+      private var stream = Option.empty[FSDataOutputStream]
+
+      private def closeChunk(): Unit =
+        val current = stream
+        stream = None
+        current.foreach(_.close())
+
+      override def write(key: NullWritable, line: Text): Unit =
+        val lineBytes = line.getLength.toLong + 1L
+        require(lineBytes <= maxBytes, s"single vector job exceeds $maxBytes UTF-8 bytes")
+        if stream.isEmpty || rows == maxRows || bytes + lineBytes > maxBytes then
+          closeChunk()
+          stream = Some(fs.create(part.suffix(f"-$nextChunk%08d"), false))
+          nextChunk += 1L
+          rows = 0
+          bytes = 0L
+        val output = stream.get
+        output.write(line.getBytes, 0, line.getLength)
+        output.write('\n')
+        rows += 1
+        bytes += lineBytes
+
+      override def close(context: TaskAttemptContext): Unit = closeChunk()
 
 private[spark] object LoadArtifacts extends Serializable:
   import SparkRecords.{checked, provenance}
@@ -153,7 +189,17 @@ private[spark] object LoadArtifacts extends Serializable:
       diagnosticGraph
     )
     save(researcherMetrics.map(Wire.write(_)), RuntimeMetricsDirectory)
-    save(evidence.documents.map(row => Wire.write(row.document)), vectorJobs)
+    evidence.documents
+      .map(row => row.document.documentId -> row.document)
+      .repartitionAndSortWithinPartitions(new HashPartitioner(partitions))
+      .values
+      .map(doc => NullWritable.get() -> new Text(Wire.write(doc)))
+      .saveAsNewAPIHadoopFile(
+        new Path(root, vectorJobs).toString,
+        classOf[NullWritable],
+        classOf[Text],
+        classOf[BoundedVectorShardOutputFormat]
+      )
     save(
       sc.union(
         Seq(
@@ -201,7 +247,7 @@ private[spark] object LoadArtifacts extends Serializable:
       .sorted
       .map(n => Artifact("NEPTUNE", s"$neptune/$n", "csv"))
     val verification = new SerializableConfiguration(sc.hadoopConfiguration)
-    // Collect only filesystem descriptors bounded by the configured partition count and table list.
+    // Only filesystem descriptors go to the driver, one per emitted artifact.
     val verified = sc
       .parallelize(data ++ csv, partitions)
       .map(inspect(root, _, verification))

@@ -18,7 +18,7 @@ import scholarchain.core.wire.Wire
 object SparkExportMain:
   private val Job = "S01-temporal-collaboration-export"
   // Bump when the exported artifact format changes so sealed output keeps its identity.
-  private val ExportFormatVersion = "3"
+  private val ExportFormatVersion = "4"
   private val MaximumPartitions = 128
   private val MaximumDecisionOrigins = 64
   private val MaximumPathPairs = 16
