@@ -265,6 +265,26 @@ the orchestrator entry in docs/agents.md and to the gate packet format in
 docs/agent-runs/README.md, for my ratification at the next gate.   Record C21 and follow it from your next report on.
 ```
 
+### C21 amendment, November 24
+
+```text
+C21 amendment (C14 human decision, typed by me). Record it verbatim in the decisions
+file under C21. I could not tell from your briefs that you were simply waiting for my
+yes. From now on:
+1. First line of every brief: "WAITING ON YOU: <one plain sentence>" or
+   "NOT WAITING ON YOU: I keep going with <next step>".
+2. Each item in "What you need to do" says in everyday words what I am agreeing to.
+3. Every real decision (not FYI or Run items) lists at most 3 options, recommended
+   first: what happens, why or the tradeoff, and "To choose A, paste: <exact line>".
+   For a simple yes or no: "If you say yes, I will <action>. If no, <what happens>."
+4. Write for a smart person who has not seen the code. No test file names, line
+   numbers, task IDs or internal terms (land, aggregate, marker, refs, scope) in the
+   top part; technical detail goes only under each numbered section.
+5. Anticipate: use what I already decided or approved, do not ask what you can work
+   out, hand me the finished command or reply, and state your assumption in one line.
+6. End with one reply block that picks all your recommended options.
+```
+
 ## C22 review discipline
 
 ```text

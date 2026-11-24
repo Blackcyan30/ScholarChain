@@ -26,7 +26,77 @@
 
 ## Track 1
 
-### Latest C14 approval
+### Latest C14 decisions, November 24
+
+```text
+C21 amendment (C14 human decision, typed by me). Record it verbatim in the decisions
+file under C21. I could not tell from your briefs that you were simply waiting for my
+yes. From now on:
+1. First line of every brief: "WAITING ON YOU: <one plain sentence>" or
+   "NOT WAITING ON YOU: I keep going with <next step>".
+2. Each item in "What you need to do" says in everyday words what I am agreeing to.
+3. Every real decision (not FYI or Run items) lists at most 3 options, recommended
+   first: what happens, why or the tradeoff, and "To choose A, paste: <exact line>".
+   For a simple yes or no: "If you say yes, I will <action>. If no, <what happens>."
+4. Write for a smart person who has not seen the code. No test file names, line
+   numbers, task IDs or internal terms (land, aggregate, marker, refs, scope) in the
+   top part; technical detail goes only under each numbered section.
+5. Anticipate: use what I already decided or approved, do not ask what you can work
+   out, hand me the finished command or reply, and state your assumption in one line.
+6. End with one reply block that picks all your recommended options.
+```
+
+```text
+Change of plan (C14 human decision, typed by me). Park the $0.01 saved AWS plan and
+the $6 Hadoop proposal. This message grants no live AWS change or spending approval.
+Do not wait for me except for AWS spend or a constitutional change; park it, keep
+going, and put it in the next brief. Commit each reviewed task as soon as its check
+passes.
+
+1. Close Phase 11, $0:
+   a. service-engineer: the packaged query, graph and worker roles start with
+      production bindings from config. Verify through the packaged entry points, against
+      local stand-ins, that a collaboration query returns an evidence ID and the API
+      retrieves that evidence. The spec can grade zero without this, so it is first.
+   b. storage-engineer: Neptune loads only the verified file set from a dedicated
+      prefix; a test adds an extra CSV and proves the loader refuses.
+   c. infra-engineer: the enriched Spark launcher targets EMR Spark 8.2.0; a local test
+      proves it consumes the Hadoop output and writes the expected graph files.
+   d. infra-engineer: cleanup refuses to touch the evidence archive, its KMS key and the
+      state backend, needs a reviewed delete list and before and after inventories, and
+      stays human-only and disabled until I approve.
+   Independent review, re-review where findings require it, then the Phase 11 gate.
+2. Close the offline Phase 12 and 13 work: re-review the new infrastructure changes and
+   rehearse check, packaging, smoke, evidence archive and teardown from the clean
+   checkout I created at ~/dev/ScholarChain-release. Teardown is automatic after
+   evidence is archived: EMR auto-terminates, NAT is removed, ECS scales to zero, and
+   Neptune is deleted (stopping it still bills storage and it restarts after 7 days).
+   Test teardown for success, failure and a launch that never starts.
+   CloudWatch: at most 3 dashboards of at most 50 metrics each, so they stay in the
+   free tier, organized by purpose (service health for the Phase 14 smoke, pipeline,
+   and elasticity for Phase 15). Create them once at deploy and keep them through the
+   final run; export each as JSON and a screenshot into the evidence archive before
+   cleanup deletes them.
+   Then give me the command to merge track-1 into main and the gate-record command for
+   Phases 5, 11 and 13, plus an updated Phase 12 record if its scope changed, and list
+   any gate evidence that still needs AWS.
+3. Prepare the Phase 14 handoff offline. List what I must set up (which of my profiles
+   default, scholarchain-project or scholarchain-readonly to use, the state bucket,
+   the backend config). Once I confirm the profile, you may run read-only checks only:
+   identity, EC2 and EMR vCPU quotas, Neptune and S3 Vectors availability in us-east-2,
+   and Bedrock model access for the models we use. Propose a small deployed smoke test:
+   load a known-answer sample (the 12.6 KB data is fine), ask the deployed API a
+   collaboration question, and retrieve its evidence. The Hadoop-only run is an
+   optional diagnostic. Price Phase 15's integrated run (at least 100,000 DBLP works)
+   and the required experiments separately: dataset sizes, cheapest compatible
+   instances (on-demand primary and core, spot only for extra task nodes), runtime, new
+   versus retained costs and teardown, and the combined total against the $25 cap.
+4. At 22:00 CST, if the release is not ready, bring me the exact blocker, the time left
+   and the safest options for keeping marks. Keep doing offline work meanwhile. Any live
+   AWS action comes back to me for a separate approval.
+```
+
+### Earlier C14 approval
 
 ```text
 Approve both Phase 5 decisions: the reviewed local Phase 5 scope with the recorded
@@ -47,6 +117,49 @@ the next brief.
 - Commit each reviewed task as soon as its check passes.
 
 ### Current serial checkpoint
+
+Continue in Codex on `track-1`.
+Read the latest C14 decisions above, check the worktree and preserve existing drafts.
+Resume this order:
+
+1. P11-RUNTIME, service-engineer and its dependency owners.
+   Package the query, graph and worker roles with production configuration.
+   On local stand-ins, ask a collaboration question and retrieve its evidence by ID.
+2. Storage-engineer seals the Neptune input prefix and proves an extra CSV is refused.
+3. Infra-engineer corrects the enriched launch to EMR Spark 8.2.0 and proves the
+   Hadoop-to-Spark handoff locally.
+4. Infra-engineer proves that cleanup protects the archive, its key and the state
+   backend and requires a reviewed delete list and before and after inventories.
+   Cleanup stays human-only and disabled pending approval.
+
+Review and run `scripts/locked-check.sh check` before committing each passing task.
+After the Phase 11 gate, continue offline Phases 12 and 13, then prepare Phase 14.
+The clean detached checkout at `~/dev/ScholarChain-release` was verified at
+`fd2a72d3301f0c67e23e8f58a2ff71217733790d`.
+It is the baseline checkout and does not yet contain the current repairs.
+The local Spark sample produced 107 coauthor edges and 59 metric rows.
+The integrated package and AWS paths still need proof. [Spark replay][p11-spark-local].
+
+If the release is unready at 22:00 CST November 24, write one brief with the blocker,
+time left and options for protecting marks, then continue offline.
+Put pending human decisions in the same Obsidian brief.
+The submission deadline is 23:00 CST November 25.
+Prioritize the integrated demo before the Hadoop diagnostic, evaluation and elasticity.
+The $0.01 AWS plan and the $6 Hadoop proposal are parked.
+No live AWS action is authorized.
+
+```sh
+cd /Users/talha/dev/ScholarChain-t1
+codex 'Read Track 1 STATUS.md and resume P11-RUNTIME before other offline work.'
+```
+
+[p11-spark-local]:
+ docs/agent-runs/inbox/20261124T212013Z-spark-engineer-P11-RUNTIME-SPARK-replay.md
+
+### Superseded fresh-session handoff
+
+Historical baseline and evidence.
+Use the current serial checkpoint above for task order and AWS authority.
 
 Fresh-session handoff for Codex `gpt-6.2-sol` high in serial mode on `track-1`.
 The tracked checkpoint before this handoff was `b440173` and `main` was `4c6e712`.
@@ -467,8 +580,8 @@ The passed replay resolved the old Phase 5 guard hold.
 [serial-inventory]: PROJECT_MEMORY.md#track-1-resume-handoff
 [serial-phase45]: docs/agent-runs/phase-05/gate-packet-codex-current.md
 
-The current [Phase 11 gate][p11-gate] awaits AWS planning approval.
-GATE: WAITING FOR HUMAN
+The earlier [Phase 11 gate][p11-gate] still documents the parked AWS planning option.
+Offline work continues from the current serial checkpoint.
 
 ## Track 2
 
