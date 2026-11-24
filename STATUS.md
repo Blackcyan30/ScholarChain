@@ -268,49 +268,266 @@ STOPPED FOR SERIAL SWITCH
 
 ## Track 2
 
-- Codex, branch `track-2`; the combined Phase 7 and 8 gate is ready for human review.
-- D5, 2026-11-22: future work uses one coherent work order per owner and group,
-  with about four jobs or components at most; retain every merged task ID.
-  Each merged task receives a sourced check, fresh review and commit.
-  Repairs retain the same owner and ID, with no lettered repair tasks.
-  Each report has at most one addendum; later evidence enters the next task report.
-  Work orders cite prior report paths without restating them.
-  Committed and already-running tasks are not split, redone or changed.
-- L1: repair blocker and major gate, correctness, provenance, idempotency or security
-  findings; record minor findings for Phase 11 and park a repeated finding.
-- G1 service limits and G4 Neptune CSV passed review in commits `1e6bf7d` and
-  `f1e2cfd`; [review](docs/agent-runs/phase-08/review-g1-g4-report.md).
-- P07-B3 resolved: the orchestrator recovered the kickoff prompt in both phase copies.
-  P07-B7 resolved by commit `9bbbb37`; the historical denials remain in the run log.
-- Shared changes include core schema-v1 exports, fixtures, module notes and SDK wiring.
-  Cross-track compatibility remains a human gate decision.
-- Final local check: 544 passed, three ignored; dedicated suite: one passed, four ignored.
-  [Check evidence](docs/agent-runs/phase-08/check-evidence.md#final-receipt-repair-check).
-- Phase 11: cover non-ASCII CSV and the P07-T6 link absent at revision `9bbbb37`.
-- G2 `2c0788a`, build `697ab3a` and G3 `581f389` passed local review and are committed.
-- Human direction: use a tiny useful proof of concept and minimize spend.
-  Later cloud work needs Terraform provisioning and one itemized cost approval;
-  use the smallest suitable instances if approved.
+- Codex, `track-2`. [C1-C21](docs/agent-runs/human-decisions-2026-11-23.md).
+- Shared `3888f54` via `4807b86`, Phase 10 build/probe/contracts and Track 2 memory.
 
-- P08-B6 and P08-B7 local implementations are closed by those commits and reviews.
-  See the [gate packet](docs/agent-runs/phase-08/gate-packet.md) for the review chain.
+```text
+  C2 final (C14, record it verbatim in your STATUS.md section; after any compaction it
+  replaces C2 in docs/agent-runs/human-decisions-2026-11-23.md):
+  - Every agent runs on the model and effort in its .codex/agents file, which is
+    gpt-6.2-sol high for every role since commit 3888f54. The orchestrator also runs
+    gpt-6.2-sol high.
+  - Every spawn_agent call sets agent_type to the owning role. Never spawn untyped.
+  - Never ask for a model or reasoning effort at spawn time; Codex ignores it on typed
+    spawns. No Astra and no medium or low effort for any role.
+  - A second repair round on the same finding is a fresh owner agent, told to take a
+    different approach, with the reviewer's reproduction as its first failing test.
+  - Report MODEL lines are self-reported. If a model must be proven, read the agent's
+    rollout file under ~/.codex/sessions (turn_context "model").
+```
+
+### C21 human brief (verbatim)
+
+```text
+C21 (C14 human decision, typed by me in chat. Record it verbatim in your STATUS.md
+section and in docs/agent-runs/human-decisions-2026-11-23.md, and follow it after any
+compaction.)
+
+The human brief. I talk only to you now and I read only the chat. I do not open
+reports, gate packets, STATUS.md or notes. If something is not in your chat message, I
+will not know it. Write a brief at every gate, when nothing unparked remains, before a
+cut-off, and whenever I ask about progress or what to do. Give full detail. Be as long
+as needed to be complete, in short plain sentences, with no padding.
+
+SWEEP FIRST, from files, not memory. By default the scope is the work you are running
+now: the current phase or phases of your track. When I ask for the whole project,
+sweep every phase and both tracks.
+In scope:
+- The Parked items, reports, deferred.md and gate packet of the current phases.
+- Carry-forward: open items from earlier phases that touch the current work. Search all
+  reports for MANUAL ACTION REQUIRED and RISKS that are not none and that name a
+  current phase, its module, or a later AWS run of it; read only those hits.
+- The spec and rubric items of the current phases. Flag anything that would lose marks,
+  or that would not run on AWS as built: runtime or version mismatches, output that
+  never reaches S3, missing production wiring, missing evidence.
+- git status of your worktree. Uncommitted work is a risk of loss; say how big it is.
+- The other track only where its open items block or change yours.
+Materiality: report what has a real chance of costing marks, the deadline, money or
+finished work. Leave out unlikely edge cases and nits, or give them one line under
+Parked. Do not start new work to chase them.
+Mark each item resolved (cite where) or open. Every material open item goes in the
+brief.
+
+THE BRIEF, in this order:
+
+What you need to do: a numbered list of every action that is mine, one line each,
+pointing to its section below.
+
+Bottom line: main and track commit SHAs and whether main can fast-forward, what is
+committed vs only in the worktree, hours left to Wed Nov 25 23:00 CST, phases done
+and left, on track or not, and any time lost waiting on me.
+
+Then one section per problem or decision, ranked by risk to marks or the deadline,
+with the heading "## N. <plain title> · <ID> · <Decide | Approve | Run | FYI>":
+- What is wrong: concrete facts (versions, files, counts, an example input). Say what
+  is verified and what is inferred or unproven, and the evidence.
+- Why it matters: marks (name the rubric or spec item), deadline, money, lost work,
+  and what it blocks later.
+- Options: at least the simplest and the cheapest correct options you checked,
+  including managed AWS offerings and current releases (check AWS docs), each with
+  its tradeoff. Your recommendation, why, and the steps you will take if I approve.
+- Nearby gaps: related problems you found while checking this one.
+- What I need from you: the exact decision or act, and a ready reply line.
+Never use a park ID or a term without a one-line plain explanation.
+
+Commands for me, in order: the folder and branch, the exact command with full SHAs,
+what I should see, and what to do if I see something else.
+
+What you do next without me, in order.
+
+Parked and not needing me now: one plain line each.
+
+Not checked: what you could not verify.
+
+One reply: a single block with all your recommended decisions, so I can approve
+everything in one paste or edit a line.
+
+BEFORE YOU SEND IT, spawn a fresh code-reviewer (typed, read-only) with the brief and
+the sweep sources, and ask: what is missing, understated or a weak recommendation that
+could cost marks, the deadline, money or work? Fix the brief with what it finds.
+
+Also save the same brief as a new file
+~/obsidian_notes/Prompts/ScholarChain/ScholarChain - Brief YYYY-MM-DD HHMM.md
+(CST time), so the commands stay copyable. One sentence per line, at most 90 characters
+per line, no em dashes, never overwrite an earlier brief. If the write is denied, say
+so in chat. The file is a copy; the chat message is the brief.
+
+To make it permanent: factory-engineer prepares a constitutional diff that adds C21 to
+the orchestrator entry in docs/agents.md and to the gate packet format in
+docs/agent-runs/README.md, for my ratification at the next gate..
+```
+
+### Earlier P07/P08 approvals
+
+> for P7-B5 i agress with that as well,
+
+> Start my decisions above now.
+
+> P07-B1 i approve what you say,
+
+> for P08-B1 - B3 i approve like to do those things,
+
+### Nov 23 Track 2 approvals (verbatim excerpts)
+
+```text
+P09-B2: Confirm the root-cause approach. Run the one focused attempt. so go ahead with it.
+P10-B3: Accept the reviewed local scope and finish real packaged startup in Phase 10.
+But for now i have routed it to the track 1 orchestrator just confirm that is what was needed.
+for p12-b4, point 4 i approve your recommendation as long as the phase 14 stuff is not done right now and like just kept as a like thing for when we do phase 14.
+I approve the exact Track 2 Phase 10 local, Phase 12 offline, and offline ledger checkpoints for merge.
+P10-B1: Accept trace IDs for application-generated errors and document the native parser boundary.
+P12-B3: Finish source review and wiring. Keep execution parked. I will resolve the source-read guard or review the draft myself.
+Yes, save this brief to the stated Obsidian path
+```
+
+### Serial handoff
+
+Track 2 used Codex on `track-2` in `/Users/talha/dev/ScholarChain-t2`.
+All roles and the orchestrator used `gpt-6.2-sol` high under C2.
+
+- Phase 9 local closeout is reviewed at `2add92f`.
+  The final graded question set, integrated evaluation and live bindings remain open.
+  Scope the final evaluation after the runtime is ready. [Closeout][p09].
+- P10-T8, rag-engineer: reviewed exact-node reading and 11 tests at `5512f0e`.
+  Its files are `NeptuneGraphBrowser.scala` and `NeptuneGraphBrowserSuite.scala`.
+  Plan the edge and neighborhood reads from the approved graph scope.
+  Service-engineer owns graph route wiring and production query and worker bindings.
+  Scope those follow-ons after the P10-T7 checkpoint clears review. [Node reader][p10-t8].
+- P10-T7, service-engineer: draft checkpoint `572eae7a6f7e8428c35881eb0ea5dd3b96462666`.
+  Files include `logback.xml`, `Main.scala`, `ServiceConfig.scala` and
+  `ServiceRuntime.scala`.
+  It also contains dispatcher, circuit, JSON, query, archive and read executor changes.
+  The fixtures, `PackagedStartupSuite.scala` and four owner reports are included.
+  The owner finished the reproduction and released the C20 lock. [Final report][p10-red].
+  The focused suite recorded 11 passes and one failure on the checkpoint.
+  The fourth authorized explain request got 504 and eight DynamoStore evidence reads.
+  It expected 503 and six reads while interrupted retry cleanup held one of four workers.
+  The prior source and test snapshot had 1,272 passes, six ignored and an assembly.
+  [Prior report][p10-prior].
+- P10-B1 is accepted: application errors carry trace IDs.
+  Native JDK framing errors precede the application request exchange. [Boundary][p09].
+- P08-B10 closed at `ea70a7d` on `main` with both Phase 7/8 gate records.
+  `main` also contains C21 ratification `8b06f54`.
+- Shared change: Track 2 [project memory](PROJECT_MEMORY.md#track-2), P09-M8 addendum.
+
+After the human merges and integrates Track 2, start a fresh Codex session in
+`/Users/talha/dev/ScholarChain-t1` and read the serial handoff in this file.
+
+```sh
+cd /Users/talha/dev/ScholarChain-t1
+codex "Read the serial handoff in STATUS.md and resume P10-T7."
+```
+
+Check the integrated state and enumerate the transferred files before making changes.
+
+```sh
+git status --short
+git show --format= --name-only 572eae7
+git show --format= --name-only 5512f0e
+```
+
+Next work order for service-engineer: take P10-T7 from the final focused failure.
+Count an already observed dependency timeout exactly once before the caller returns 504.
+Keep cancellation alone neutral.
+Stabilize the existing `QueryRoutesSuite.scala:718` queued-job expiry race.
+The durable expiry can appear before the in-memory worker lease is released.
+Under C20 and the pinned toolchain, run the focused suite and shared check with assembly.
+Send the resulting diff to a fresh typed code-reviewer under C3. [C3 and C20][decisions].
+
+```sh
+source toolchain/env.sh
+sbt -Dsbt.task.cpus=1 'services/testOnly *PackagedStartupSuite'
+sbt -Dsbt.task.cpus=1 check 'services/assembly'
+```
+
+### Local files outside the handoff commits
+
+- C21 drafts: `docs/agents.md` and `docs/agent-runs/README.md` remain locally modified.
+  The untracked pair in the inbox is `20261124T012143Z-factory-engineer-C21.md` and
+  `20261124T012143Z-factory-engineer-C21-diff.diff`.
+  The fresh session uses the ratified version on `main`.
+- P12-B3: `scripts/cleanup.sh` and `scripts/lib/phase12_parked_cleanup.py` remain
+  untracked in Track 2.
+  The human must resolve the guard or explicitly preserve both files before retiring
+  the directory, then arrange source review and wiring. [Operations record][p12-ops].
+
+The staging denial reads:
+
+```text
+Command blocked by PreToolUse hook: Blocked by guard-dangerous hook: running
+scripts/cleanup.sh (human only). Agents never run this. If it is really needed, a human
+runs it manually; the approved paths are in docs/agents.md section 6..
+Command: git add -- scripts/cleanup.sh scripts/lib/phase12_parked_cleanup.py
+```
 
 ### Parked
 
-- P07-B1: bounded live storage checks await Phase 15 authorization.
-- P07-B2: factory-engineer optional hook inspection remains denied.
-- P08-B1: measured vector ingestion awaits Phase 15 authorization.
-- P08-B2: live Bedrock awaits reviewed runner, profile, time and cost approval.
-- P08-B3: reconcile ambiguous vector writes with authorized destination readback.
-- P08-B4 and P08-B5: denied append-only evidence edits await human resolution.
-- P08-B8, human: restoration of the Phase 3 attachment was denied.
-  The identical attachment remains in `docs/agent-runs/phase-03/`.
-  [Denial](docs/agent-runs/inbox/20261122T113301Z-documentation-engineer-P08-T5-resume.md).
+- P10-B3, human: packaged DynamoDB loopback denied before execution.
+  Resolve the probe boundary before collecting packaged wire evidence. [Denial][p10-t7].
+- P07-B5, storage-engineer: seal the CSV set and bind typed graph evidence before
+  graph activation, then review the loader IAM and deployment wiring. [Ledger][ledger].
+- P07-B1 and P08-B1/B2/B3, human: live checks require C13 approvals. [Details][p09].
+- P08-B9, Track 1: offline Phase 6 v3 replay verified.
+  The live S3 handoff still needs its approved run. [Details][p09].
+- C21-B1, human: scratch brief write denied and abandoned. [Exact denial][ledger].
+- P12-B1/B2, human: optional assertion and direct wrapper mode/help checks denied.
+  [Denials][p12].
+- P12-B3, human: preserve the local cleanup drafts and resolve their review guard.
+  [Operations record][p12-ops].
+- P12-B4, human: live Terraform plan and approval wait for Phase 14. [Gate][gate12].
+- P12-B5, human: optional Git configuration query denied. [Review][p12-review].
+- Phase 11 carries the recorded [Phase 10][p10-deferred] and [Phase 12][p12-deferred]
+  minor follow-ups.
 
-- P08-B9, Track 1 and human: the consumer compatibility check awaits an actual
-  Phase 6 producer fixture and a human integration decision.
-  Track 1 head `47be1b7` has Phase 5 work and Spark placeholders, not that fixture.
+Due Nov 25 at 23:00 CST. [Deadline plan][deadline].
 
-[Combined human gate packet](docs/agent-runs/phase-08/gate-packet.md).
+[ledger]: docs/agent-runs/phase-07/follow-up-p07-b5-2026-11-23.md
+[p12]: docs/agent-runs/phase-12/foundation-local.md
+[gate12]: docs/agent-runs/phase-12/gate-packet.md
+[deadline]: docs/agent-runs/phase-08/deadline-plan.md
+[gate]: docs/agent-runs/phase-10/gate-packet-corrected.md
+[p09]: docs/agent-runs/phase-09/closeout-addendum.md
+[p10-t7]: docs/agent-runs/inbox/20261124T023331Z-service-engineer-P10-T7.md
+[decisions]: docs/agent-runs/human-decisions-2026-11-23.md
+[p10-t8]: docs/agent-runs/inbox/20261124T031115Z-rag-engineer-P10-T8-addendum.md
+[p10-red]: docs/agent-runs/inbox/20261124T033710Z-service-engineer-P10-T7.md
+[p10-prior]: docs/agent-runs/inbox/20261124T032844Z-service-engineer-P10-T7.md
+[p10-deferred]: docs/agent-runs/phase-10/deferred.md
+[p12-ops]: docs/agent-runs/phase-12/operations-local.md
+[p12-review]: docs/agent-runs/phase-12/gate-review.md
+[p12-deferred]: docs/agent-runs/phase-12/deferred.md
 
-GATE: WAITING FOR HUMAN
+[Corrected Phase 9/10 human gate][gate], checkpoint `6fe6a8a`.
+[Phase 12 offline human gate][gate12].
+
+### C24 serial switch (verbatim)
+
+```text
+C24 serial switch (C14 human decision, typed by me in chat). We are ending two-track
+mode. A fresh Codex session in the Track 1 worktree takes over all remaining work, so
+this worktree is retired. Stop gracefully now:
+1. Start no new task. Let running agents finish their current step.
+2. Commit reviewed work that passed its check, as usual.
+3. Then commit the remaining drafts the next session needs (P10-T7 service wiring,
+   NeptuneGraphBrowser, the parked cleanup drafts, their tests) in one commit with
+   subject 'chore(track-2): checkpoint unreviewed drafts for serial handoff' and a
+   body listing each file as UNREVIEWED. This is a C14 override of commit-after-
+   review. Do not commit your own docs/agents.md and docs/agent-runs/README.md C21
+   draft; Track 1's ratified version is already on main. Leave those two files as
+   they are. Never commit secrets.
+4. Have documentation-engineer update the Track 2 STATUS.md section as a handoff:
+   each open task, its state, its files, and the exact next step. Commit it.
+5. Give me one short command, under 5 lines, that merges track-2 into main, run from
+   /Users/talha/dev/ScholarChain, and what I should see.
+6. End with the line STOPPED FOR SERIAL SWITCH.
+```

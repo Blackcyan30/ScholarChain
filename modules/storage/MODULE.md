@@ -70,8 +70,9 @@ immutable S3 bytes, returning `VerifiedArtifact(uri, contentHash, recordCount, g
 `submitted(manifest: LoadManifest, response: Map[String, String]): Unit` and
 `unknown(manifest: LoadManifest): Unit` record outcomes.
 `submit` returns `Submitted`, `InProgress`, `AlreadySubmitted`, `Unknown` or `Conflict`.
-Production verifier and durable ledger implementations are absent under P07-B5, so
-verified cloud submission depends on those implementations.
+`DynamoSubmissionLedger(store: DynamoStore)` implements the ledger in `06e6ee4`.
+Its six focused tests passed offline.
+The production S3 verifier and cluster-scoped loader wiring remain open under P07-B5.
 A response without a nonblank valid `loadId` is recorded as unknown.
 The durable ledger's unknown claim prevents automatic replay.
 AWS service limits and loader documentation are summarized in
@@ -279,7 +280,10 @@ The P07-T6 final repair report records a sourced `sbt check` passing 34 storage,
 The P08-T3 round 5 report records a sourced check with 518 passed and two ignored.
 The storage local scope has adversarial APPROVE.
 The Neptune CSV encoder and documented limits passed local review.
-Artifact-to-graph validation, a durable load ledger and real-service replay remain open.
+Artifact-to-graph validation and real-service replay remain open.
+Production activation needs a ledger namespace for the intended Neptune cluster,
+loader-side IAM, and reconciliation for uncertain or stranded submissions.
+[P07-B5 follow-up](../../docs/agent-runs/phase-07/follow-up-p07-b5-2026-11-23.md).
 Service-verified request caps and delayed backoff remain absent.
 The vector adapter reads only the first query response page.
 Live AWS checks are deferred under P07-B1.

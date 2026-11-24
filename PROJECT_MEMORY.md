@@ -299,9 +299,60 @@ The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
 
 ### Track 2
 
-- Codex, `~/dev/ScholarChain-t2`, branch `track-2`; phases 7 and 8 (one gate),
-  then 9 and 10.
-- Needs the phase 6 to 7/8 export contracts, added by domain-engineer first.
+- Codex in `~/dev/ScholarChain-t2`, branch `track-2`.
+  The 2026-11-23 checkpoint approved the local Phase 7/8 scope and merged it to main.
+  [Decision](docs/agent-runs/phase-08/gate-decision-2026-11-23.md).
+- [C1-C20](docs/agent-runs/human-decisions-2026-11-23.md) supersede earlier guidance
+  where they differ.
+  Both tracks use Codex and fresh review contexts with C2 model settings.
+  Use coarse tasks and spec tests first, distinguish fix-now from Phase 11 follow-up,
+  and use one create-only report per work order.
+- Continue through gates while assigned work remains.
+  Track 2 owns Phases 9, 10 and 12 under C19.
+  Phase 12 is offline Terraform authoring and validation.
+  Resume a single orchestrator once both tracks finish their assigned phases.
+- Track 1 Phase 6 owns P08-B9 end to end, including the actual Spark output fixture,
+  consumer compatibility and any Phase 7/8 contract or loader fixes needed.
+  Track 2 can make a small additive shared change only if Phase 9 requires it.
+- Live storage and embedding items P07-B1 and P08-B1/B2/B3 wait for Phases 14 and 15.
+  Each cost-bearing step needs explicit approval under the $25 course cap.
+  Serialize full sbt checks across tracks under C20.
+- Submission evidence records the Claude Code and Codex periods with replay
+  instructions for both.
+- Phase 10 verifies REST locally with injected bounded fixtures.
+  Preserve the independent route groups and durable-success evidence visibility.
+  P09-B2 and deployment configuration hold the live runtime binding.
+  Continue offline Phase 12 without awaiting the combined gate.
+  [Corrected Phase 9/10 gate](docs/agent-runs/phase-10/gate-packet-corrected.md).
+- Phase 12 foundation `9834ee1` uses a repo-local pinned Terraform and signed provider.
+  The course root defines locked S3 state and private two-AZ networking.
+  The foundation checks ran offline with $0 spend.
+  Review the assembled root offline before any later credentialed work.
+  [Foundation evidence](docs/agent-runs/phase-12/foundation-local.md).
+- Phase 12 storage `043e2a5` preserves persistent vector indexes and current evidence.
+  EMR can retry within the curated run path, where noncurrent versions expire in a day.
+  Exact raw staging rules preserve immutable snapshots.
+  [Storage evidence](docs/agent-runs/phase-12/data-local.md).
+- Phase 12 execution `9e144fb` separates blocking new starts from EMR role removal.
+  A later approved change must block starts, verify propagation and archive the drain
+  before another approved plan may remove pipeline inputs or relax S3 protections.
+  The five Bash wrappers at `7ffcf02` use approval-bound runs and read-only standalone
+  smoke. Human cleanup review stays parked. The assembled Phase 12 scope spent $0
+  offline. Keep live planning and any spend for a separately authorized later step.
+  [Phase report](docs/agent-runs/phase-12/phase-report.md).
+- Phase 9 closed locally after the human-authorized P09-B2 repair and fresh review.
+  The plan has one shared scope and rejects competing scopes without narrowing either.
+  Local fixture results and the live prerequisites are in the [Phase 9 closeout][p09].
+  That closeout supersedes the earlier P09-B2 hold on Phase 10 runtime binding.
+- P10-B1 is accepted for application-generated HTTP errors.
+  JDK-native framing errors precede request exchange and application tracing.
+  [Trace ID boundary][p10-traces].
+- Phase 7/8 local human gate records are on `main` at `ea70a7d`.
+  The offline P08-B9 producer replay is verified and the S3 handoff is still open.
+  [Track 2 closeout][p09].
+
+[p09]: docs/agent-runs/phase-09/closeout-addendum.md
+[p10-traces]: docs/agent-runs/phase-09/closeout-addendum.md#phase-10-handoff
 
 ## Open decisions
 

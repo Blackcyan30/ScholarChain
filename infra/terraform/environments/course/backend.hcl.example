@@ -1,0 +1,4 @@
+# Supply the approved, pre-existing state bucket and deployment account.
+bucket              = "replace-with-approved-state-bucket"
+key                 = "scholarchain/course/terraform.tfstate"
+allowed_account_ids = ["111122223333"]
