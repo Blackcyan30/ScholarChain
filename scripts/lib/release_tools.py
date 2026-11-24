@@ -30,7 +30,8 @@ JSON_SCHEMA = "https://json-schema.org/draft/2020-12/schema"
 BUILD_TARGET = Path("target")
 DURABLE_TARGET = Path("scripts/target")
 RELEASE_CHECK_SCHEMA = Path(__file__).with_name("release_schema_check.py")
-RELEASE_WRAPPERS = ("scripts/archive-evidence.sh", "scripts/check.sh", "scripts/package.sh")
+RELEASE_WRAPPERS = ("scripts/archive-evidence.sh", "scripts/check.sh", "scripts/package.sh",
+                    "scripts/smoke-test.sh")
 JARS = {"hadoop": "jobs", "entityResolution": "jobs", "sparkAnalytics": "jobs",
         "services": "services"}
 MANIFEST = "archive-manifest.json"
@@ -165,6 +166,9 @@ def check(terraform, clean):
     terraform_check(terraform, environment)
 
     step("run offline operations tests")
+    scratch = ROOT / BUILD_TARGET
+    require(not scratch.is_symlink(), "check scratch directory must not be a symbolic link")
+    scratch.mkdir(exist_ok=True)
     run(["python3", "-B", "-m", "unittest", "discover", "-s", "scripts/tests"], timeout=300,
         env={**environment, "SC_TERRAFORM": terraform, "SC_RUN_SPARK_REPLAY": "0"})
     step("run Scala format, compile, tests, and wire contracts through the build queue")
@@ -274,8 +278,7 @@ def image_package(staging, service_jar, revision, builder):
     built = json_object(limited_bytes(metadata), "image build metadata")
     config = built.get("containerimage.config.digest")
     manifest = built.get("containerimage.digest")
-    require(matches(IMAGE_DIGEST, config) and matches(IMAGE_DIGEST, manifest),
-            "image build did not emit both content digests")
+    require(matches(IMAGE_DIGEST, config), "image build did not emit a configuration digest")
     inspected = run(["docker", "image", "inspect", tag], capture=True)
     try:
         image = json.loads(inspected)[0]
@@ -284,8 +287,21 @@ def image_package(staging, service_jar, revision, builder):
         require(image["Id"] == config, "published Docker image has a different configuration digest")
     except (ValueError, TypeError, KeyError, IndexError):
         raise ReleaseError("invalid local Docker image inspection") from None
+    # The Docker exporter can report the image configuration ID as both digests.
+    repo_digests = image.get("RepoDigests") or []
+    require(isinstance(repo_digests, list), "invalid local Docker image repository digests")
+    descriptor = image.get("Descriptor") or {}
+    require(isinstance(descriptor, dict), "invalid local Docker image descriptor")
+    manifest_media_types = {"application/vnd.oci.image.manifest.v1+json",
+                            "application/vnd.docker.distribution.manifest.v2+json"}
+    verified_manifest = (matches(IMAGE_DIGEST, manifest) and manifest != config and (
+        descriptor.get("digest") == manifest and descriptor.get("mediaType") in manifest_media_types
+        or any(f"{name}@{manifest}" in repo_digests for name in (
+            "scholarchain-services", "docker.io/library/scholarchain-services",
+        ))
+    ))
     return {"tag": tag, "platform": DOCKER_PLATFORM, "configDigest": config,
-            "manifestDigest": manifest}
+            "manifestDigest": manifest if verified_manifest else None}
 
 
 def package(jars_only):

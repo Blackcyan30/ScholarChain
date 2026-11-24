@@ -93,6 +93,32 @@ class ReleaseToolsTest(unittest.TestCase):
         self.assertNotIn("TF_CLI_ARGS_init", init[1]["env"])
         self.assertNotEqual(init[1]["env"]["TF_DATA_DIR"], "other")
 
+    def test_clean_checkout_initializes_scratch_space_before_operations_tests(self):
+        self.check_fixture()
+        self.target.rmdir()
+
+        def run(args, **kwargs):
+            if args[:3] == ["python3", "-B", "-m"]:
+                with TemporaryDirectory(dir=self.target):
+                    pass
+            return ""
+
+        with patch.object(release, "terraform_check"), patch.object(release, "run", run):
+            release.check("terraform", clean=True)
+
+    def test_clean_check_rejects_a_symbolic_link_used_as_scratch_space(self):
+        self.check_fixture()
+        self.target.rmdir()
+        referent = self.root / "another-directory"
+        referent.mkdir()
+        self.target.symlink_to(referent, target_is_directory=True)
+
+        with patch.object(release, "terraform_check"), patch.object(release, "run") as run:
+            run.return_value = ""
+            with self.assertRaisesRegex(release.ReleaseError, "scratch directory"):
+                release.check("terraform", clean=True)
+        self.assertFalse(any(call.args[0][0] == "python3" for call in run.call_args_list))
+
     def test_check_rejects_a_well_formed_json_object_that_is_not_a_schema(self):
         self.check_fixture()
         self.json("prompts/schemas/malformed.json", {
@@ -187,7 +213,8 @@ class ReleaseToolsTest(unittest.TestCase):
             metadata.write_text(json.dumps({"containerimage.config.digest": CONFIG_DIGEST,
                                             "containerimage.digest": IMAGE_DIGEST}))
         if args[:3] == ["docker", "image", "inspect"]:
-            return json.dumps([{"Id": CONFIG_DIGEST, "Os": "linux", "Architecture": "arm64"}])
+            return json.dumps([{"Id": CONFIG_DIGEST, "Os": "linux", "Architecture": "arm64",
+                                "RepoDigests": [f"scholarchain-services@{IMAGE_DIGEST}"]}])
         return ""
 
     def test_full_package_binds_linux_arm64_tag_artifacts_and_digest_to_git_sha(self):
@@ -240,6 +267,40 @@ class ReleaseToolsTest(unittest.TestCase):
             with self.assertRaisesRegex(release.ReleaseError, "Linux ARM64"):
                 release.package(jars_only=False)
         self.assertFalse((self.durable / "release" / REVISION).exists())
+
+    def test_buildx_configuration_digest_is_never_a_manifest_digest(self):
+        self.package_fixture()
+
+        def config_only(args, **kwargs):
+            if args[:3] == ["docker", "buildx", "build"]:
+                metadata = Path(args[args.index("--metadata-file") + 1])
+                metadata.write_text(json.dumps({"containerimage.config.digest": CONFIG_DIGEST,
+                                                "containerimage.digest": CONFIG_DIGEST}))
+                return ""
+            if args[:3] == ["docker", "image", "inspect"]:
+                return json.dumps([{"Id": CONFIG_DIGEST, "Os": "linux", "Architecture": "arm64",
+                                    "RepoDigests": []}])
+            return self.package_runner(args, **kwargs)
+
+        with patch.object(release, "run", side_effect=config_only):
+            path = release.package(jars_only=False)
+        image = json.loads((path / "package.json").read_text())["image"]
+        self.assertEqual(image["configDigest"], CONFIG_DIGEST)
+        self.assertIsNone(image["manifestDigest"])
+
+    def test_buildx_unconfirmed_manifest_is_unavailable(self):
+        self.package_fixture()
+
+        def config_only(args, **kwargs):
+            if args[:3] == ["docker", "image", "inspect"]:
+                return json.dumps([{"Id": CONFIG_DIGEST, "Os": "linux", "Architecture": "arm64"}])
+            return self.package_runner(args, **kwargs)
+
+        with patch.object(release, "run", side_effect=config_only):
+            path = release.package(jars_only=False)
+        image = json.loads((path / "package.json").read_text())["image"]
+        self.assertEqual(image["configDigest"], CONFIG_DIGEST)
+        self.assertIsNone(image["manifestDigest"])
 
     def archive_fixture(self):
         root = self.target / "staging"
