@@ -318,6 +318,9 @@ Reads, git and terraform validate stay outside the queue. Test it for two caller
 queueing, a stale lock from a dead PID, and waiting under memory pressure.
 ```
 
+C23 amendment: warn never waits, critical waits at most 10 min before sbt starts.
+C23 low-memory amendment: one test task, sbt 1536m, Spark 768m, one end check.
+
 ## C24 serial mode
 
 ```text

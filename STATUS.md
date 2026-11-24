@@ -26,6 +26,62 @@
 
 ## Track 1
 
+### Current serial checkpoint
+
+- Track 1 merged main at `a866727` after preserving unreviewed drafts in `b8a5ce9`.
+- C22 approved the C23 queue and low-memory settings in a joint review.
+  All 14 queue tests passed. The queue is committed at `add63ee`.
+  The low-memory build settings are awaiting their separate commit.
+  [Queue evidence][c23-check] and [amendment evidence][c23-queue-amendment].
+- The queued full check exited 0 in 220.854 seconds.
+  It passed 1,394 tests, ignored three and failed zero. It renewed the test marker.
+  `PackagedStartupSuite` passed 12/12 on that run. [Build evidence][c23-build].
+- Test tasks are serialized across modules. The sbt heap cap is 1,536 MiB, up from
+  1,024 MiB, and the Spark fork stays at 768 MiB. [Build evidence][c23-build].
+- The first aggregate failed on the DBLP XML split timeout and bounded J01 extraction.
+  The focused Hadoop check passed 19/19 and the aggregate retry passed Hadoop 132/132.
+  That retry failed at `PackagedStartupSuite.scala:232` with expected `(503, 6)` and
+  actual `(504, 8)`. Keep the P10-T7 explain-timeout repair in step 8.
+  [Retry evidence][c23-hadoop].
+- The hook quick gate follows the C23 commits.
+
+[c23-check]: docs/agent-runs/inbox/20261124T084837Z-infra-engineer-C23.md
+[c23-hadoop]: docs/agent-runs/inbox/20261124T085222Z-hadoop-engineer-C23-P04-B11.md
+[c23-queue-amendment]:
+ docs/agent-runs/inbox/20261124T090359Z-infra-engineer-C23-amendment-repair.md
+[c23-build]: docs/agent-runs/inbox/20261124T091241Z-build-engineer-C23-low-memory.md
+
+### C23 memory gate amendment
+
+```text
+C23 amendment (C14 human decision, typed by me). The build queue's memory gate is too
+strict: on this 8 GB Mac the kernel sits at "warn" while swap works fine. After your
+current step, route to infra-engineer: in scripts/lib/locked_check.py wait only while
+the level is critical, never longer than 10 minutes, then start sbt anyway and print
+"memory critical for 10 min, running anyway". Warn never blocks. Update its test for
+both cases, review under C22, commit. One line in the decisions file. No brief needed.
+```
+
+### C23 low-memory build amendment
+
+```text
+C23 amendment (C14 human decision, typed by me). This Mac is weak (8 GB, heavy swap),
+so builds must keep memory flat, not fast. After your current step:
+1. infra-engineer: in scripts/lib/locked_check.py, wait only while the level is
+   critical, never longer than 10 minutes, then run anyway and print one line. Warn
+   never blocks. Update its test.
+2. build-engineer: run one test task at a time across all modules
+   (Global / concurrentRestrictions with Tags.limit(Tags.Test, 1)), and cap sbt's own
+   JVM in .sbtopts at -J-Xmx1536m. Keep the Spark fork at 768m. Show sbt check still
+   passes through the queue, and report its wall time.
+3. Agents run only their module's tests while working (for example hadoop/test), and
+   the full sbt check once per task, at the end.
+One review under C22 for both, one commit each, one line in the decisions file.
+No brief needed.
+```
+
+### Earlier Track 1 notes
+
 - Codex. Local Phases 4 and 6 approved at `609d520` with 1,170 passes.
   `main` at `ea70a7d` includes it and C21 `8b06f54`.
   Track 1 at `66d4c6d` diverges from `main`; a fast-forward is unavailable.

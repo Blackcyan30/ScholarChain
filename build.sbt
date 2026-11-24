@@ -48,6 +48,9 @@ ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-We
 ThisBuild / scalacOptions ++= Seq("-release", V.jvmRelease)
 ThisBuild / Compile / compile / javacOptions ++= Seq("--release", V.jvmRelease)
 
+// Run one test task at a time across modules to bound local memory use.
+Global / concurrentRestrictions += Tags.limit(Tags.Test, 1)
+
 // Paths ---------------------------------------------------------------------------
 
 val unitTestRoot = Def.setting((ThisBuild / baseDirectory).value / "tests" / "module-unit")
