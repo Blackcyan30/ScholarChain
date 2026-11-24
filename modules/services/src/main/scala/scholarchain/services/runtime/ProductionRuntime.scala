@@ -1,0 +1,319 @@
+package scholarchain.services.runtime
+
+import java.time.{Clock, Duration}
+import scala.util.control.NonFatal
+import scholarchain.rag.runtime.*
+import scholarchain.rag.semantic.{
+  ContextLimits,
+  EmbeddingModelVersion,
+  SemanticRetrieval,
+  TextScope
+}
+import scholarchain.services.http.Operations
+import scholarchain.services.query.QuerySettings
+import scholarchain.storage.dynamodb.{AwsDynamoPort, DynamoStore, Table, TableKey}
+import scholarchain.storage.embeddings.{
+  AwsEmbeddingQueue,
+  BatchLimits,
+  BedrockEmbeddingConfig,
+  BedrockTitanEmbedder,
+  EmbeddingBatch,
+  S3BoundedTextReader
+}
+import scholarchain.storage.s3.S3ObjectStore
+import scholarchain.storage.vectors.{AwsVectorPort, VectorIndex, VectorPolicy, VectorStore}
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration
+import software.amazon.awssdk.regions.Region
+import software.amazon.awssdk.retries.StandardRetryStrategy
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient
+import software.amazon.awssdk.services.neptunedata.NeptunedataClient
+import software.amazon.awssdk.services.s3.S3Client
+import software.amazon.awssdk.services.s3vectors.S3VectorsClient
+import software.amazon.awssdk.services.sqs.SqsClient
+
+/** The ECS task role supplies SDK credentials. All resource identifiers come from deployment
+  * config.
+  */
+private[runtime] object ProductionRuntime:
+  private val evidenceSettings =
+    ServiceRuntimeSettings(components = Set(ServiceComponent.EvidenceAndExplain))
+  private val graphSettings = ServiceRuntimeSettings(components = Set(ServiceComponent.Graph))
+  private val querySettings = ServiceRuntimeSettings(
+    components = Set(ServiceComponent.Queries, ServiceComponent.EvidenceAndExplain),
+    query = QuerySettings(workerCount = 1)
+  )
+
+  def start(config: ServiceConfig): Either[StartupIssue, Unit] =
+    val resources = new Resources
+    try
+      val region = config.region
+      config.binding match
+        case binding: ServiceBinding.Query          => bindQuery(region, binding, resources)
+        case ServiceBinding.Graph(http, graph, key) =>
+          val browser = graphBrowser(neptune(region, graph, resources), graph)
+          val reader = new ProductionGraph(browser)
+          val readiness = Operations(() => reader.ready(graph.tenants.keysIterator))
+          bind(
+            http,
+            ServiceRuntime
+              .graphApplication(reader, http.authorization, readiness, key, graphSettings),
+            graphSettings,
+            resources
+          )
+        case ServiceBinding.Evidence(http) =>
+          val store = dynamo(region, http.dynamoTables, resources)
+          val app = ServiceRuntime.evidenceApplication(
+            store,
+            http.authorization,
+            dynamoReadiness(store),
+            evidenceSettings
+          )
+          bind(http, app, evidenceSettings, resources)
+        case binding: ServiceBinding.Worker => bindWorker(region, binding, resources)
+      Runtime.getRuntime.addShutdownHook(
+        new Thread(() => resources.close(), "scholarchain-service-shutdown")
+      )
+      Right(())
+    catch
+      case _: InvalidPublication =>
+        resources.close()
+        Left(StartupIssue.InvalidGraphPublication)
+      case NonFatal(_) =>
+        resources.close()
+        Left(StartupIssue.StartupFailed)
+
+  private def bindQuery(region: Region, binding: ServiceBinding.Query, resources: Resources): Unit =
+    val store = dynamo(region, binding.http.dynamoTables, resources)
+    val s3 = resources.add(
+      S3Client.builder().region(region).overrideConfiguration(sdkSettings(3000)).build()
+    )
+    val graph = neptune(region, binding.graph, resources)
+    val reader = new S3BoundedTextReader(s3)
+    val vectors = vectorStore(region, binding.vectors, resources)
+    val embedder = embedding(region, binding.vectors, resources)
+    val bedrock = resources.add(
+      BedrockRuntimeClient.builder().region(region).overrideConfiguration(sdkSettings(4000)).build()
+    )
+    val model = new BedrockAnswerModel(
+      bedrock,
+      BedrockAnswerConfig(
+        binding.model,
+        s"${binding.model}/${binding.version}",
+        Duration.ofSeconds(4)
+      )
+    )
+    val assets = SynthesisAssets
+      .loadPackaged(getClass.getClassLoader)
+      .fold(_ => throw new IllegalStateException("missing synthesis resources"), identity)
+    val synthesis =
+      new AnswerSynthesisAgent(model, assets, SynthesisLimits(maxOutputTokens = binding.maxTokens))
+    val audit = new DynamoQueryAuditWriter(store)
+    val planner = new QueryPlanner(java.time.Year.now(Clock.systemUTC()).getValue)
+    val evidence = new EvidenceBuilder(
+      EvidenceLimits(maxItems = 100, maxBytes = 160 * 1024, maxMillis = 1000)
+    )
+    val embedModel = EmbeddingModelVersion(binding.vectors.model, "v2", binding.vectors.dimension)
+    val tenants = binding.graph.tenants.view.mapValues { scope =>
+      val publication = scope.publication.getOrElse(throw new InvalidPublication)
+      val ports = BoundedGraphReaders
+        .load(s3, scope.views.default, publication.uri, publication.sha256)
+        .fold(_ => throw new InvalidPublication, identity)
+      val uri = java.net.URI.create(publication.uri)
+      val prefix = uri.getRawPath.stripPrefix("/").stripSuffix("_load-manifests.ndjson") + "texts/"
+      val retrieval = new SemanticRetrieval(
+        vectors,
+        reader,
+        TextScope(binding.vectors.ragBucket, prefix),
+        ContextLimits(8192, 2048, 64)
+      )
+      val semantic = new IndexedWorkflowSemantic(
+        new SemanticContextAgent(retrieval),
+        embedder,
+        embedModel,
+        VectorIndex.values.toSet,
+        approvedRunId = Some(scope.views.default.runId)
+      )
+      val resolver = new ResearcherResolver(ports.identity)
+      val metrics = new CollaborationMetrics(ports.metrics)
+      val pathReader = new NeptunePathReader(graph, ports.pathSupport)
+      val paths = new PathFinder(new PathReader:
+        def read(selection: PathSelection): Either[QueryIssue, Vector[CollaborationPath]] =
+          if ports.supportsPaths(selection.scope) then pathReader.read(selection)
+          else Left(QueryIssue.Unsupported("no approved path view for this window")))
+      val communities = new CommunityAnalyst(ports.communities)
+      def workflow(context: Option[WorkflowSemantic]): QueryWorkflow = new QueryWorkflow(
+        planner,
+        resolver,
+        metrics,
+        paths,
+        communities,
+        context,
+        evidence,
+        synthesis,
+        audit,
+        scope.views
+      )
+      QueryTenant(scope, workflow(None), workflow(Some(semantic)))
+    }.toMap
+    val query = new ProductionQuery(tenants)
+    val settings =
+      querySettings.copy(query = querySettings.query.copy(workerCount = binding.maxInFlight))
+    val app = ServiceRuntime.queryApplication(
+      query,
+      store,
+      binding.http.authorization,
+      dynamoReadiness(store),
+      settings
+    )
+    bind(binding.http, app, settings, resources)
+
+  private def bindWorker(
+      region: Region,
+      binding: ServiceBinding.Worker,
+      resources: Resources
+  ): Unit =
+    val store = dynamo(region, binding.dynamoTables, resources)
+    val s3 = resources.add(
+      S3Client.builder().region(region).overrideConfiguration(sdkSettings(3000)).build()
+    )
+    val vectors = vectorStore(region, binding.vectors, resources)
+    val embedder = embedding(region, binding.vectors, resources)
+    val sqs = resources.add(
+      SqsClient.builder().region(region).overrideConfiguration(sdkSettings(15000)).build()
+    )
+    val batch = new EmbeddingBatch(
+      new S3ObjectStore(s3),
+      new S3BoundedTextReader(s3),
+      store,
+      vectors,
+      embedder,
+      Set(binding.vectors.ragBucket),
+      BatchLimits(maxJobs = EmbeddingWorker.JobsPerSlice, maxTextBytes = 8192, maxAttempts = 3)
+    )
+    val queue = new AwsEmbeddingQueue(sqs, binding.queue)
+    resources.add(
+      EmbeddingWorker.start(
+        queue,
+        (manifest, beforeBatch) =>
+          batch.runLoadManifestBatched(
+            manifest,
+            EmbeddingWorker.MaxShardBytes,
+            EmbeddingWorker.MaxShardJobs,
+            beforeBatch
+          )
+      )
+    )
+
+  private def bind(
+      http: HttpConfig,
+      app: ServiceApplication,
+      settings: ServiceRuntimeSettings,
+      resources: Resources
+  ): Unit =
+    resources.add(ServiceRuntime.bindApplication(http.bind, app, settings.httpWorkers))
+    ()
+
+  private def graphBrowser(client: NeptunedataClient, config: GraphConfig): NeptuneGraphBrowser =
+    new NeptuneGraphBrowser(client, config.tenants.view.mapValues(_.views.default.runId).toMap)
+
+  private def neptune(
+      region: Region,
+      config: GraphConfig,
+      resources: Resources
+  ): NeptunedataClient =
+    resources.add(
+      NeptunedataClient
+        .builder()
+        .region(region)
+        .endpointOverride(config.endpoint)
+        .overrideConfiguration(sdkSettings(2000))
+        .build()
+    )
+
+  private def dynamo(
+      region: Region,
+      tables: Map[Table, String],
+      resources: Resources
+  ): DynamoStore =
+    val client = resources.add(
+      DynamoDbClient.builder().region(region).overrideConfiguration(sdkSettings(1000)).build()
+    )
+    new DynamoStore(new AwsDynamoPort(client, tables))
+
+  private def dynamoReadiness(store: DynamoStore): Operations = Operations(() =>
+    store.read(TableKey.querySession("service-readiness", "probe"))
+    store.read(TableKey.evidenceBundle("service-readiness", "probe"))
+    true
+  )
+
+  private def embedding(
+      region: Region,
+      config: VectorConfig,
+      resources: Resources
+  ): BedrockTitanEmbedder =
+    resources.add(
+      BedrockTitanEmbedder.create(
+        BedrockRuntimeClient.builder().region(region).overrideConfiguration(sdkSettings(2500)),
+        BedrockEmbeddingConfig(
+          modelId = config.model,
+          dimensions = config.dimension,
+          maxAttempts = 1
+        )
+      )
+    )
+
+  private def vectorStore(region: Region, config: VectorConfig, resources: Resources): VectorStore =
+    val client = resources.add(
+      S3VectorsClient.builder().region(region).overrideConfiguration(sdkSettings(1500)).build()
+    )
+    val filters = Set(
+      "embeddingModel",
+      "vectorSchemaVersion",
+      "runId",
+      "windowStartYear",
+      "windowEndYear",
+      "researcherId",
+      "communityId",
+      "topicId",
+      "institutionId",
+      "workId",
+      "venueId",
+      "startResearcherId",
+      "endResearcherId"
+    )
+    new VectorStore(
+      new AwsVectorPort(client),
+      config.bucket,
+      VectorPolicy(
+        batchSize = 8,
+        metadataBytes = 2048,
+        dimension = config.dimension,
+        maxAttempts = 1,
+        maxTopK = 50,
+        maxRequestBytes = 512 * 1024,
+        filterFields = filters
+      )
+    )
+
+  private def sdkSettings(timeoutMs: Long): ClientOverrideConfiguration =
+    ClientOverrideConfiguration
+      .builder()
+      .apiCallTimeout(Duration.ofMillis(timeoutMs))
+      .apiCallAttemptTimeout(Duration.ofMillis(timeoutMs - 100))
+      .retryStrategy(StandardRetryStrategy.builder().maxAttempts(1).build())
+      .build()
+
+  private final class Resources:
+    private var owned = List.empty[AutoCloseable]
+
+    def add[A <: AutoCloseable](resource: A): A =
+      owned = resource :: owned
+      resource
+
+    def close(): Unit = owned.foreach { resource =>
+      try resource.close()
+      catch case NonFatal(_) => ()
+    }
+
+  private final class InvalidPublication extends RuntimeException

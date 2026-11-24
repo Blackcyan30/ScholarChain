@@ -77,8 +77,9 @@ class PackagedStartupSuite extends FunSuite:
 
   test("startup requires bounded, unambiguous injected configuration") {
     val config = ServiceConfig.read(environment()).toOption.get
-    assertEquals(config.bind.getPort, 8080)
-    assertEquals(config.dynamoTables.size, 5)
+    val evidence = evidenceConfig(config)
+    assertEquals(evidence.bind.getPort, 8080)
+    assertEquals(evidence.dynamoTables.size, 5)
     assertEquals(config.region.id(), "us-east-2")
     val duplicate = ujson.write(apiConfig).replace("\"version\":1", "\"version\":2,\"version\":1")
     assertEquals(ServiceConfig.read(environment(duplicate)), Left(StartupIssue.InvalidApiConfig))
@@ -97,14 +98,70 @@ class PackagedStartupSuite extends FunSuite:
       ServiceConfig.read(environment().updated("SCHOLARCHAIN_PORT", "0")),
       Left(StartupIssue.InvalidPort)
     )
+    assert(ServiceConfig.read(environment().updated("SCHOLARCHAIN_COMPONENT", "worker")).isLeft)
+  }
+
+  test("query, graph and worker accept deployable local bindings") {
+    val api = apiConfig
+    api("authorization")(0)("routes").arr ++= Seq(ujson.Str("query"), ujson.Str("graph-node"))
+    api("graphCursorKey") = ujson.Str("01" * 32)
+    val graphConfig = ujson.Obj(
+      "version" -> 1,
+      "tenants" -> ujson.Obj(
+        "course" -> ujson.Obj(
+          "runId" -> s"run:${"a" * 32}",
+          "metricVersion" -> "metric-v1",
+          "yearFrom" -> 2000,
+          "yearTo" -> 2024,
+          "snapshotId" -> "snapshot:dblp:local-test",
+          "manifestUri" -> "s3://local-rag-bucket/run_id=abc/window=2000-2024/_load-manifests.ndjson",
+          "manifestSha256" -> s"sha256:${"1" * 64}"
+        )
+      )
+    )
+    val common = environment(ujson.write(api)) ++ Map(
+      "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "http://127.0.0.1:12345",
+      "SCHOLARCHAIN_GRAPH_CONFIG" -> ujson.write(graphConfig),
+      "SCHOLARCHAIN_ANSWER_MODEL" -> "amazon.nova-lite-v1:0",
+      "SCHOLARCHAIN_ANSWER_MODEL_VERSION" -> "v1",
+      "SCHOLARCHAIN_EMBEDDING_MODEL" -> "amazon.titan-embed-text-v2:0",
+      "SCHOLARCHAIN_VECTOR_BUCKET" -> "local-vector-bucket",
+      "SCHOLARCHAIN_VECTOR_DIMENSION" -> "256",
+      "SCHOLARCHAIN_RAG_BUCKET" -> "local-rag-bucket"
+    )
+    for role <- Seq("query", "graph") do
+      val parsed = ServiceConfig.read(common.updated("SCHOLARCHAIN_COMPONENT", role))
+      assert(parsed.isRight, clues(role, parsed.left.toOption))
+
+    val worker = (common - "SCHOLARCHAIN_API_CONFIG" - "SCHOLARCHAIN_PORT") ++ Map(
+      "SCHOLARCHAIN_COMPONENT" -> "worker",
+      "SCHOLARCHAIN_EMBEDDING_QUEUE" -> "https://sqs.us-east-2.amazonaws.com/123456789012/test",
+      "SCHOLARCHAIN_DYNAMO_TABLES" -> ujson.write(api("dynamoTables"))
+    )
+    assert(ServiceConfig.read(worker).isRight)
+    assert(ServiceConfig.read(worker - "SCHOLARCHAIN_EMBEDDING_QUEUE").isLeft)
     assertEquals(
-      ServiceConfig.read(environment().updated("SCHOLARCHAIN_COMPONENT", "worker")),
-      Left(StartupIssue.WorkerUnavailable)
+      ServiceConfig.read(
+        common ++ Map(
+          "SCHOLARCHAIN_COMPONENT" -> "graph",
+          "SCHOLARCHAIN_API_CONFIG" -> ujson.write(apiConfig)
+        )
+      ),
+      Left(StartupIssue.InvalidApiConfig)
+    )
+    assertEquals(
+      ServiceConfig.read(
+        common ++ Map(
+          "SCHOLARCHAIN_COMPONENT" -> "query",
+          "SCHOLARCHAIN_NEPTUNE_ENDPOINT" -> "http://192.0.2.10:8182"
+        )
+      ),
+      Left(StartupIssue.InvalidGraphConfig)
     )
   }
 
   test("evidence-only composition enforces scoped authorization and readiness") {
-    val config = ServiceConfig.read(environment()).toOption.get
+    val config = evidenceConfig(ServiceConfig.read(environment()).toOption.get)
     val store = fixtureStore { key =>
       assertEquals(key.table, Table.QuerySession: Table)
       None
@@ -409,7 +466,7 @@ class PackagedStartupSuite extends FunSuite:
   )(test: ServiceApplication => Unit): Unit =
     val config = apiConfig
     config("authorization")(0)("routes").arr += ujson.Str("explain")
-    val parsed = ServiceConfig.read(environment(ujson.write(config))).toOption.get
+    val parsed = evidenceConfig(ServiceConfig.read(environment(ujson.write(config))).toOption.get)
     Using.resource(
       ServiceRuntime.evidenceApplication(
         store,
@@ -419,6 +476,10 @@ class PackagedStartupSuite extends FunSuite:
         clock
       )
     )(test)
+
+  private def evidenceConfig(config: ServiceConfig): HttpConfig = config.binding match
+    case ServiceBinding.Evidence(http) => http
+    case _                             => fail("expected the evidence component")
 
   private def request(
       application: ServiceApplication,
