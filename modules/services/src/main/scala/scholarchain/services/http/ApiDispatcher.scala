@@ -5,15 +5,42 @@ import java.util.UUID
 import java.util.concurrent.TimeoutException
 import scala.util.control.NonFatal
 
-final class ApiDispatcher(
-    queries: QueryRoutes,
-    evidence: EvidenceRoutes,
-    graph: GraphRoutes,
-    explain: ExplainRoutes,
+final class ApiDispatcher private[services] (
+    queries: Option[QueryRoutes],
+    evidence: Option[EvidenceRoutes],
+    graph: Option[GraphRoutes],
+    explain: Option[ExplainRoutes],
     authorization: Authorization,
     operations: Operations,
-    limits: HttpLimits = HttpLimits()
+    limits: HttpLimits
 ):
+  def this(
+      queries: QueryRoutes,
+      evidence: EvidenceRoutes,
+      graph: GraphRoutes,
+      explain: ExplainRoutes,
+      authorization: Authorization,
+      operations: Operations,
+      limits: HttpLimits
+  ) = this(
+    Some(queries),
+    Some(evidence),
+    Some(graph),
+    Some(explain),
+    authorization,
+    operations,
+    limits
+  )
+
+  def this(
+      queries: QueryRoutes,
+      evidence: EvidenceRoutes,
+      graph: GraphRoutes,
+      explain: ExplainRoutes,
+      authorization: Authorization,
+      operations: Operations
+  ) = this(queries, evidence, graph, explain, authorization, operations, HttpLimits())
+
   private type Result = Either[ApiError, ApiSuccess]
   private val challenge = authorization.challenge
   require(challenge.matches("[a-zA-Z][a-zA-Z0-9_-]{0,31}"), "expected an authentication scheme")
@@ -88,49 +115,55 @@ final class ApiDispatcher(
     ): ProtectedEndpoint =
       ProtectedEndpoint("GET", access, (_, context) => id(raw).flatMap(handler(_, context)).map(ok))
 
-    Some(path.split("/", -1).toList match
+    path.split("/", -1).toList match
       case "" :: "healthz" :: Nil =>
-        PublicEndpoint(() => Right(ok(ujson.Obj("status" -> "ok"))))
+        Some(PublicEndpoint(() => Right(ok(ujson.Obj("status" -> "ok")))))
       case "" :: "readyz" :: Nil =>
-        PublicEndpoint(() =>
+        Some(PublicEndpoint(() =>
           val ready =
             try checkReadiness(operations.ready)
             catch case NonFatal(_) => false
           Either.cond(ready, ok(ujson.Obj("status" -> "ready")), ApiError.NotReady)
-        )
+        ))
       case "" :: "metrics" :: Nil =>
-        return operations.metrics.map(fetch =>
+        operations.metrics.map(fetch =>
           ProtectedEndpoint("GET", RouteAccess.Metrics, (_, _) => fetch().map(ok))
         )
       case "" :: "v1" :: "query" :: Nil =>
-        ProtectedEndpoint(
-          "POST",
-          RouteAccess.Query,
-          (request, context) =>
-            HttpJson.submission(request, limits).flatMap(queries.submit(_, context))
+        queries.map(routes =>
+          ProtectedEndpoint(
+            "POST",
+            RouteAccess.Query,
+            (request, context) =>
+              HttpJson.submission(request, limits).flatMap(routes.submit(_, context))
+          )
         )
-      case "" :: "v1" :: "jobs" :: raw :: Nil             => byId(raw, RouteAccess.Job, queries.job)
+      case "" :: "v1" :: "jobs" :: raw :: Nil =>
+        queries.map(routes => byId(raw, RouteAccess.Job, routes.job))
       case "" :: "v1" :: "jobs" :: raw :: "result" :: Nil =>
-        byId(raw, RouteAccess.JobResult, queries.result)
+        queries.map(routes => byId(raw, RouteAccess.JobResult, routes.result))
       case "" :: "v1" :: "evidence" :: raw :: Nil =>
-        byId(raw, RouteAccess.Evidence, evidence.evidence)
+        evidence.map(routes => byId(raw, RouteAccess.Evidence, routes.evidence))
       case "" :: "v1" :: "queries" :: raw :: "evidence" :: Nil =>
-        byId(raw, RouteAccess.QueryEvidence, evidence.queryEvidence)
+        evidence.map(routes => byId(raw, RouteAccess.QueryEvidence, routes.queryEvidence))
       case "" :: "v1" :: "graph" :: "nodes" :: raw :: Nil =>
-        byId(raw, RouteAccess.GraphNode, graph.node)
+        graph.map(routes => byId(raw, RouteAccess.GraphNode, routes.node))
       case "" :: "v1" :: "graph" :: "nodes" :: raw :: "neighbors" :: Nil =>
-        ProtectedEndpoint(
-          "GET",
-          RouteAccess.GraphNeighbors,
-          (request, context) =>
-            for
-              nodeId <- id(raw)
-              parameters <- queryParameters(request.rawQuery)
-              result <- graph.neighbors(nodeId, parameters, context)
-            yield ok(result)
+        graph.map(routes =>
+          ProtectedEndpoint(
+            "GET",
+            RouteAccess.GraphNeighbors,
+            (request, context) =>
+              for
+                nodeId <- id(raw)
+                parameters <- queryParameters(request.rawQuery)
+                result <- routes.neighbors(nodeId, parameters, context)
+              yield ok(result)
+          )
         )
-      case "" :: "v1" :: "explain" :: raw :: Nil => byId(raw, RouteAccess.Explain, explain.explain)
-      case _                                     => return None)
+      case "" :: "v1" :: "explain" :: raw :: Nil =>
+        explain.map(routes => byId(raw, RouteAccess.Explain, routes.explain))
+      case _ => None
 
   private def run(
       route: Endpoint,

@@ -66,7 +66,19 @@ final case class SemanticPassage private[semantic] (
     sourcePointers: Vector[String],
     excerpt: String,
     excerptTruncated: Boolean
-) derives ReadWriter
+) derives ReadWriter:
+  private[rag] def compatibleChunk(other: SemanticPassage): Boolean =
+    val sameSource = copy(
+      vectorKey = other.vectorKey,
+      excerpt = other.excerpt,
+      excerptTruncated = other.excerptTruncated
+    ) == other
+    val sameExcerpt = excerpt == other.excerpt && excerptTruncated == other.excerptTruncated
+    val shorterExcerpt = excerptTruncated && excerpt.length < other.excerpt.length &&
+      other.excerpt.startsWith(excerpt)
+    val longerExcerpt = other.excerptTruncated && other.excerpt.length < excerpt.length &&
+      excerpt.startsWith(other.excerpt)
+    sameSource && (sameExcerpt || shorterExcerpt || longerExcerpt)
 
 final case class SemanticContext private[semantic] (
     schemaVersion: Int,
@@ -77,6 +89,19 @@ final case class SemanticContext private[semantic] (
     excludedHitCount: Int
 ) derives ReadWriter:
   def toJson: String = write(this)
+
+/** Distance is an index-specific retrieval signal. It does not authorize a graph claim. */
+final case class ScoredSemanticPassage private[semantic] (
+    passage: SemanticPassage,
+    distance: Option[Float]
+) derives ReadWriter
+
+final case class ScoredSemanticContext private[semantic] (
+    index: String,
+    embeddingModel: String,
+    passages: Vector[ScoredSemanticPassage],
+    excludedHitCount: Int
+)
 
 final class SemanticRetrieval(
     vectors: VectorStore,
@@ -91,6 +116,33 @@ final class SemanticRetrieval(
       filters: Map[String, ujson.Value],
       model: EmbeddingModelVersion
   ): SemanticContext =
+    val scored = readPassages(index, embedding, topK, filters, model, verifyFilters = false)
+    SemanticContext(
+      schemaVersion = 1,
+      evidenceScope = "SEMANTIC_CONTEXT",
+      index = scored.index,
+      embeddingModel = scored.embeddingModel,
+      passages = scored.passages.map(_.passage),
+      excludedHitCount = scored.excludedHitCount
+    )
+
+  def retrieveScored(
+      index: VectorIndex,
+      embedding: Vector[Float],
+      topK: Int,
+      filters: Map[String, ujson.Value],
+      model: EmbeddingModelVersion
+  ): ScoredSemanticContext =
+    readPassages(index, embedding, topK, filters, model, verifyFilters = true)
+
+  private def readPassages(
+      index: VectorIndex,
+      embedding: Vector[Float],
+      topK: Int,
+      filters: Map[String, ujson.Value],
+      model: EmbeddingModelVersion,
+      verifyFilters: Boolean
+  ): ScoredSemanticContext =
     require(embedding.size == model.dimensions, "query vector does not match model dimensions")
     val requiredFilters = Map(
       "embeddingModel" -> ujson.Str(model.wire),
@@ -102,17 +154,18 @@ final class SemanticRetrieval(
       ),
       "query filters do not match the required embedding model or vector schema"
     )
-    val response = vectors.query(index, embedding, topK, filters ++ requiredFilters)
+    val queryFilters = filters ++ requiredFilters
+    val response = vectors.query(index, embedding, topK, queryFilters)
+    val checkedFilters = if verifyFilters then queryFilters else requiredFilters
     val seen = mutable.HashSet.empty[String]
     val passages = response.matches.take(topK).flatMap { hit =>
       val compatible =
-        requiredFilters.forall((field, value) => hit.metadata.get(field).contains(value))
-      if compatible && seen.add(hit.key) then resolve(hit)
+        checkedFilters.forall((field, value) => hit.metadata.get(field).contains(value))
+      if compatible && seen.add(hit.key) then
+        resolve(hit).map(passage => ScoredSemanticPassage(passage, hit.distance))
       else None
     }
-    SemanticContext(
-      schemaVersion = 1,
-      evidenceScope = "SEMANTIC_CONTEXT",
+    ScoredSemanticContext(
       index = index.name,
       embeddingModel = model.wire,
       passages = passages,
@@ -124,7 +177,7 @@ final class SemanticRetrieval(
     try
       val pointer = metadata("textS3Uri").str
       val key = textScope.resolve(pointer)
-      reader.get(textScope.bucket, key, limits.maxObjectBytes).map { obj =>
+      reader.get(textScope.bucket, key, limits.maxObjectBytes).flatMap { obj =>
         require(obj.bytes.size <= limits.maxObjectBytes, "text exceeds byte limit")
         val checked = StoredObject.checked(obj.bytes, obj.hash, obj.sourceReferences)
         val sources = checked.sourceReferences
@@ -151,23 +204,57 @@ final class SemanticRetrieval(
         require(IdHash.textHash(text) == hash, "semantic text differs from the indexed hash")
         val length = text.codePointCount(0, text.length)
         val end = text.offsetByCodePoints(0, math.min(length, limits.maxExcerptCodePoints))
-        SemanticPassage(
-          hit.key,
-          metadata("documentId").str,
-          metadata("documentType").str,
-          metadata("entityId").str,
-          metadata("windowStartYear").num.toInt,
-          metadata("windowEndYear").num.toInt,
-          pointer,
-          hash,
-          metadata("source").str,
-          metadata("runId").str,
-          metadata.get("policyVersion").map(_.str),
-          metadata.get("promptVersion").map(_.str),
-          sourcesHash,
-          sources.sorted,
-          text.substring(0, end),
-          length > limits.maxExcerptCodePoints
+        val excerpt = text.substring(0, end)
+        Option.when(SemanticExcerpt.hasContent(excerpt))(
+          SemanticPassage(
+            hit.key,
+            metadata("documentId").str,
+            metadata("documentType").str,
+            metadata("entityId").str,
+            metadata("windowStartYear").num.toInt,
+            metadata("windowEndYear").num.toInt,
+            pointer,
+            hash,
+            metadata("source").str,
+            metadata("runId").str,
+            metadata.get("policyVersion").map(_.str),
+            metadata.get("promptVersion").map(_.str),
+            sourcesHash,
+            sources.sorted,
+            excerpt,
+            length > limits.maxExcerptCodePoints
+          )
         )
       }
     catch case NonFatal(_) => None
+
+private object SemanticExcerpt:
+  // Default_Ignorable_Code_Point, Unicode 17.0.0. Adjacent intervals are merged.
+  // https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
+  private val defaultIgnorableRanges = Vector(
+    0x00ad -> 0x00ad,
+    0x034f -> 0x034f,
+    0x061c -> 0x061c,
+    0x115f -> 0x1160,
+    0x17b4 -> 0x17b5,
+    0x180b -> 0x180f,
+    0x200b -> 0x200f,
+    0x202a -> 0x202e,
+    0x2060 -> 0x206f,
+    0x3164 -> 0x3164,
+    0xfe00 -> 0xfe0f,
+    0xfeff -> 0xfeff,
+    0xffa0 -> 0xffa0,
+    0xfff0 -> 0xfff8,
+    0x1bca0 -> 0x1bca3,
+    0x1d173 -> 0x1d17a,
+    0xe0000 -> 0xe0fff
+  )
+
+  // Classify the clipped excerpt while keeping its exact text for citations.
+  def hasContent(excerpt: String): Boolean =
+    excerpt.codePoints().anyMatch { codePoint =>
+      !Character.isISOControl(codePoint) &&
+      !SemanticText.isBlank(Character.toString(codePoint)) &&
+      !defaultIgnorableRanges.exists((first, last) => codePoint >= first && codePoint <= last)
+    }

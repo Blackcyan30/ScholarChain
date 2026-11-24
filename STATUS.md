@@ -167,64 +167,167 @@ the orchestrator entry in docs/agents.md and to the gate packet format in
 docs/agent-runs/README.md, for my ratification at the next gate..
 ```
 
-### Latest group: P07-B5 production loader (offline)
+### Earlier P07/P08 approvals
 
 > for P7-B5 i agress with that as well,
 
 > Start my decisions above now.
 
-Storage-engineer completed the offline submission ledger at `06e6ee4`.
-Six focused tests passed.
-The locked full check reported 1,246 passes and six ignored, with Phase 9 drafts.
-The production verifier and live activation remain held.
-[Ledger review, receipts, and remaining verification][ledger].
-
-### Human decision boundaries
-
-> ok for p09-b2 i authorize the focused attempt.
-
-> Confirm this with me before moving forward, or tell me if you have or had something else in mind or if there is a better way to approach this?
-
-P09-B2 has one additional retry only.
-Routing waits for confirmation of the test-first repair and independent review approach.
-
 > P07-B1 i approve what you say,
 
 > for P08-B1 - B3 i approve like to do those things,
 
-P07-B1 and P08-B1 through P08-B3 allow offline preparation now.
-Live AWS checks remain parked pending a separate C13 scope and dollar limit for each.
+### Nov 23 Track 2 approvals (verbatim excerpts)
 
-### Phase 12
+```text
+P09-B2: Confirm the root-cause approach. Run the one focused attempt. so go ahead with it.
+P10-B3: Accept the reviewed local scope and finish real packaged startup in Phase 10.
+But for now i have routed it to the track 1 orchestrator just confirm that is what was needed.
+for p12-b4, point 4 i approve your recommendation as long as the phase 14 stuff is not done right now and like just kept as a like thing for when we do phase 14.
+I approve the exact Track 2 Phase 10 local, Phase 12 offline, and offline ledger checkpoints for merge.
+P10-B1: Accept trace IDs for application-generated errors and document the native parser boundary.
+P12-B3: Finish source review and wiring. Keep execution parked. I will resolve the source-read guard or review the draft myself.
+Yes, save this brief to the stated Obsidian path
+```
 
-Reviewed offline foundation `9834ee1`, data `043e2a5`, operations `7ffcf02`,
-and execution `9e144fb`. Offline Terraform checks and 22 operation mocks passed.
-No AWS calls. Phase 12 Track 2 spend $0. Human ratification is next.
-[Phase report][report].
+### Serial handoff
+
+Track 2 used Codex on `track-2` in `/Users/talha/dev/ScholarChain-t2`.
+All roles and the orchestrator used `gpt-6.2-sol` high under C2.
+
+- Phase 9 local closeout is reviewed at `2add92f`.
+  The final graded question set, integrated evaluation and live bindings remain open.
+  Scope the final evaluation after the runtime is ready. [Closeout][p09].
+- P10-T8, rag-engineer: reviewed exact-node reading and 11 tests at `5512f0e`.
+  Its files are `NeptuneGraphBrowser.scala` and `NeptuneGraphBrowserSuite.scala`.
+  Plan the edge and neighborhood reads from the approved graph scope.
+  Service-engineer owns graph route wiring and production query and worker bindings.
+  Scope those follow-ons after the P10-T7 checkpoint clears review. [Node reader][p10-t8].
+- P10-T7, service-engineer: draft checkpoint `572eae7a6f7e8428c35881eb0ea5dd3b96462666`.
+  Files include `logback.xml`, `Main.scala`, `ServiceConfig.scala` and
+  `ServiceRuntime.scala`.
+  It also contains dispatcher, circuit, JSON, query, archive and read executor changes.
+  The fixtures, `PackagedStartupSuite.scala` and four owner reports are included.
+  The owner finished the reproduction and released the C20 lock. [Final report][p10-red].
+  The focused suite recorded 11 passes and one failure on the checkpoint.
+  The fourth authorized explain request got 504 and eight DynamoStore evidence reads.
+  It expected 503 and six reads while interrupted retry cleanup held one of four workers.
+  The prior source and test snapshot had 1,272 passes, six ignored and an assembly.
+  [Prior report][p10-prior].
+- P10-B1 is accepted: application errors carry trace IDs.
+  Native JDK framing errors precede the application request exchange. [Boundary][p09].
+- P08-B10 closed at `ea70a7d` on `main` with both Phase 7/8 gate records.
+  `main` also contains C21 ratification `8b06f54`.
+- Shared change: Track 2 [project memory](PROJECT_MEMORY.md#track-2), P09-M8 addendum.
+
+After the human merges and integrates Track 2, start a fresh Codex session in
+`/Users/talha/dev/ScholarChain-t1` and read the serial handoff in this file.
+
+```sh
+cd /Users/talha/dev/ScholarChain-t1
+codex "Read the serial handoff in STATUS.md and resume P10-T7."
+```
+
+Check the integrated state and enumerate the transferred files before making changes.
+
+```sh
+git status --short
+git show --format= --name-only 572eae7
+git show --format= --name-only 5512f0e
+```
+
+Next work order for service-engineer: take P10-T7 from the final focused failure.
+Count an already observed dependency timeout exactly once before the caller returns 504.
+Keep cancellation alone neutral.
+Stabilize the existing `QueryRoutesSuite.scala:718` queued-job expiry race.
+The durable expiry can appear before the in-memory worker lease is released.
+Under C20 and the pinned toolchain, run the focused suite and shared check with assembly.
+Send the resulting diff to a fresh typed code-reviewer under C3. [C3 and C20][decisions].
+
+```sh
+source toolchain/env.sh
+sbt -Dsbt.task.cpus=1 'services/testOnly *PackagedStartupSuite'
+sbt -Dsbt.task.cpus=1 check 'services/assembly'
+```
+
+### Local files outside the handoff commits
+
+- C21 drafts: `docs/agents.md` and `docs/agent-runs/README.md` remain locally modified.
+  The untracked pair in the inbox is `20261124T012143Z-factory-engineer-C21.md` and
+  `20261124T012143Z-factory-engineer-C21-diff.diff`.
+  The fresh session uses the ratified version on `main`.
+- P12-B3: `scripts/cleanup.sh` and `scripts/lib/phase12_parked_cleanup.py` remain
+  untracked in Track 2.
+  The human must resolve the guard or explicitly preserve both files before retiring
+  the directory, then arrange source review and wiring. [Operations record][p12-ops].
+
+The staging denial reads:
+
+```text
+Command blocked by PreToolUse hook: Blocked by guard-dangerous hook: running
+scripts/cleanup.sh (human only). Agents never run this. If it is really needed, a human
+runs it manually; the approved paths are in docs/agents.md section 6..
+Command: git add -- scripts/cleanup.sh scripts/lib/phase12_parked_cleanup.py
+```
 
 ### Parked
 
-- P07-B5, storage-engineer: sealed CSV set and typed graph evidence still needed.
+- P10-B3, human: packaged DynamoDB loopback denied before execution.
+  Resolve the probe boundary before collecting packaged wire evidence. [Denial][p10-t7].
+- P07-B5, storage-engineer: seal the CSV set and bind typed graph evidence before
+  graph activation, then review the loader IAM and deployment wiring. [Ledger][ledger].
+- P07-B1 and P08-B1/B2/B3, human: live checks require C13 approvals. [Details][p09].
+- P08-B9, Track 1: offline Phase 6 v3 replay verified.
+  The live S3 handoff still needs its approved run. [Details][p09].
 - C21-B1, human: scratch brief write denied and abandoned. [Exact denial][ledger].
-- C14, human: external Obsidian copy awaits separate approval.
-- P12-B1, human: optional assertion denied. [Details][p12].
-- P12-B2, human: combined executable-mode/help check denied. [Details][p12].
-- P12-B3, human: cleanup source review denied. [Details][p12].
-- P12-B4, human: live plan and apply held under C19. [Details][p12].
-- P12-B5, human: optional Git configuration query denied. [Evidence][review12].
-- Earlier open items P09-B2, P10-B1/B3 and P08-B10 are in the [combined gate][gate].
+- P12-B1/B2, human: optional assertion and direct wrapper mode/help checks denied.
+  [Denials][p12].
+- P12-B3, human: preserve the local cleanup drafts and resolve their review guard.
+  [Operations record][p12-ops].
+- P12-B4, human: live Terraform plan and approval wait for Phase 14. [Gate][gate12].
+- P12-B5, human: optional Git configuration query denied. [Review][p12-review].
+- Phase 11 carries the recorded [Phase 10][p10-deferred] and [Phase 12][p12-deferred]
+  minor follow-ups.
 
 Due Nov 25 at 23:00 CST. [Deadline plan][deadline].
 
 [ledger]: docs/agent-runs/phase-07/follow-up-p07-b5-2026-11-23.md
 [p12]: docs/agent-runs/phase-12/foundation-local.md
-[report]: docs/agent-runs/phase-12/phase-report.md
 [gate12]: docs/agent-runs/phase-12/gate-packet.md
-[review12]: docs/agent-runs/phase-12/gate-review.md
 [deadline]: docs/agent-runs/phase-08/deadline-plan.md
 [gate]: docs/agent-runs/phase-10/gate-packet-corrected.md
+[p09]: docs/agent-runs/phase-09/closeout-addendum.md
+[p10-t7]: docs/agent-runs/inbox/20261124T023331Z-service-engineer-P10-T7.md
+[decisions]: docs/agent-runs/human-decisions-2026-11-23.md
+[p10-t8]: docs/agent-runs/inbox/20261124T031115Z-rag-engineer-P10-T8-addendum.md
+[p10-red]: docs/agent-runs/inbox/20261124T033710Z-service-engineer-P10-T7.md
+[p10-prior]: docs/agent-runs/inbox/20261124T032844Z-service-engineer-P10-T7.md
+[p10-deferred]: docs/agent-runs/phase-10/deferred.md
+[p12-ops]: docs/agent-runs/phase-12/operations-local.md
+[p12-review]: docs/agent-runs/phase-12/gate-review.md
+[p12-deferred]: docs/agent-runs/phase-12/deferred.md
 
 [Corrected Phase 9/10 human gate][gate], checkpoint `6fe6a8a`.
 [Phase 12 offline human gate][gate12].
 
-GATE: WAITING FOR HUMAN
+### C24 serial switch (verbatim)
+
+```text
+C24 serial switch (C14 human decision, typed by me in chat). We are ending two-track
+mode. A fresh Codex session in the Track 1 worktree takes over all remaining work, so
+this worktree is retired. Stop gracefully now:
+1. Start no new task. Let running agents finish their current step.
+2. Commit reviewed work that passed its check, as usual.
+3. Then commit the remaining drafts the next session needs (P10-T7 service wiring,
+   NeptuneGraphBrowser, the parked cleanup drafts, their tests) in one commit with
+   subject 'chore(track-2): checkpoint unreviewed drafts for serial handoff' and a
+   body listing each file as UNREVIEWED. This is a C14 override of commit-after-
+   review. Do not commit your own docs/agents.md and docs/agent-runs/README.md C21
+   draft; Track 1's ratified version is already on main. Leave those two files as
+   they are. Never commit secrets.
+4. Have documentation-engineer update the Track 2 STATUS.md section as a handoff:
+   each open task, its state, its files, and the exact next step. Commit it.
+5. Give me one short command, under 5 lines, that merges track-2 into main, run from
+   /Users/talha/dev/ScholarChain, and what I should see.
+6. End with the line STOPPED FOR SERIAL SWITCH.
+```

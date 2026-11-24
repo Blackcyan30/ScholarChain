@@ -6,13 +6,18 @@ import scala.util.control.NonFatal
 import scholarchain.core.ids.StableIds
 import scholarchain.core.model.EvidenceBundle
 import scholarchain.core.wire.StrictJson.{ReadWriter, read, write}
-import scholarchain.services.http.{ApiError, EvidenceRoutes, ExplainRoutes, RequestContext}
+import scholarchain.services.http.{
+  ApiError,
+  DependencyCircuit,
+  EvidenceRoutes,
+  ExplainRoutes,
+  RequestContext
+}
 import scholarchain.services.query.{
   QueryArtifactState,
   QueryExecution,
   QueryExecutionInput,
-  QueryExecutionResult,
-  QueryService
+  QueryExecutionResult
 }
 import scholarchain.storage.dynamodb.{DynamoStore, StoredItem, TableKey, WriteResult}
 
@@ -29,8 +34,12 @@ private final case class EvidenceDirectory(
     candidates: Vector[String]
 ) derives ReadWriter
 
-private[services] final class QueryArchive(store: DynamoStore):
+private[services] final class QueryArchive(
+    store: DynamoStore,
+    circuit: Option[DependencyCircuit] = None
+):
   import QueryArtifactState.*
+  import ReadExecutor.retryDependency
 
   private val maxBytes = 320 * 1024
   private val maxCandidates = 16
@@ -142,11 +151,12 @@ private[services] final class QueryArchive(store: DynamoStore):
               val stored = row match
                 case None           => create(key, payload)
                 case Some((_, old)) =>
-                  retry(
+                  retryDependency(
                     store.replace(
                       old.copy(payload = payload, revision = old.revision + 1),
                       old.revision
-                    )
+                    ),
+                    circuit
                   )
               stored.flatMap {
                 case WriteResult.Conflict if remaining > 1 => attempt(remaining - 1)
@@ -178,10 +188,10 @@ private[services] final class QueryArchive(store: DynamoStore):
 
   private def create(key: TableKey, payload: String): Either[ApiError, WriteResult] =
     val row = StoredItem(key, payload, 1L, None)
-    retry(store.create(row))
+    retryDependency(store.create(row), circuit)
 
   private def fetch[A: ReadWriter](key: TableKey): Either[ApiError, Option[(A, StoredItem)]] =
-    retry(store.read(key)).flatMap {
+    retryDependency(store.read(key), circuit).flatMap {
       case None      => Right(None)
       case Some(row) =>
         try
@@ -191,17 +201,9 @@ private[services] final class QueryArchive(store: DynamoStore):
         catch case NonFatal(_) => Left(ApiError.DownstreamFailure)
     }
 
-  private def retry[A](operation: => A): Either[ApiError, A] =
-    if Thread.currentThread().isInterrupted then Left(ApiError.Timeout)
-    else
-      ReadExecutor.dependency(operation) match
-        case Left(ApiError.Timeout) if !Thread.currentThread().isInterrupted =>
-          ReadExecutor.dependency(operation)
-        case other => other
-
 private[services] final class QueryReadService(
     archive: QueryArchive,
-    queries: QueryService,
+    artifactState: (String, RequestContext) => Either[ApiError, QueryArtifactState],
     reads: ReadExecutor,
     timeoutMs: Long
 ) extends EvidenceRoutes,
@@ -209,17 +211,18 @@ private[services] final class QueryReadService(
   override def evidence(id: String, context: RequestContext): Either[ApiError, ujson.Obj] =
     if !StableIds.isEvidenceId(id) then Left(ApiError.NotFound)
     else
-      reads.call(timeoutMs) {
-        for
-          owner <- ReadScope.owner(context.caller)
-          reference <- archive.reference(id, owner, queries.artifactState(_, context))
-          record <- load(reference, context)
-          item <- record.bundle.items.find(_.evidenceId == id).toRight(ApiError.DownstreamFailure)
-        yield ReadDocuments.evidence(item)
+      ReadScope.owner(context.caller).flatMap { owner =>
+        reads.call(timeoutMs) {
+          for
+            reference <- archive.reference(id, owner, artifactState(_, context))
+            record <- load(reference, owner, context)
+            item <- record.bundle.items.find(_.evidenceId == id).toRight(ApiError.DownstreamFailure)
+          yield ReadDocuments.evidence(item)
+        }
       }
 
   override def queryEvidence(id: String, context: RequestContext): Either[ApiError, ujson.Obj] =
-    reads.call(timeoutMs)(load(id, context)).map { record =>
+    readQuery(id, context).map { record =>
       val bundle = record.bundle
       ujson.Obj(
         "queryId" -> bundle.queryId,
@@ -230,12 +233,22 @@ private[services] final class QueryReadService(
     }
 
   override def explain(id: String, context: RequestContext): Either[ApiError, ujson.Obj] =
-    reads.call(timeoutMs)(load(id, context)).map(_.explain)
+    readQuery(id, context).map(_.explain)
 
-  private def load(id: String, context: RequestContext): Either[ApiError, ArchivedQuery] =
+  private def readQuery(id: String, context: RequestContext): Either[ApiError, ArchivedQuery] =
     for
       owner <- ReadScope.owner(context.caller)
-      state <- queries.artifactState(id, context)
+      _ <- Either.cond(StableIds.isQueryId(id), (), ApiError.NotFound)
+      record <- reads.call(timeoutMs)(load(id, owner, context))
+    yield record
+
+  private def load(
+      id: String,
+      owner: String,
+      context: RequestContext
+  ): Either[ApiError, ArchivedQuery] =
+    for
+      state <- artifactState(id, context)
       _ <- Either.cond(state == QueryArtifactState.Published, (), ApiError.NotFound)
       result <- archive.query(id, owner)
     yield result

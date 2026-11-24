@@ -1,0 +1,393 @@
+package scholarchain.services.runtime
+
+import com.sun.net.httpserver.HttpServer
+import java.lang.reflect.Modifier
+import java.nio.charset.StandardCharsets.UTF_8
+import java.time.{Clock, Instant, ZoneId, ZoneOffset}
+import java.util.concurrent.{CompletableFuture, CountDownLatch, TimeUnit}
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import munit.FunSuite
+import org.slf4j.LoggerFactory
+import scala.util.{Try, Using}
+import scholarchain.core.ids.IdHash
+import scholarchain.services.http.*
+import scholarchain.services.query.CompletedQueryFixture
+import scholarchain.storage.dynamodb.{DynamoPort, DynamoStore, StoredItem, Table, TableKey}
+import software.amazon.awssdk.core.exception.{
+  ApiCallAttemptTimeoutException,
+  ApiCallTimeoutException
+}
+
+class PackagedStartupSuite extends FunSuite:
+  private val token = "local-fixture-token-for-test-use-only-12345"
+  private val queryId = s"query:${"1" * 32}"
+  private val queryEvidence = s"/v1/queries/$queryId/evidence"
+  private val explain = s"/v1/explain/$queryId"
+  private val missingExplain = s"/v1/explain/query:${"2" * 32}"
+  private val itemEvidence = s"/v1/evidence/evidence:${"3" * 32}"
+
+  private def apiConfig: ujson.Obj = ujson.Obj(
+    "version" -> 1,
+    "authorization" -> ujson.Arr(
+      ujson.Obj(
+        "sha256" -> IdHash.sha256Hex(token),
+        "subject" -> "reader",
+        "tenant" -> "course",
+        "routes" -> ujson.Arr("evidence", "query-evidence")
+      )
+    ),
+    "dynamoTables" -> ujson.Obj.from(
+      Table.values.map(table => table.toString -> ujson.Str(s"test-$table"))
+    )
+  )
+
+  private def environment(secret: String = ujson.write(apiConfig)): Map[String, String] = Map(
+    "AWS_REGION" -> "us-east-2",
+    "SCHOLARCHAIN_COMPONENT" -> "evidence",
+    "SCHOLARCHAIN_PORT" -> "8080",
+    "SCHOLARCHAIN_API_CONFIG" -> secret
+  )
+
+  test("services exposes a JVM entry point for the packaged runtime") {
+    val entry = Try(
+      Class.forName("scholarchain.services.runtime.Main").getMethod("main", classOf[Array[String]])
+    ).toOption
+    assert(
+      entry.exists(method =>
+        Modifier.isStatic(method.getModifiers) && method.getReturnType == java.lang.Void.TYPE
+      ),
+      "the service jar needs a public static main method"
+    )
+  }
+
+  test("SDK and transport logging are disabled by default for the entry point") {
+    val finder = System.LoggerFinder.getLoggerFinder
+    val transport = finder.getLogger("com.sun.net.httpserver", classOf[HttpServer].getModule)
+    assert(Class.forName("scholarchain.services.runtime.Main$") != null)
+    val loggers = Seq(
+      "software.amazon.awssdk.request",
+      "org.apache.hc.client5.http.headers",
+      "org.apache.hc.client5.http.wire"
+    )
+    loggers.foreach { name =>
+      assert(!LoggerFactory.getLogger(name).isErrorEnabled, clues(name))
+    }
+    assert(!transport.isLoggable(System.Logger.Level.ERROR))
+  }
+
+  test("startup requires bounded, unambiguous injected configuration") {
+    val config = ServiceConfig.read(environment()).toOption.get
+    assertEquals(config.bind.getPort, 8080)
+    assertEquals(config.dynamoTables.size, 5)
+    assertEquals(config.region.id(), "us-east-2")
+    val duplicate = ujson.write(apiConfig).replace("\"version\":1", "\"version\":2,\"version\":1")
+    assertEquals(ServiceConfig.read(environment(duplicate)), Left(StartupIssue.InvalidApiConfig))
+    assertEquals(ServiceConfig.read(environment(" " * 32769)), Left(StartupIssue.InvalidApiConfig))
+    val invalidTable = apiConfig
+    invalidTable("dynamoTables")("EvidenceBundle") = invalidTable("dynamoTables")("QuerySession")
+    assertEquals(
+      ServiceConfig.read(environment(ujson.write(invalidTable))),
+      Left(StartupIssue.InvalidApiConfig)
+    )
+    assertEquals(
+      ServiceConfig.read(environment() - "SCHOLARCHAIN_API_CONFIG"),
+      Left(StartupIssue.InvalidApiConfig)
+    )
+    assertEquals(
+      ServiceConfig.read(environment().updated("SCHOLARCHAIN_PORT", "0")),
+      Left(StartupIssue.InvalidPort)
+    )
+    assertEquals(
+      ServiceConfig.read(environment().updated("SCHOLARCHAIN_COMPONENT", "worker")),
+      Left(StartupIssue.WorkerUnavailable)
+    )
+  }
+
+  test("evidence-only composition enforces scoped authorization and readiness") {
+    val config = ServiceConfig.read(environment()).toOption.get
+    val store = fixtureStore { key =>
+      assertEquals(key.table, Table.QuerySession: Table)
+      None
+    }
+    Using.resource(
+      ServiceRuntime.evidenceApplication(
+        store,
+        config.authorization,
+        Operations(() => false),
+        ServiceRuntimeSettings()
+      )
+    ) { application =>
+      assertEquals(request(application, "/healthz", None).status, 200)
+      error(request(application, "/readyz", None), ApiError.NotReady)
+      error(request(application, queryEvidence, None), ApiError.Unauthorized)
+      error(request(application, explain), ApiError.Forbidden)
+      error(request(application, queryEvidence, Some(s"bearer $token")), ApiError.NotFound)
+      error(request(application, "/v1/query"), ApiError.NotFound)
+      error(request(application, "/v1/graph/nodes/any"), ApiError.NotFound)
+    }
+  }
+
+  test("query evidence retries an SDK attempt timeout during the session read") {
+    val attempts = new AtomicInteger()
+    val store = fixtureStore { key =>
+      assertEquals(key.table, Table.QuerySession: Table)
+      if attempts.incrementAndGet() == 1 then throw ApiCallAttemptTimeoutException.create(900L)
+      None
+    }
+    withEvidence(store) { application =>
+      error(request(application, queryEvidence), ApiError.NotFound)
+      assertEquals(attempts.get(), 2)
+    }
+  }
+
+  test("explain returns a traced timeout after two exhausted SDK calls") {
+    val attempts = new AtomicInteger()
+    val store = fixtureStore { key =>
+      assertEquals(key.table, Table.QuerySession: Table)
+      attempts.incrementAndGet()
+      throw ApiCallTimeoutException.create(1000L)
+    }
+    withEvidence(store) { application =>
+      error(request(application, explain), ApiError.Timeout)
+      assertEquals(attempts.get(), 2)
+    }
+  }
+
+  test("explain opens the evidence circuit after SDK timeouts with cancelled retries") {
+    val evidenceReads = new AtomicInteger()
+    val session = CompletedQueryFixture.session(Caller("reader", "course"), queryId)
+    val blockUntilCancelled = new CountDownLatch(1)
+    val (clock, now) = adjustableClock()
+    val recoverAt = now.get().plusMillis(30000)
+    val store = fixtureStore { key =>
+      if key == session.key then Some(session)
+      else
+        assertEquals(key.table, Table.EvidenceBundle: Table)
+        val attempt = evidenceReads.incrementAndGet()
+        if !now.get().isBefore(recoverAt) then None
+        else if attempt % 2 == 1 then throw ApiCallAttemptTimeoutException.create(100L)
+        else
+          assert(blockUntilCancelled.await(5, TimeUnit.SECONDS))
+          None
+    }
+    val settings = ServiceRuntimeSettings(readTimeoutMs = 500, readWorkers = 1)
+    withEvidence(store, clock = clock, settings = settings) { application =>
+      for _ <- 1 to 3 do error(request(application, explain), ApiError.Timeout)
+      error(request(application, explain), ApiError.Unavailable)
+      assertEquals(evidenceReads.get(), 6)
+      now.set(recoverAt)
+      error(request(application, explain), ApiError.NotFound)
+      error(request(application, explain), ApiError.NotFound)
+      assertEquals(evidenceReads.get(), 8)
+    }
+  }
+
+  test("explain cancellation before any evidence failure leaves the circuit closed") {
+    val evidenceReads = new AtomicInteger()
+    val session = CompletedQueryFixture.session(Caller("reader", "course"), queryId)
+    val blockUntilCancelled = new CountDownLatch(1)
+    val store = fixtureStore { key =>
+      if key == session.key then Some(session)
+      else
+        assertEquals(key.table, Table.EvidenceBundle: Table)
+        if evidenceReads.incrementAndGet() <= 3 then
+          assert(blockUntilCancelled.await(5, TimeUnit.SECONDS))
+        None
+    }
+    val settings = ServiceRuntimeSettings(readTimeoutMs = 500, readWorkers = 1)
+    withEvidence(store, settings = settings) { application =>
+      for _ <- 1 to 3 do error(request(application, explain), ApiError.Timeout)
+      error(request(application, explain), ApiError.NotFound)
+      assertEquals(evidenceReads.get(), 4)
+    }
+  }
+
+  test("explain opens the evidence circuit before a timed-out retry finishes cleanup") {
+    val evidenceReads = new AtomicInteger()
+    val session = CompletedQueryFixture.session(Caller("reader", "course"), queryId)
+    val waitForCancellation = new CountDownLatch(1)
+    val retryInterrupted = new CountDownLatch(1)
+    val releaseRetry = new CountDownLatch(1)
+    val store = fixtureStore { key =>
+      if key == session.key then Some(session)
+      else
+        assertEquals(key.table, Table.EvidenceBundle: Table)
+        if evidenceReads.incrementAndGet() == 6 then
+          try assert(waitForCancellation.await(5, TimeUnit.SECONDS))
+          catch
+            case interrupted: InterruptedException =>
+              retryInterrupted.countDown()
+              assert(releaseRetry.await(5, TimeUnit.SECONDS))
+              throw interrupted
+        throw ApiCallAttemptTimeoutException.create(100L)
+    }
+    val settings = ServiceRuntimeSettings(readTimeoutMs = 1000, readWorkers = 4)
+    withEvidence(store, settings = settings) { application =>
+      try
+        for _ <- 1 to 2 do error(request(application, explain), ApiError.Timeout)
+        assertEquals(evidenceReads.get(), 4)
+        error(request(application, explain), ApiError.Timeout)
+        assert(retryInterrupted.await(2, TimeUnit.SECONDS))
+        val followUp = request(application, explain)
+        assertEquals((followUp.status, evidenceReads.get()), (503, 6))
+        error(followUp, ApiError.Unavailable)
+      finally releaseRetry.countDown()
+    }
+  }
+
+  test("missing query sessions cannot reset or probe an open evidence table circuit") {
+    val (clock, now) = adjustableClock()
+    val initialTime = now.get()
+    val evidenceReads = new AtomicInteger()
+    val probeEntered = new CountDownLatch(1)
+    val releaseProbe = new CountDownLatch(1)
+    val store = fixtureStore { key =>
+      if key.table == Table.EvidenceBundle then
+        if evidenceReads.incrementAndGet() == 4 then
+          probeEntered.countDown()
+          releaseProbe.await(5, TimeUnit.SECONDS)
+        throw new IllegalStateException("fixture evidence table outage")
+      None
+    }
+    withEvidence(store, clock = clock) { application =>
+      for _ <- 1 to 3 do
+        error(request(application, itemEvidence), ApiError.DownstreamFailure)
+        error(request(application, missingExplain), ApiError.NotFound)
+      error(request(application, itemEvidence), ApiError.Unavailable)
+      assertEquals(evidenceReads.get(), 3)
+
+      now.set(initialTime.plusMillis(30000))
+      error(request(application, missingExplain), ApiError.NotFound)
+      val probe = CompletableFuture.supplyAsync(() => request(application, itemEvidence))
+      try
+        assert(probeEntered.await(5, TimeUnit.SECONDS))
+        error(request(application, itemEvidence), ApiError.Unavailable)
+        error(request(application, missingExplain), ApiError.NotFound)
+      finally releaseProbe.countDown()
+      error(probe.get(5, TimeUnit.SECONDS), ApiError.DownstreamFailure)
+      error(request(application, missingExplain), ApiError.NotFound)
+      error(request(application, itemEvidence), ApiError.Unavailable)
+      assertEquals(evidenceReads.get(), 4)
+    }
+  }
+
+  test("readiness expiry cannot open the circuit for authorized reads") {
+    val probeReads = new CountDownLatch(1)
+    val store = fixtureStore { key =>
+      if key.partition == "service-readiness" then probeReads.await(150, TimeUnit.MILLISECONDS)
+      None
+    }
+    val operations = Operations(() =>
+      store.read(TableKey.querySession("service-readiness", "probe"))
+      store.read(TableKey.evidenceBundle("service-readiness", "probe"))
+      true
+    )
+    withEvidence(store, operations) { application =>
+      for _ <- 1 to 3 do
+        error(BoundedReadinessFixture.dispatch(application.dispatcher), ApiError.NotReady)
+      error(request(application, missingExplain), ApiError.NotFound)
+      error(request(application, itemEvidence), ApiError.NotFound)
+    }
+  }
+
+  test("readiness observes the query session cooldown and leaves recovery to traffic") {
+    val reads = new AtomicInteger()
+    val probes = new AtomicInteger()
+    val (clock, now) = adjustableClock()
+    val initialTime = now.get()
+    val store = fixtureStore { key =>
+      reads.incrementAndGet()
+      if key.partition == queryId then throw new IllegalStateException("fixture outage")
+      None
+    }
+    val operations = Operations(() =>
+      probes.incrementAndGet()
+      true
+    )
+    withEvidence(store, operations, clock) { application =>
+      for _ <- 1 to 3 do
+        error(request(application, queryEvidence, None), ApiError.Unauthorized)
+        error(request(application, "/v1/explain/invalid-id"), ApiError.NotFound)
+        error(request(application, missingExplain), ApiError.NotFound)
+      assertEquals(reads.get(), 3)
+      for path <- Seq(queryEvidence, explain) do
+        error(request(application, path), ApiError.DownstreamFailure)
+        assertEquals(request(application, "/readyz").status, 200)
+      error(request(application, queryEvidence), ApiError.DownstreamFailure)
+      error(request(application, explain), ApiError.Unavailable)
+      error(request(application, itemEvidence), ApiError.NotFound)
+      error(request(application, "/readyz"), ApiError.NotReady)
+      error(request(application, "/v1/explain/invalid-id"), ApiError.NotFound)
+      assertEquals(request(application, "/healthz").status, 200)
+      assertEquals(reads.get(), 7)
+      assertEquals(probes.get(), 2)
+      now.set(initialTime.plusMillis(29999))
+      error(request(application, "/readyz"), ApiError.NotReady)
+      assertEquals(probes.get(), 2)
+      now.set(initialTime.plusMillis(30000))
+      assertEquals(request(application, "/readyz").status, 200)
+      assertEquals(probes.get(), 3)
+      error(request(application, explain), ApiError.DownstreamFailure)
+      error(request(application, missingExplain), ApiError.Unavailable)
+      assertEquals(reads.get(), 8)
+      now.set(initialTime.plusMillis(60000))
+      error(request(application, missingExplain), ApiError.NotFound)
+      error(request(application, explain), ApiError.DownstreamFailure)
+      assertEquals(reads.get(), 10)
+    }
+  }
+
+  private def adjustableClock(): (Clock, AtomicReference[Instant]) =
+    val now = new AtomicReference(Instant.parse("2026-01-01T00:00:00Z"))
+    val clock = new Clock:
+      def instant(): Instant = now.get()
+      def getZone: ZoneId = ZoneOffset.UTC
+      override def withZone(zone: ZoneId): Clock = Clock.fixed(instant(), zone)
+    (clock, now)
+
+  private def fixtureStore(getItem: TableKey => Option[StoredItem]): DynamoStore =
+    new DynamoStore(new DynamoPort:
+      def get(key: TableKey): Option[StoredItem] = getItem(key)
+      def putIfAbsent(item: StoredItem): Boolean = fail("unexpected write")
+      def putIfRevision(item: StoredItem, expected: Long): Boolean = fail("unexpected write"))
+
+  private def withEvidence(
+      store: DynamoStore,
+      operations: Operations = Operations(() => true),
+      clock: Clock = Clock.systemUTC(),
+      settings: ServiceRuntimeSettings = ServiceRuntimeSettings()
+  )(test: ServiceApplication => Unit): Unit =
+    val config = apiConfig
+    config("authorization")(0)("routes").arr += ujson.Str("explain")
+    val parsed = ServiceConfig.read(environment(ujson.write(config))).toOption.get
+    Using.resource(
+      ServiceRuntime.evidenceApplication(
+        store,
+        parsed.authorization,
+        operations,
+        settings,
+        clock
+      )
+    )(test)
+
+  private def request(
+      application: ServiceApplication,
+      path: String,
+      authorization: Option[String] = Some(s"Bearer $token")
+  ): HttpResponse =
+    application.dispatcher.dispatch(
+      HttpRequest(
+        "GET",
+        path,
+        None,
+        authorization.map(value => "Authorization" -> Vector(value)).toMap,
+        _ => Right(Array.empty[Byte])
+      )
+    )
+
+  private def error(response: HttpResponse, expected: ApiError): Unit =
+    assertEquals(response.status, expected.status)
+    val body = ujson.read(new String(response.body, UTF_8))
+    assertEquals(body("error").str, expected.code)
+    assertEquals(body("traceId").str, response.headers("X-Trace-Id"))
+    assertEquals(body("requestId").str, response.headers("X-Request-Id"))

@@ -184,6 +184,19 @@ The P04-F1 amendment (`AGENTS.md`, "Two-track mode") is committed at 3310852.
   smoke. Human cleanup review stays parked. The assembled Phase 12 scope spent $0
   offline. Keep live planning and any spend for a separately authorized later step.
   [Phase report](docs/agent-runs/phase-12/phase-report.md).
+- Phase 9 closed locally after the human-authorized P09-B2 repair and fresh review.
+  The plan has one shared scope and rejects competing scopes without narrowing either.
+  Local fixture results and the live prerequisites are in the [Phase 9 closeout][p09].
+  That closeout supersedes the earlier P09-B2 hold on Phase 10 runtime binding.
+- P10-B1 is accepted for application-generated HTTP errors.
+  JDK-native framing errors precede request exchange and application tracing.
+  [Trace ID boundary][p10-traces].
+- Phase 7/8 local human gate records are on `main` at `ea70a7d`.
+  The offline P08-B9 producer replay is verified and the S3 handoff is still open.
+  [Track 2 closeout][p09].
+
+[p09]: docs/agent-runs/phase-09/closeout-addendum.md
+[p10-traces]: docs/agent-runs/phase-09/closeout-addendum.md#phase-10-handoff
 
 ## Open decisions
 

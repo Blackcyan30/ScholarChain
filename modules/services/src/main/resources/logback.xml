@@ -1,0 +1,4 @@
+<configuration>
+  <!-- Dependency diagnostics can contain request headers or signed URLs. -->
+  <root level="OFF"/>
+</configuration>

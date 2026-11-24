@@ -11,11 +11,10 @@ import java.util.concurrent.{
   TimeoutException
 }
 import scala.util.control.NonFatal
-import scholarchain.core.ids.{ExportHashFields, IdHash, StableIds}
+import scholarchain.core.ids.{IdHash, StableIds}
 import scholarchain.services.http.{
   ApiError,
   ApiSuccess,
-  Caller,
   DependencyCircuit,
   QueryRoutes,
   QuerySubmission,
@@ -33,6 +32,7 @@ final class QueryService(
     clock: Clock = Clock.systemUTC()
 ) extends QueryRoutes,
       AutoCloseable:
+  import QuerySessions.scope
   private val sessions = new QuerySessions(store)
   private val workers = new QueryWorkers(settings)
   private val control = new QueryControl(settings)
@@ -169,10 +169,7 @@ final class QueryService(
       queryId: String,
       context: RequestContext
   ): Either[ApiError, QueryArtifactState] =
-    ownedQuery(queryId, context).map(_.session.state match
-      case JobState.SUCCEEDED                 => QueryArtifactState.Published
-      case JobState.FAILED                    => QueryArtifactState.Failed
-      case JobState.QUEUED | JobState.RUNNING => QueryArtifactState.Pending)
+    ownedQuery(queryId, context).map(QuerySessions.artifactState)
 
   private def ownedQuery(queryId: String, context: RequestContext): Either[ApiError, SessionRow] =
     scope(context.caller).flatMap { owner =>
@@ -307,10 +304,9 @@ final class QueryService(
       attemptsRemaining: Int = 3,
       submissionToken: Option[String] = None
   ): Either[ApiError, Option[SessionRow]] =
-    sessions.readRow(queryId).flatMap {
-      case None                                    => Right(None)
-      case Some(row) if row.session.scope != owner => Left(ApiError.NotFound)
-      case Some(row)                               =>
+    sessions.ownedRow(queryId, owner).flatMap {
+      case None      => Right(None)
+      case Some(row) =>
         val session = row.session
         if expectedDigest.exists(_ != session.digest) then Left(ApiError.IdempotencyConflict)
         else if submissionToken.forall(_ == session.submissionToken) &&
@@ -374,16 +370,3 @@ final class QueryService(
     else if row.mode == QueryMode.Asynchronous || row.state.pending then
       Right(ApiSuccess.Accepted(QueryResponses.accepted(row)))
     else completed(row).map(ApiSuccess.Ok(_))
-
-  private def scope(caller: Caller): Either[ApiError, String] =
-    def valid(value: String): Boolean = value != null && value.length <= 1024 &&
-      !value.isBlank && ExportHashFields.valid(value)
-    if caller == null || !valid(caller.subject) || !valid(caller.tenant) then
-      Left(ApiError.Unauthorized)
-    else
-      Right(
-        IdHash.digest(
-          "scholarchain/service-caller/v1",
-          Seq(IdHash.sha256Hex(caller.tenant), IdHash.sha256Hex(caller.subject))
-        )
-      )
