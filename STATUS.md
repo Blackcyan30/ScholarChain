@@ -120,25 +120,25 @@ the next brief.
 
 Continue in Codex on `track-1`.
 Read the latest C14 decisions above, check the worktree and preserve existing drafts.
-Resume this order:
 
-1. P11-RUNTIME, service-engineer and its dependency owners.
-   Package the query, graph and worker roles with production configuration.
-   On local stand-ins, ask a collaboration question and retrieve its evidence by ID.
-2. Storage-engineer seals the Neptune input prefix and proves an extra CSV is refused.
-3. Infra-engineer corrects the enriched launch to EMR Spark 8.2.0 and proves the
-   Hadoop-to-Spark handoff locally.
-4. Infra-engineer proves that cleanup protects the archive, its key and the state
-   backend and requires a reviewed delete list and before and after inventories.
-   Cleanup stays human-only and disabled pending approval.
+- Phase 11a to 11c are committed with local evidence.
+  The rebuilt package returned and retrieved a verified evidence ID.
+  The Neptune test refused an extra CSV, and the Spark replay produced the graph.
+  The shared check finished at 17:05:42 CST with 1,471 passes and three ignored.
+  [Phase 11 checkpoint][p11-c14-checkpoint].
+- Phase 11d is parked under P11-B3.
+  The manual cleanup draft remains uncommitted after 34 author tests.
+  Independent re-review is blocked, and Phase 11 has no gate acceptance.
+- Continue offline Phase 12 infrastructure review and Phase 13 release rehearsal.
+  Re-review the exact-version and loader access changes before running the new release.
+  Rehearse teardown after archival for success, failure and a launch that never starts.
+  Prepare the Phase 14 handoff alongside that work.
+- The clean detached rehearsal at `~/dev/ScholarChain-release` used `4dd7b99`.
+  Packaging, loopback smoke and archive verification passed at that revision.
+  The first clean check failed before Scala because its test directory was absent.
+  The repair and fresh review are in progress.
 
 Review and run `scripts/locked-check.sh check` before committing each passing task.
-After the Phase 11 gate, continue offline Phases 12 and 13, then prepare Phase 14.
-The clean detached checkout at `~/dev/ScholarChain-release` was verified at
-`fd2a72d3301f0c67e23e8f58a2ff71217733790d`.
-It is the baseline checkout and does not yet contain the current repairs.
-The local Spark sample produced 107 coauthor edges and 59 metric rows.
-The integrated package and AWS paths still need proof. [Spark replay][p11-spark-local].
 
 If the release is unready at 22:00 CST November 24, write one brief with the blocker,
 time left and options for protecting marks, then continue offline.
@@ -150,11 +150,10 @@ No live AWS action is authorized.
 
 ```sh
 cd /Users/talha/dev/ScholarChain-t1
-codex 'Read Track 1 STATUS.md and resume P11-RUNTIME before other offline work.'
+codex 'Read Track 1 STATUS.md and resume the offline release reviews and rehearsal.'
 ```
 
-[p11-spark-local]:
- docs/agent-runs/inbox/20261124T212013Z-spark-engineer-P11-RUNTIME-SPARK-replay.md
+[p11-c14-checkpoint]: docs/agent-runs/phase-11/phase-report-c14-offline.md
 
 ### Superseded fresh-session handoff
 
@@ -359,6 +358,9 @@ No brief needed.
 
 ### Parked
 
+- P11-B3, infra-engineer and the human: manual cleanup re-review was denied.
+  Preserve the uncommitted draft and use the approved review path before acceptance.
+  [Exact denial and state][p11-c14-checkpoint].
 - P04-B11: capture cause on recurrence. P04-B15 and P04-XML-TIMEOUT denied.
 - Resolved P05-B7: the original guard denial predates the passed aggregate and gold
   replay. [Acceptance evidence][c24-p05-addendum].
