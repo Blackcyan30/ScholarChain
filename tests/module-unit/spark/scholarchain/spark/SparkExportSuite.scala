@@ -697,10 +697,22 @@ final class SparkExportSuite extends FunSuite:
     )(file => read[RunManifest](String(file.readAllBytes(), UTF_8)))
     val inputManifest = read[RunManifest](Files.readString(input.resolve("_run-manifest.json")))
     assertEquals(legacyManifest.inputRunIds, Vector(inputManifest.runId))
-    val legacySuffix = s"run_id=${legacyManifest.runId.stripPrefix("run:")}/window=2010-2012"
-    val legacyBase = s"s3://fixture/spark/$legacySuffix"
-    val legacyOutput = outputRoot.resolve(legacySuffix)
-    val legacyGraph = legacyOutput.resolve("replay/graph")
+    val v2Parameters = legacyManifest.parameters.updated("exportFormatVersion", "2")
+    val v2Digest = IdHash.textHash(
+      ujson.write(ujson.Obj.from(v2Parameters.toVector.sorted.map((k, v) => k -> ujson.Str(v))))
+    )
+    val v2Run = StableIds.runId(
+      legacyManifest.jobName,
+      legacyManifest.codeVersion,
+      legacyManifest.configVersion,
+      v2Digest,
+      legacyManifest.attempt,
+      legacyManifest.inputSnapshotIds,
+      legacyManifest.inputRunIds,
+      v2Parameters
+    )
+    val v2Manifest =
+      legacyManifest.copy(runId = v2Run, configDigest = v2Digest, parameters = v2Parameters)
     val legacyNodes = Vector(
       GraphNode(topicId, NodeClass.Topic, topicLabel, Map.empty, topicSource),
       GraphNode(
@@ -711,36 +723,42 @@ final class SparkExportSuite extends FunSuite:
         institutionSource
       )
     )
-    write(legacyGraph, legacyNodes)
-    val legacyPart = legacyGraph.resolve("part-00000")
-    val legacyLoad = LoadManifest(
-      legacyManifest.runId,
-      "S3",
-      s"$legacyBase/replay/graph/part-00000",
-      sha(legacyPart),
-      2L,
-      Vector(inputManifest.runId),
-      SparkRecords.provenance(legacyManifest.runId, inputManifest.runId)
-    )
-    val legacyFiles = Vector(
-      legacyPart,
-      Files
-        .writeString(legacyOutput.resolve("_run-manifest.json"), Wire.write(legacyManifest) + "\n"),
-      Files
-        .writeString(legacyOutput.resolve("_load-manifests.ndjson"), Wire.write(legacyLoad) + "\n"),
-      Files.writeString(legacyOutput.resolve("_counters.json"), "{\"nodes\":6}\n"),
-      Files.createFile(legacyOutput.resolve("_SUCCESS"))
-    )
+    def seedEarlierExport(run: RunManifest, nodes: Vector[GraphNode]): Vector[Path] =
+      val suffix = s"run_id=${run.runId.stripPrefix("run:")}/window=2010-2012"
+      val base = s"s3://fixture/spark/$suffix"
+      val output = outputRoot.resolve(suffix)
+      val graph = output.resolve("replay/graph")
+      write(graph, nodes)
+      val graphPart = graph.resolve("part-00000")
+      val load = LoadManifest(
+        run.runId,
+        "S3",
+        s"$base/replay/graph/part-00000",
+        sha(graphPart),
+        2L,
+        Vector(inputManifest.runId),
+        SparkRecords.provenance(run.runId, inputManifest.runId)
+      )
+      Vector(
+        graphPart,
+        Files.writeString(output.resolve("_run-manifest.json"), Wire.write(run) + "\n"),
+        Files.writeString(output.resolve("_load-manifests.ndjson"), Wire.write(load) + "\n"),
+        Files.writeString(output.resolve("_counters.json"), "{\"nodes\":6}\n"),
+        Files.createFile(output.resolve("_SUCCESS"))
+      )
+    val v2Nodes = legacyNodes.map(n => n.copy(properties = Map("graphRunId" -> v2Run)))
+    val legacyFiles = seedEarlierExport(legacyManifest, legacyNodes) ++
+      seedEarlierExport(v2Manifest, v2Nodes)
     val legacyHashes = legacyFiles.map(sha)
 
     val result = SparkExportMain.run(spark, spec)
     val exportRun = result.runManifest.runId
     assertNotEquals(exportRun, legacyManifest.runId)
+    assertNotEquals(exportRun, v2Run)
     assertNotEquals(result.runManifest.configDigest, legacyManifest.configDigest)
-    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("2"))
+    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("3"))
     assertEquals(result.runManifest.inputRunIds, legacyManifest.inputRunIds)
     assertEquals(result.runManifest.codeVersion, legacyManifest.codeVersion)
-    assertNotEquals(result.baseUri, legacyBase)
     assertNotEquals(exportRun, upstreamRun)
     val nodes = replay(result, "GraphNode").map(read[GraphNode]).map(n => n.nodeId -> n).toMap
     assertEquals(nodes.size, 6)
@@ -799,10 +817,55 @@ final class SparkExportSuite extends FunSuite:
     val runPart = s"run_id=${result.runManifest.runId.stripPrefix("run:")}"
     val output = published.resolve(runPart).resolve("window=2010-2012")
     assertEquals(result.baseUri, s"$prefix/$runPart/window=2010-2012")
-    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("2"))
+    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("3"))
     assert(Files.isRegularFile(output.resolve("_SUCCESS")))
     val publicationIndex = output.resolve("_publication-index.ndjson")
     val publicationHash = sha(publicationIndex)
+    val metricsPrefix = s"${result.baseUri}/replay/runtime-metrics/part-"
+    val metricShards = result.manifests.filter(_.artifactUri.startsWith(metricsPrefix))
+    assert(metricShards.nonEmpty, "missing runtime metric shards")
+    assertEquals(
+      Files.readString(output.resolve("_SUCCESS"), UTF_8),
+      s"$publicationHash\n"
+    )
+    val index = Files
+      .readAllLines(publicationIndex, UTF_8)
+      .asScala
+      .map(ujson.read(_))
+      .map { row =>
+        row("path").str -> s"sha256:${row("sha256").str}"
+      }
+      .toMap
+    val manifestsPath = output.resolve("_load-manifests.ndjson")
+    assertEquals(index("_load-manifests.ndjson"), sha(manifestsPath))
+    val publishedManifests = Files
+      .readAllLines(manifestsPath, UTF_8)
+      .asScala
+      .map(read[LoadManifest])
+      .toVector
+    assertEquals(publishedManifests.filter(_.artifactUri.startsWith(metricsPrefix)), metricShards)
+    val metrics = metricShards.flatMap { manifest =>
+      val path = manifest.artifactUri.stripPrefix(result.baseUri + "/")
+      val shard = output.resolve(path)
+      assertEquals(manifest.destination, "S3")
+      assertEquals(manifest.runId, result.runManifest.runId)
+      assertEquals(manifest.contentHash, sha(shard))
+      assertEquals(index(path), manifest.contentHash)
+      val rows = Files.readAllLines(shard, UTF_8).asScala.map(read[ResearcherMetrics]).toVector
+      assertEquals(rows.size.toLong, manifest.recordCount)
+      rows
+    }
+    assertEquals(metrics.map(_.researcherId).sorted, w.authors.map(researcher).sorted)
+    assertEquals(result.counters("runtime-metrics"), metrics.size.toLong)
+    assertEquals(result.counters("runtime-metrics"), result.counters("researcher-metrics"))
+    metrics.foreach { row =>
+      assertEquals(row.publicationCount, 1L)
+      assertEquals(row.distinctCoauthorCount, 1L)
+      assertEquals(row.maximumTeamWorkIds, Vector(w.workId))
+      assertEquals((row.windowStartYear, row.windowEndYear), (2010, 2012))
+      assertEquals(row.provenance.runId, result.runManifest.runId)
+      assertEquals(row.provenance.policyVersion, Some("researcher-graph-analytics-v1"))
+    }
     val selected = ujson.read(result.runManifest.parameters("decisionArtifacts")).arr.head
     assertEquals(selected("uri").str, accepted.toUri.toASCIIString)
     assertEquals(selected("sha256").str, sha(accepted))
@@ -811,15 +874,14 @@ final class SparkExportSuite extends FunSuite:
     Vector("scalaVersion", "javaVersion", "hadoopVersion").foreach { name =>
       assert(result.runManifest.parameters(name).nonEmpty)
     }
-    val artifacts = result.manifests.filter(_.destination != "NEPTUNE").map { manifest =>
+    result.manifests.filter(_.destination != "NEPTUNE").foreach { manifest =>
       assert(manifest.artifactUri.startsWith(result.baseUri + "/"))
       val artifact = output.resolve(manifest.artifactUri.stripPrefix(result.baseUri + "/"))
       assertEquals(sha(artifact), manifest.contentHash)
-      artifact
     }
     assertEquals(runExport(), result)
     assertEquals(sha(publicationIndex), publicationHash)
-    Files.delete(artifacts.head)
+    Files.delete(output.resolve(metricShards.head.artifactUri.stripPrefix(result.baseUri + "/")))
     intercept[IllegalArgumentException](runExport())
     Files.delete(output.resolve("_SUCCESS"))
     val error = intercept[IllegalArgumentException](runExport())

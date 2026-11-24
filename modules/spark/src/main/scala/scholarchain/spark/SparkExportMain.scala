@@ -18,7 +18,7 @@ import scholarchain.core.wire.Wire
 object SparkExportMain:
   private val Job = "S01-temporal-collaboration-export"
   // Bump when the exported artifact format changes so sealed output keeps its identity.
-  private val ExportFormatVersion = "2"
+  private val ExportFormatVersion = "3"
   private val MaximumPartitions = 128
   private val MaximumDecisionOrigins = 64
   private val MaximumPathPairs = 16
@@ -399,6 +399,7 @@ object SparkExportMain:
           baseline.graph,
           baseline.temporal,
           records,
+          baseline.analytics.states.values.map(_.metrics),
           evidence,
           tables,
           spec.partitions,
@@ -429,6 +430,13 @@ object SparkExportMain:
           membershipTables.forall(parquetCounts(_) == members),
           "researcher table counts disagree"
         )
+        val runtimeMetricPrefix = s"$uri/${LoadArtifacts.RuntimeMetricsDirectory}/part-"
+        val runtimeMetrics = loads.filter(_.artifactUri.startsWith(runtimeMetricPrefix))
+        val runtimeMetricCount = runtimeMetrics.iterator.map(_.recordCount).sum
+        require(
+          runtimeMetrics.nonEmpty && runtimeMetricCount == members,
+          "runtime researcher metric count disagrees"
+        )
         require(
           parquetCounts("path-queries") == selected.queries.size.toLong,
           "path query count disagrees"
@@ -445,6 +453,7 @@ object SparkExportMain:
           "path-queries-found" -> selected.evidence.size.toLong,
           "path-queries-disconnected" -> selected.queries.count(_.status == "DISCONNECTED").toLong,
           "integrity-violations" -> 0L,
+          "runtime-metrics" -> runtimeMetricCount,
           "load-manifests" -> loads.size.toLong
         )
         (loads, counts)

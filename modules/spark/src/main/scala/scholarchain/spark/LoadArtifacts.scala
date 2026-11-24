@@ -36,6 +36,7 @@ final class ExportTextOutputFormat extends FileOutputFormat[Text, Text]:
 private[spark] object LoadArtifacts extends Serializable:
   import SparkRecords.{checked, provenance}
 
+  val RuntimeMetricsDirectory = "replay/runtime-metrics"
   private val diagnosticGraph = "replay/graph"
   private val vectorJobs = "replay/vector-jobs"
   private val dynamo = "replay/dynamodb"
@@ -129,6 +130,7 @@ private[spark] object LoadArtifacts extends Serializable:
       canonical: CanonicalGraph,
       temporal: TemporalGraph,
       graph: GraphRecords,
+      researcherMetrics: RDD[ResearcherMetrics],
       evidence: InitialEvidence,
       tables: Vector[String],
       partitions: Int,
@@ -150,6 +152,7 @@ private[spark] object LoadArtifacts extends Serializable:
       ),
       diagnosticGraph
     )
+    save(researcherMetrics.map(Wire.write(_)), RuntimeMetricsDirectory)
     save(evidence.documents.map(row => Wire.write(row.document)), vectorJobs)
     save(
       sc.union(
@@ -185,7 +188,8 @@ private[spark] object LoadArtifacts extends Serializable:
         Artifact(destination, s"$directory/${f.getName}", format)
       )
     val data = tables.flatMap(t => files("S3", t, "parquet")) ++
-      files("S3", diagnosticGraph, "ndjson") ++ files("S3_VECTORS", vectorJobs, "ndjson") ++
+      files("S3", diagnosticGraph, "ndjson") ++ files("S3", RuntimeMetricsDirectory, "ndjson") ++
+      files("S3_VECTORS", vectorJobs, "ndjson") ++
       files("DYNAMODB", dynamo, "ndjson")
     val csv = fs
       .listStatus(new Path(root, neptune))

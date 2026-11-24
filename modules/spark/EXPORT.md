@@ -271,13 +271,18 @@ Typed records retain the provenance run in `provenance.runId`.
 The CSV retains it in `runId:String(single)`.
 For Topic and Institution vertices, both identify the upstream source run.
 
-The manifest parameter `exportFormatVersion=2` identifies this artifact format.
+The manifest parameter `exportFormatVersion=3` identifies this artifact format.
 The version enters the configuration digest and run ID for both publication paths.
 An unchanged `--code-version` therefore still gives the new format its own run prefix.
 Earlier sealed exports remain at their original run prefixes.
 
 - `replay/graph/part-*` contains versioned GraphNode, GraphEdge, CoauthorEdge and
   WorkRecord envelopes for constructing the bounded Track 2 GraphBatch.
+- `replay/runtime-metrics/part-*` holds version 1 ResearcherMetrics envelopes for
+  the primary publication window, with `researcher-graph-analytics-v1` provenance.
+  The publisher checks its row count against the researcher tables.
+  Each shard has an ordinary S3 load manifest and appears in the cloud index.
+  The `_counters.json` entry `runtime-metrics` records the total rows.
 - `replay/neptune/` holds typed vertex and edge CSV shards.
   The NEPTUNE manifest identifies this prefix and its record count excludes
   CSV headers and auxiliary support.
@@ -293,7 +298,7 @@ Earlier sealed exports remain at their original run prefixes.
   line count.
   The document's `textS3Uri` maps to a file under `texts/`.
 - `_load-manifests.ndjson` contains v1 LoadManifest envelopes.
-  Each ordinary S3 manifest binds one Parquet part or one graph replay shard
+  Each ordinary S3 manifest binds one Parquet part or one graph or metric replay shard
   to its exact file bytes.
 
 Replace the printed S3 base URI with the printed export path to locate any
