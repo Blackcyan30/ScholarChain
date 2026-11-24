@@ -459,64 +459,68 @@ the orchestrator entry in docs/agents.md and to the gate packet format in
 docs/agent-runs/README.md, for my ratification at the next gate..
 ```
 
-### Latest group: P07-B5 production loader (offline)
+### Earlier P07/P08 approvals
 
 > for P7-B5 i agress with that as well,
 
 > Start my decisions above now.
 
-Storage-engineer completed the offline submission ledger at `06e6ee4`.
-Six focused tests passed.
-The locked full check reported 1,246 passes and six ignored, with Phase 9 drafts.
-The production verifier and live activation remain held.
-[Ledger review, receipts, and remaining verification][ledger].
-
-### Human decision boundaries
-
-> ok for p09-b2 i authorize the focused attempt.
-
-> Confirm this with me before moving forward, or tell me if you have or had something else in mind or if there is a better way to approach this?
-
-P09-B2 has one additional retry only.
-Routing waits for confirmation of the test-first repair and independent review approach.
-
 > P07-B1 i approve what you say,
 
 > for P08-B1 - B3 i approve like to do those things,
 
-P07-B1 and P08-B1 through P08-B3 allow offline preparation now.
-Live AWS checks remain parked pending a separate C13 scope and dollar limit for each.
+### Nov 23 Track 2 approvals (verbatim excerpts)
 
-### Phase 12
+```text
+P09-B2: Confirm the root-cause approach. Run the one focused attempt. so go ahead with it.
+P10-B3: Accept the reviewed local scope and finish real packaged startup in Phase 10.
+But for now i have routed it to the track 1 orchestrator just confirm that is what was needed.
+for p12-b4, point 4 i approve your recommendation as long as the phase 14 stuff is not done right now and like just kept as a like thing for when we do phase 14.
+I approve the exact Track 2 Phase 10 local, Phase 12 offline, and offline ledger checkpoints for merge.
+P10-B1: Accept trace IDs for application-generated errors and document the native parser boundary.
+P12-B3: Finish source review and wiring. Keep execution parked. I will resolve the source-read guard or review the draft myself.
+Yes, save this brief to the stated Obsidian path
+```
 
-Reviewed offline foundation `9834ee1`, data `043e2a5`, operations `7ffcf02`,
-and execution `9e144fb`. Offline Terraform checks and 22 operation mocks passed.
-No AWS calls. Phase 12 Track 2 spend $0. Human ratification is next.
-[Phase report][report].
+### Current group: packaged Phase 10 runtime
+
+- Phase 9 local source is committed at `5dd2d1d`, `d547bd3`, `ddc269f` and `9e4f5f7`.
+  P09-B2 has fresh approval after 49 planner and eight public benchmark passes.
+  The final graded benchmark question set remains open. [Closeout][p09].
+- P10-T7, service-engineer, is repairing safe SDK logging, typed timeouts and retries,
+  and the dependency circuit breaker in the uncommitted evidence/explain startup.
+  [Earlier startup checks and file list][p10-t7].
+- P10-T8, rag-engineer, has a scoped Neptune node reader and test draft.
+  Check tenant and graph run, parameters, timeout and rejection of foreign rows.
+  [Phase 10 handoff][p09].
+- Next: review the scoped repairs and wait for P10-T7 to clear the known packaged
+  logging assertion before repeating the shared C20 check.
+  Production query and worker bindings remain open.
+- P10-B1 accepted: application errors carry trace IDs.
+  Native JDK framing errors precede the application request exchange. [Boundary][p09].
+- P08-B10 closed at `ea70a7d` on `main` with both Phase 7/8 gate records.
+  `main` also contains C21 ratification `8b06f54`.
+  Track-local constitutional drafts and parked Phase 12 cleanup drafts remain.
+- Shared change: Track 2 [project memory](PROJECT_MEMORY.md#track-2), P09-M8 addendum.
 
 ### Parked
 
-- P07-B5, storage-engineer: sealed CSV set and typed graph evidence still needed.
+- P10-B3, human: packaged DynamoDB loopback denied before execution. [Denial][p10-t7].
+- P07-B5, storage-engineer: sealed CSV set and typed graph evidence. [Ledger][ledger].
+- P07-B1 and P08-B1/B2/B3, human: live checks require C13 approvals. [Details][p09].
+- P08-B9, Track 1: offline replay verified and S3 handoff open. [Details][p09].
 - C21-B1, human: scratch brief write denied and abandoned. [Exact denial][ledger].
-- C14, human: external Obsidian copy awaits separate approval.
-- P12-B1, human: optional assertion denied. [Details][p12].
-- P12-B2, human: combined executable-mode/help check denied. [Details][p12].
-- P12-B3, human: cleanup source review denied. [Details][p12].
-- P12-B4, human: live plan and apply held under C19. [Details][p12].
-- P12-B5, human: optional Git configuration query denied. [Evidence][review12].
-- Earlier open items P09-B2, P10-B1/B3 and P08-B10 are in the [combined gate][gate].
+- P12-B1/B2/B3/B4/B5, human: [prior parks][p12] and [gate][gate12].
 
 Due Nov 25 at 23:00 CST. [Deadline plan][deadline].
 
 [ledger]: docs/agent-runs/phase-07/follow-up-p07-b5-2026-11-23.md
 [p12]: docs/agent-runs/phase-12/foundation-local.md
-[report]: docs/agent-runs/phase-12/phase-report.md
 [gate12]: docs/agent-runs/phase-12/gate-packet.md
-[review12]: docs/agent-runs/phase-12/gate-review.md
 [deadline]: docs/agent-runs/phase-08/deadline-plan.md
 [gate]: docs/agent-runs/phase-10/gate-packet-corrected.md
+[p09]: docs/agent-runs/phase-09/closeout-addendum.md
+[p10-t7]: docs/agent-runs/inbox/20261124T023331Z-service-engineer-P10-T7.md
 
 [Corrected Phase 9/10 human gate][gate], checkpoint `6fe6a8a`.
 [Phase 12 offline human gate][gate12].
-
-GATE: WAITING FOR HUMAN
