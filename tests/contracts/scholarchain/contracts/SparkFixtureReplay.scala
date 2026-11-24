@@ -155,6 +155,8 @@ object SparkFixtureReplay {
     private val bucket = runManifest.parameters("bucket")
     private val windowStart = runManifest.parameters("windowStartYear").toInt
     private val windowEnd = runManifest.parameters("windowEndYear").toInt
+    private val exportFormatVersion =
+      runManifest.parameters.getOrElse("exportFormatVersion", "1").toInt
     private val base = s"s3://$bucket/spark/${root.getParent.getFileName}/${root.getFileName}/"
     private val objects = new MemoryObjects
     private val dynamo = new MemoryDynamo
@@ -221,7 +223,14 @@ object SparkFixtureReplay {
           }
           .toSet
       }
-      val expectedS3 = graphParts.toSet ++ parquetParts
+      val metricsDirectory = root.resolve("replay/runtime-metrics")
+      val metricParts =
+        if (Files.exists(metricsDirectory)) parts(metricsDirectory) else Vector.empty
+      assert(
+        metricParts.nonEmpty == (exportFormatVersion >= 3),
+        s"runtime metric shards do not match export format $exportFormatVersion"
+      )
+      val expectedS3 = graphParts.toSet ++ parquetParts ++ metricParts
       val actualS3 = paths("S3")
       assert(
         actualS3 == expectedS3,
@@ -264,6 +273,7 @@ object SparkFixtureReplay {
       val authored =
         edges.filter(_.edgeType.wire == "AUTHORED").map(edge => edge.fromId -> edge.toId).toSet
       val teams = authored.toVector.groupMap(_._2)(_._1).view.mapValues(_.sorted).toMap
+      if (metricParts.nonEmpty) verifyRuntimeMetrics(metricParts, nodes, authored, teams)
       val jointWorks = teams.toVector
         .flatMap { (work, team) =>
           team.combinations(2).map(pair => (pair(0) -> pair(1)) -> work)
@@ -375,6 +385,62 @@ object SparkFixtureReplay {
         .filter(_.destination == destination)
         .map(manifest => local(manifest.artifactUri))
         .toSet
+
+    private def verifyRuntimeMetrics(
+        files: Vector[Path],
+        nodes: Vector[GraphNode],
+        authored: Set[(String, String)],
+        teams: Map[String, Vector[String]]
+    ): Unit = {
+      val family = Family[ResearcherMetrics]("ResearcherMetrics")
+      val metrics = files.flatMap(file => rows(file).map(_.read(family)))
+      val ids = metrics.map(_.researcherId)
+      val researchers = nodes.filter(_.nodeClass.wire == "Researcher").map(_.nodeId).toSet
+      equal(ids.distinct.size, metrics.size, "unique runtime metrics")
+      equal(ids.toSet, researchers, "runtime metric researcher coverage")
+      equal(
+        runManifest.parameters.get("researcherMetricsPolicy"),
+        Some("researcher-graph-analytics-v1"),
+        "runtime metric policy"
+      )
+      val parquetCount = manifests
+        .filter(manifest =>
+          manifest.destination == "S3" &&
+            manifest.artifactUri.startsWith(base + "parquet/researcher-metrics/")
+        )
+        .map(_.recordCount)
+        .sum
+      equal(metrics.size.toLong, parquetCount, "runtime and Parquet metric row counts")
+      val reportedCount = ujson.read(Files.readString(root.resolve("_counters.json"), UTF_8))
+      equal(reportedCount("runtime-metrics"), ujson.Num(metrics.size), "runtime metric counter")
+
+      val worksByResearcher = authored.toVector.groupMap(_._1)(_._2)
+      metrics.foreach { metric =>
+        provenance(metric.provenance, "researcherMetricsPolicy")
+        window(metric.windowStartYear, metric.windowEndYear)
+        val works = worksByResearcher.getOrElse(metric.researcherId, Vector.empty)
+        val coauthorCounts = works.map(work => work -> (teams(work).size - 1))
+        val max = coauthorCounts.map(_._2).maxOption.getOrElse(0)
+        val coauthors = works.flatMap(teams).toSet - metric.researcherId
+        equal(metric.publicationCount, works.size.toLong, s"works for ${metric.researcherId}")
+        equal(
+          metric.distinctCoauthorCount,
+          coauthors.size.toLong,
+          s"degree for ${metric.researcherId}"
+        )
+        equal(
+          metric.maximumCoauthorsOnOnePaper,
+          max.toLong,
+          s"team size for ${metric.researcherId}"
+        )
+        equal(
+          metric.maximumTeamWorkIds,
+          coauthorCounts.collect { case (work, count) if count == max => work }.sorted,
+          s"max-team work IDs for ${metric.researcherId}"
+        )
+      }
+      println(s"Verified ${metrics.size} runtime metric records in ${files.size} shards")
+    }
 
     private def verifyNeptune(expectedRows: Long): Unit = {
       val neptune = manifests.filter(_.destination == "NEPTUNE")
