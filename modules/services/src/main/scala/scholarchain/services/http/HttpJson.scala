@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets.{ISO_8859_1, UTF_8}
 import scala.util.control.NonFatal
 import upickle.core.{ArrVisitor, ObjVisitor, Visitor}
 
-private[http] object HttpJson:
+private[services] object HttpJson:
   private val jsonMediaType =
     """(?i)application/json(?:\s*;\s*charset\s*=\s*(?:UTF-8|"UTF-8"))?""".r
   private val token = """[a-zA-Z0-9._~\-]{1,128}""".r
@@ -68,7 +68,7 @@ private[http] object HttpJson:
       Either.cond(!value.exists(_.isControl), value, ApiError.InvalidRequest)
     catch case NonFatal(_) => Left(ApiError.InvalidRequest)
 
-  private def read(bytes: Array[Byte], maxDepth: Int): Either[ApiError, ujson.Obj] =
+  def read(bytes: Array[Byte], maxDepth: Int): Either[ApiError, ujson.Obj] =
     try
       ujson.transform(decodeUtf8(bytes), new StrictObjectVisitor(maxDepth)) match
         case obj: ujson.Obj => Right(obj)

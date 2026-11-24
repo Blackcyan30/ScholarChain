@@ -1,9 +1,11 @@
 package scholarchain.services.runtime
 
 import java.net.InetSocketAddress
+import java.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
 import scala.util.control.NonFatal
 import scholarchain.services.http.*
-import scholarchain.services.query.{QueryService, QuerySettings}
+import scholarchain.services.query.{QueryService, QuerySessions, QuerySettings}
 import scholarchain.services.read.{
   AuditedQueryExecution,
   GraphReader,
@@ -49,14 +51,17 @@ final class ServiceApplication private[runtime] (
     val dispatcher: ApiDispatcher,
     closeResources: () => Unit
 ) extends AutoCloseable:
-  override def close(): Unit = closeResources()
+  private val closed = new AtomicBoolean()
+  override def close(): Unit = if closed.compareAndSet(false, true) then closeResources()
 
 final class ServiceRuntime private (transport: JdkHttpTransport, application: ServiceApplication)
     extends AutoCloseable:
   def address: InetSocketAddress = transport.address
+  private val closed = new AtomicBoolean()
   override def close(): Unit =
-    try transport.close()
-    finally application.close()
+    if closed.compareAndSet(false, true) then
+      try transport.close()
+      finally application.close()
 
 object ServiceRuntime:
   def start(
@@ -69,8 +74,18 @@ object ServiceRuntime:
       cursorKey: Array[Byte],
       settings: ServiceRuntimeSettings = ServiceRuntimeSettings()
   ): ServiceRuntime =
-    val app = application(execution, store, graph, authorization, operations, cursorKey, settings)
-    try new ServiceRuntime(JdkHttpTransport.start(bind, app.dispatcher, settings.httpWorkers), app)
+    bindApplication(
+      bind,
+      application(execution, store, graph, authorization, operations, cursorKey, settings),
+      settings.httpWorkers
+    )
+
+  private[runtime] def bindApplication(
+      bind: InetSocketAddress,
+      app: ServiceApplication,
+      httpWorkers: Int
+  ): ServiceRuntime =
+    try new ServiceRuntime(JdkHttpTransport.start(bind, app.dispatcher, httpWorkers), app)
     catch
       case NonFatal(error) =>
         app.close()
@@ -107,7 +122,8 @@ object ServiceRuntime:
       graphReads.close()
 
     try
-      val reads = new QueryReadService(archive, queries, readers, settings.readTimeoutMs)
+      val reads =
+        new QueryReadService(archive, queries.artifactState, readers, settings.readTimeoutMs)
       val graphApi = new GraphReadService(
         graph,
         graphReads,
@@ -129,6 +145,44 @@ object ServiceRuntime:
     catch
       case NonFatal(error) =>
         close()
+        throw error
+
+  private[runtime] def evidenceApplication(
+      store: DynamoStore,
+      authorization: Authorization,
+      operations: Operations,
+      settings: ServiceRuntimeSettings,
+      clock: Clock = Clock.systemUTC()
+  ): ServiceApplication =
+    val executor = new ReadExecutor(settings.readWorkers, settings.readQueue, "archive")
+    val sessionCircuit = new DependencyCircuit(3, 30000, clock)
+    val evidenceCircuit = new DependencyCircuit(3, 30000, clock)
+    // The shorter transport probe can observe cooldowns without claiming a traffic permit.
+    val guardedOperations = operations.copy(ready =
+      () =>
+        !sessionCircuit.coolingDown && !evidenceCircuit.coolingDown &&
+          ReadExecutor.dependency(operations.ready()).getOrElse(false)
+    )
+    try
+      val reads = new QueryReadService(
+        new QueryArchive(store, Some(evidenceCircuit)),
+        QuerySessions.readArtifactState(store, sessionCircuit),
+        executor,
+        settings.readTimeoutMs
+      )
+      val dispatcher = new ApiDispatcher(
+        None,
+        Some(reads),
+        None,
+        Some(reads),
+        authorization,
+        guardedOperations,
+        settings.http
+      )
+      new ServiceApplication(dispatcher, () => executor.close())
+    catch
+      case NonFatal(error) =>
+        executor.close()
         throw error
 
   private def componentAccess(

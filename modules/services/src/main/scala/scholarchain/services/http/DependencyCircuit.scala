@@ -17,6 +17,28 @@ private[services] final class DependencyCircuit(failureThreshold: Int, resetMs: 
       case _ => Left(ApiError.Unavailable)
   }
 
+  def coolingDown: Boolean = synchronized {
+    retryAt.exists(clock.instant().isBefore)
+  }
+
+  def protect[A](operation: => Option[Either[ApiError, A]]): Either[ApiError, A] =
+    acquire().flatMap { permit =>
+      operation match
+        case Some(result) =>
+          val failed = result match
+            case Left(ApiError.Timeout | ApiError.DownstreamFailure | ApiError.Unavailable) => true
+            case _                                                                          => false
+          complete(permit, failed)
+          result
+        case None =>
+          abandon(permit)
+          Left(ApiError.Timeout)
+    }
+
+  private def abandon(permit: Long): Unit = synchronized {
+    if permit == generation then probing = false
+  }
+
   def complete(permit: Long, failed: Boolean): Unit = synchronized {
     if permit == generation then
       if failed then

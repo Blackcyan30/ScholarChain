@@ -14,7 +14,7 @@ import java.util.concurrent.{
 }
 import java.util.concurrent.atomic.AtomicInteger
 import scala.util.control.NonFatal
-import scholarchain.services.http.ApiError
+import scholarchain.services.http.{ApiError, DependencyCircuit}
 import software.amazon.awssdk.core.exception.{
   ApiCallAttemptTimeoutException,
   ApiCallTimeoutException
@@ -59,7 +59,29 @@ private[services] final class ReadExecutor(workers: Int, capacity: Int, name: St
       case _                   => ()
     }
 
-private[read] object ReadExecutor:
+private[services] object ReadExecutor:
+  /** Repeating a read or the same conditional write is safe after an ambiguous timeout. */
+  def retryDependency[A](
+      operation: => A,
+      circuit: Option[DependencyCircuit] = None
+  ): Either[ApiError, A] =
+    def attempt: Option[Either[ApiError, A]] =
+      if Thread.currentThread().isInterrupted then None
+      else
+        val result = dependency(operation)
+        Option.unless(circuit.nonEmpty && Thread.currentThread().isInterrupted)(result)
+
+    def retry: Option[Either[ApiError, A]] =
+      val first = attempt
+      first match
+        // A cancelled retry leaves the first dependency outcome in effect.
+        case Some(Left(ApiError.Timeout)) => attempt.orElse(first)
+        case _                            => first
+
+    circuit match
+      case Some(breaker) => breaker.protect(retry)
+      case None          => retry.getOrElse(Left(ApiError.Timeout))
+
   def dependency[A](operation: => A): Either[ApiError, A] =
     try Right(operation)
     catch
