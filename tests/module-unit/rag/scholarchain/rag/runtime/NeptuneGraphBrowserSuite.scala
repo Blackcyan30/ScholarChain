@@ -84,13 +84,53 @@ class NeptuneGraphBrowserSuite extends munit.FunSuite:
     val request = backend.requests.head
     val statement = request.openCypherQuery()
     assert(statement.startsWith("USING QUERY:TIMEOUTMILLISECONDS 625\n"))
-    assert(statement.contains("id(n) = $nodeId AND n.runId = $runId"))
+    assert(statement.contains("id(n) = $nodeId AND coalesce(n.graphRunId, n.runId) = $runId"))
     assert(statement.endsWith("LIMIT 2"))
     assert(!statement.contains(nodeId) && !statement.contains(runId))
     assertEquals(ujson.read(request.parameters()), ujson.Obj("nodeId" -> nodeId, "runId" -> runId))
     val overrides = request.overrideConfiguration().get()
     assertEquals(overrides.apiCallTimeout().get(), Duration.ofMillis(625))
     assertEquals(overrides.apiCallAttemptTimeout().get(), Duration.ofMillis(625))
+  }
+
+  private val enrichedVertices = Vector(
+    (NodeClass.Topic, "topic:openalex:T10001", "T10001", "Graph learning"),
+    (NodeClass.Institution, "institution:openalex:I1000000001", "I1000000001", "Example University")
+  )
+
+  enrichedVertices.foreach { (nodeClass, id, sourceRecordId, name) =>
+    test(s"reads an OpenAlex ${nodeClass.wire} by graph membership and preserves its source run") {
+      val snapshot = "snapshot:openalex:spark-test"
+      val fields = Map(
+        "displayName" -> Document.fromString(name),
+        "sourceType" -> Document.fromString("OPENALEX"),
+        "sourceRecordIds" -> Document.fromString(ujson.write(ujson.Arr(sourceRecordId))),
+        "snapshotId" -> Document.fromString(snapshot),
+        "runId" -> Document.fromString(otherRunId),
+        "policyVersion" -> Document.fromString("normalize-v1"),
+        "graphRunId" -> Document.fromString(runId)
+      )
+      val entry = row(id = id, labels = Vector(nodeClass.wire), fields = fields)
+      val backend = Backend(Document.fromList(Vector(entry).asJava))
+      val expected = GraphNode(
+        id,
+        nodeClass,
+        name,
+        Map.empty,
+        Provenance(
+          SourceType.OpenAlex,
+          Vector(sourceRecordId),
+          Some(snapshot),
+          otherRunId,
+          Some("normalize-v1"),
+          None
+        )
+      )
+      assertEquals(browser(backend).read(tenant, id, deadline), Right(Some(expected)))
+      assertEquals(backend.requests.size, 1)
+      val request = backend.requests.head
+      assertEquals(ujson.read(request.parameters()), ujson.Obj("nodeId" -> id, "runId" -> runId))
+    }
   }
 
   test("rejects an unbound tenant before invoking Neptune") {
@@ -125,13 +165,47 @@ class NeptuneGraphBrowserSuite extends munit.FunSuite:
     )
   }
 
-  test("rejects a row with a different stable id or a different provenance run") {
+  test("rejects a different node id or mismatched legacy run") {
     val returned = Vector(
       row(id = "researcher:sc1:" + "f" * 32),
       row(fields = properties.updated("runId", Document.fromString(otherRunId)))
     )
     returned.foreach { entry =>
       val backend = Backend(Document.fromList(Vector(entry).asJava))
+      assertEquals(
+        browser(backend).read(tenant, nodeId, deadline),
+        Left(GraphNodeReadIssue.InvalidData)
+      )
+    }
+  }
+
+  test("rejects foreign or malformed graph membership even when the source run matches") {
+    val memberships = Vector(
+      Document.fromString(otherRunId),
+      Document.fromString("graph-run"),
+      Document.fromString(""),
+      Document.fromNumber(21),
+      Document.fromList(Vector(Document.fromString(runId)).asJava)
+    )
+    memberships.foreach { membership =>
+      val entry = row(fields = properties.updated("graphRunId", membership))
+      val backend = Backend(Document.fromList(Vector(entry).asJava))
+      assertEquals(
+        browser(backend).read(tenant, nodeId, deadline),
+        Left(GraphNodeReadIssue.InvalidData),
+        membership.toString
+      )
+    }
+  }
+
+  test("rejects malformed provenance and duplicate active rows even with valid membership") {
+    val active = properties.updated("graphRunId", Document.fromString(runId))
+    val returned = Vector(
+      Vector(row(fields = active.updated("runId", Document.fromString("not-a-run")))),
+      Vector(row(fields = active), row(fields = active))
+    )
+    returned.foreach { rows =>
+      val backend = Backend(Document.fromList(rows.asJava))
       assertEquals(
         browser(backend).read(tenant, nodeId, deadline),
         Left(GraphNodeReadIssue.InvalidData)

@@ -50,7 +50,7 @@ final class NeptuneGraphBrowser(
       deadline: Instant
   ): Either[GraphNodeReadIssue, Option[GraphNode]] =
     for
-      runId <- approvedRunsByTenant.get(tenant).toRight(ScopeDenied)
+      graphRunId <- approvedRunsByTenant.get(tenant).toRight(ScopeDenied)
       _ <- Either.cond(
         nodeId != null && nodeId.length <= 256 && validGraphText(nodeId) &&
           StableIds.isNodeId(nodeId) && deadline != null,
@@ -63,7 +63,7 @@ final class NeptuneGraphBrowser(
       bounded = if remaining.compareTo(MaxTimeout) > 0 then MaxTimeout else remaining
       millis = bounded.toMillis
       _ <- Either.cond(millis > 0, (), DeadlineExceeded)
-      result = execute(nodeId, runId, millis).flatMap(decode(_, nodeId, runId))
+      result = execute(nodeId, graphRunId, millis).flatMap(decode(_, nodeId, graphRunId))
       node <-
         if clock.instant().isBefore(start.plus(bounded)) then result
         else Left(DeadlineExceeded)
@@ -71,7 +71,7 @@ final class NeptuneGraphBrowser(
 
   private def execute(
       nodeId: String,
-      runId: String,
+      graphRunId: String,
       millis: Long
   ): Either[GraphNodeReadIssue, Document] =
     val timeout = Duration.ofMillis(millis)
@@ -83,7 +83,7 @@ final class NeptuneGraphBrowser(
     val request = ExecuteOpenCypherQueryRequest
       .builder()
       .openCypherQuery(s"USING QUERY:TIMEOUTMILLISECONDS $millis\n$NodeQuery")
-      .parameters(ujson.write(ujson.Obj("nodeId" -> nodeId, "runId" -> runId)))
+      .parameters(ujson.write(ujson.Obj("nodeId" -> nodeId, "runId" -> graphRunId)))
       .overrideConfiguration(overrides)
       .build()
     try Right(client.executeOpenCypherQuery(request).results())
@@ -97,7 +97,7 @@ private object NeptuneGraphBrowser:
   private val MaxTimeout = Duration.ofSeconds(5)
   private val NodeQuery =
     """MATCH (n)
-      |WHERE id(n) = $nodeId AND n.runId = $runId
+      |WHERE id(n) = $nodeId AND coalesce(n.graphRunId, n.runId) = $runId
       |RETURN id(n) AS nodeId, labels(n) AS nodeClasses, properties(n) AS properties
       |LIMIT 2""".stripMargin
 
@@ -107,6 +107,7 @@ private object NeptuneGraphBrowser:
     "sourceRecordIds",
     "snapshotId",
     "runId",
+    "graphRunId",
     "policyVersion",
     "promptVersion"
   )
@@ -114,17 +115,21 @@ private object NeptuneGraphBrowser:
   private def decode(
       response: Document,
       expectedNodeId: String,
-      expectedRunId: String
+      expectedGraphRunId: String
   ): Either[GraphNodeReadIssue, Option[GraphNode]] =
     try
       val rows = response.asList()
       rows.size() match
         case 0 => Right(None)
-        case 1 => Right(Some(decodeNode(rows.get(0), expectedNodeId, expectedRunId)))
+        case 1 => Right(Some(decodeNode(rows.get(0), expectedNodeId, expectedGraphRunId)))
         case _ => Left(GraphNodeReadIssue.InvalidData)
     catch case NonFatal(_) => Left(GraphNodeReadIssue.InvalidData)
 
-  private def decodeNode(row: Document, expectedNodeId: String, expectedRunId: String): GraphNode =
+  private def decodeNode(
+      row: Document,
+      expectedNodeId: String,
+      expectedGraphRunId: String
+  ): GraphNode =
     val fields = row.asMap()
     val nodeId = fields.get("nodeId").asString()
     val properties = fields.get("properties").asMap().asScala
@@ -134,8 +139,10 @@ private object NeptuneGraphBrowser:
       text
     def string(key: String): String = checkedString(properties(key))
     def optional(key: String): Option[String] = properties.get(key).map(checkedString)
-    val runId = string("runId")
-    require(nodeId == expectedNodeId && runId == expectedRunId)
+    val sourceRunId = string("runId")
+    // Legacy vertices lack a separate export membership property.
+    val graphRunId = optional("graphRunId").getOrElse(sourceRunId)
+    require(nodeId == expectedNodeId && graphRunId == expectedGraphRunId)
 
     val labels = fields.get("nodeClasses").asList()
     require(labels.size() == 1)
@@ -147,7 +154,7 @@ private object NeptuneGraphBrowser:
       SourceType.values.find(_.wire == string("sourceType")).get,
       sourceRecordIds,
       optional("snapshotId"),
-      runId,
+      sourceRunId,
       optional("policyVersion"),
       optional("promptVersion")
     )
