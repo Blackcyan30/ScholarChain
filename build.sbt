@@ -253,10 +253,10 @@ lazy val sparkAnalytics = module("sparkAnalytics", "spark")
 lazy val storage = module("storage", "storage")
   .dependsOn(core)
   .settings(
-    // Storage owns the AWS adapters. The SDK's shaded JSON codec is internal to the SDK;
-    // application JSON continues to use uPickle.
-    libraryDependencies ++= Seq("s3", "neptunedata", "dynamodb", "s3vectors", "bedrockruntime")
-      .map { service =>
+    // Storage owns the AWS adapters, including SQS for the embedding work queue.
+    // The SDK's shaded JSON codec is internal; application JSON continues to use uPickle.
+    libraryDependencies ++=
+      Seq("s3", "neptunedata", "dynamodb", "s3vectors", "bedrockruntime", "sqs").map { service =>
         "software.amazon.awssdk" % service % V.awsSdk
       }
   )
