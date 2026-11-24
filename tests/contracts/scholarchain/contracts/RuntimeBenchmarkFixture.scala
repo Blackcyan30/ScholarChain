@@ -194,7 +194,7 @@ private[contracts] object RuntimeBenchmarkFixture {
     def source: String = s"s3://$textBucket/curated/$label.json"
     def textKey: String = s"reports/$label.txt"
     def stored: StoredObject =
-      StoredObject(body.getBytes(UTF_8).toVector, textHashOf(body), Vector(source))
+      StoredObject(body.getBytes(UTF_8).toVector, textHashOf(body), input.document.sourcePointers)
   }
 
   private def paper(
@@ -240,9 +240,11 @@ private[contracts] object RuntimeBenchmarkFixture {
   val stale = paper("stale", ab21, 0.125f, "Superseded consensus document.", false, staleModel)
   val candidatePapers = Vector(recovery, stale, consensus, geometry)
 
-  final class VectorFixture extends VectorPort with BoundedTextReader {
+  final class VectorFixture(papers: Vector[Paper] = candidatePapers)
+      extends VectorPort
+      with BoundedTextReader {
     private val values = mutable.Map.empty[String, StoredVector]
-    private val documents = candidatePapers.map(paper => paper.textKey -> paper.stored).toMap
+    private val documents = papers.map(paper => paper.textKey -> paper.stored).toMap
     val requests = mutable.ArrayBuffer.empty[(VectorIndex, Int, Map[String, ujson.Value])]
     val textReads = mutable.ArrayBuffer.empty[String]
 

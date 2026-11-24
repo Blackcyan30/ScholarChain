@@ -6,6 +6,12 @@ import scholarchain.contracts.ContractSupport.decoded
 import scholarchain.core.ids.IdHash
 import scholarchain.core.model.*
 import scholarchain.storage.vectors.*
+import software.amazon.awssdk.services.s3vectors.S3VectorsClient
+import software.amazon.awssdk.services.s3vectors.model.{
+  PutVectorsRequest,
+  PutVectorsResponse,
+  TooManyRequestsException
+}
 
 class VectorStorageContractSuite extends munit.FunSuite {
   private val work = decoded[WorkRecord]("WorkRecord")
@@ -109,5 +115,43 @@ class VectorStorageContractSuite extends munit.FunSuite {
     assertEquals(result.unknown.map(_.key).toVector, Vector(Some(input.key)))
     assertEquals(result.unknown.head.attempts, port.submissions.size)
     assertEquals(port.submissions.map(_.map(_.key)).toVector, Vector(Vector(input.key)))
+  }
+
+  test("SDK throttling retries the same vector and preserves uncertainty after exhaustion") {
+    for (throttledCalls <- Vector(1, policy.maxAttempts)) {
+      val submissions = ArrayBuffer.empty[PutVectorsRequest]
+      val sdk = new S3VectorsClient {
+        override def serviceName(): String = "s3vectors"
+        override def close(): Unit = ()
+
+        override def putVectors(request: PutVectorsRequest): PutVectorsResponse = {
+          submissions += request
+          if (submissions.size <= throttledCalls)
+            throw TooManyRequestsException
+              .builder()
+              .statusCode(429)
+              .message("fixture throttle")
+              .build()
+          PutVectorsResponse.builder().build()
+        }
+      }
+      val result = VectorStore(AwsVectorPort(sdk), "test-vector-bucket", policy)
+        .write(index, Vector(input))
+      assertEquals(submissions.size, 2)
+      assertEquals(submissions.toVector.distinct.size, 1)
+      assertEquals(submissions.head.vectors().get(0).key(), input.key)
+      assertEquals(result.attempts, Map(input.key -> 2))
+      assertEquals(result.rejected, Vector.empty)
+      if (throttledCalls < policy.maxAttempts) {
+        assertEquals(result.written, Vector(input.key))
+        assertEquals(result.unknown, Vector.empty)
+      } else {
+        assertEquals(result.written, Vector.empty)
+        assertEquals(
+          result.unknown.map(item => item.key -> item.attempts),
+          Vector(Some(input.key) -> 2)
+        )
+      }
+    }
   }
 }

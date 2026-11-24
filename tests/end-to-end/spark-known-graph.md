@@ -21,7 +21,7 @@ root=$(pwd -P)
 oracle=tests/end-to-end/spark_known_graph.py
 decision_style=dblp
 driver='hadoop/Test/runMain scholarchain.hadoop.graphoutput.LocalBoundedPipeline'
-sbt -Dsbt.task.cpus=1 'set hadoop / Test / run / fork := true' \
+scripts/locked-check.sh 'set hadoop / Test / run / fork := true' \
   "$driver --input $root/tests/end-to-end/spark-known-graph.xml \
    --output-base $fixture/hadoop"
 j09=$(find "$fixture/hadoop" -type d -name J09-graph-candidate-export)
@@ -37,7 +37,7 @@ producer='sparkAnalytics/Test/runMain scholarchain.spark.SparkExportMain'
 args="--master local[2] --j09 $j09 --decisions $fixture/decisions.ndjson"
 args="$args --bucket scholarchain-known-graph --start-year 2000 --end-year 2002"
 args="$args --partitions 2 --code-version p06-t6-known"
-sbt -Dsbt.task.cpus=1 "$producer $args --output-root $fixture/spark \
+scripts/locked-check.sh "$producer $args --output-root $fixture/spark \
   --path-pairs \"$id_d,$id_a;$id_f,$id_a\" --path-max-hops 2 \
   --comparison-start-year 2001 --comparison-end-year 2003 \
   --event-log-dir $fixture/events"
@@ -51,14 +51,23 @@ The path bound should reject the same two-hop query when configured for one hop.
 The public CLI exits nonzero with `path hop limit` and leaves no completed export.
 
 ```bash
-if sbt -Dsbt.task.cpus=1 "$producer $args --output-root $fixture/hop-limit \
+if scripts/locked-check.sh "$producer $args --output-root $fixture/hop-limit \
      --path-pairs $id_d,$id_a --path-max-hops 1" > "$fixture/hop-limit.log" 2>&1
 then
   printf '%s\n' 'Unexpected success with path bound 1' >&2
   exit 1
 fi
-rg -q 'path hop limit' "$fixture/hop-limit.log"
-test -z "$(find "$fixture/hop-limit" -name _SUCCESS 2>/dev/null)"
+if ! rg -q 'path hop limit' "$fixture/hop-limit.log"; then
+  printf '%s\n' 'Missing path hop limit diagnostic' >&2
+  exit 1
+fi
+if [[ -d "$fixture/hop-limit" ]]; then
+  completed=$(find "$fixture/hop-limit" -name _SUCCESS) || exit 1
+  if [[ -n "$completed" ]]; then
+    printf '%s\n' 'Unexpected completed export after path rejection' >&2
+    exit 1
+  fi
+fi
 ```
 
 Replay a completed Spark export of the four-source sample with the independent
@@ -66,7 +75,7 @@ offline loader and physical artifact checks from Group 6A.
 The sample production command is in the [Spark export contract][export].
 
 ```bash
-sbt -Dsbt.task.cpus=1 \
+scripts/locked-check.sh \
   "contractTests/Test/runMain scholarchain.contracts.SparkFixtureReplay $sample_window"
 python3 tests/contracts/python/spark_fixture_physical.py "$sample_window" \
   --classpath "$classpath"
