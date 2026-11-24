@@ -13,8 +13,35 @@ import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.{GetObjectRequest, GetObjectResponse, S3Exception}
 
 class BoundedGraphReadersSuite extends munit.FunSuite:
-  private val run = "run:" + "a" * 32
+  private val snapshot = "snapshot:dblp:2024"
+  private val foreignSnapshot = "snapshot:dblp:2023"
   private val inputRun = "run:" + "b" * 32
+  private val parameters = Map("windowStartYear" -> "2015", "windowEndYear" -> "2020")
+  private val runJob = "S01-temporal-collaboration-export"
+  private val runConfig = hash("bounded replay configuration")
+  private def runId(attempt: Int): String =
+    StableIds.runId(
+      runJob,
+      "fixture",
+      1,
+      runConfig,
+      attempt,
+      Vector(snapshot),
+      Vector(inputRun),
+      parameters
+    )
+  private val run = runId(1)
+  private val runManifest = RunManifest(
+    run,
+    runJob,
+    "fixture",
+    1,
+    runConfig,
+    1,
+    Vector(snapshot),
+    Vector(inputRun),
+    parameters
+  )
   private val alpha = "researcher:sc1:" + "a" * 32
   private val beta = "researcher:sc1:" + "b" * 32
   private val gamma = "researcher:sc1:" + "c" * 32
@@ -22,7 +49,7 @@ class BoundedGraphReadersSuite extends munit.FunSuite:
   private val provenance = Provenance(
     SourceType.ScholarChain,
     Vector(inputRun),
-    Some("snapshot:dblp:2024"),
+    Some(snapshot),
     run,
     Some(scope.metricVersion),
     None
@@ -32,6 +59,7 @@ class BoundedGraphReadersSuite extends munit.FunSuite:
   private val base = s"s3://$bucket/$prefix"
   private val metricFile = "replay/runtime-metrics/part-00000"
   private val manifestFile = "_load-manifests.ndjson"
+  private val runManifestFile = "_run-manifest.json"
   private val indexFile = "_publication-index.ndjson"
 
   private def metric(id: String, breadth: Long): ResearcherMetrics =
@@ -61,7 +89,8 @@ class BoundedGraphReadersSuite extends munit.FunSuite:
       expectedCount: Option[Long] = None,
       alternateUri: Option[String] = None,
       extraIndexedMetric: Boolean = false,
-      otherShards: Vector[(String, String, Vector[String])] = Vector.empty
+      otherShards: Vector[(String, String, Vector[String])] = Vector.empty,
+      runRecord: Option[RunManifest] = None
   ): Map[String, String] =
     val metrics = rows.map(Wire.write(_)).mkString("", "\n", "\n")
     def declare(destination: String, uri: String, contents: String, count: Long): String =
@@ -80,7 +109,8 @@ class BoundedGraphReadersSuite extends munit.FunSuite:
     }
     val manifest = (metricsManifest +: others.map(_._1)).mkString("", "\n", "\n")
     val payloads = Map(manifestFile -> manifest, metricFile -> metrics) ++ others.map(_._2) ++
-      Option.when(extraIndexedMetric)("replay/runtime-metrics/part-00001" -> metrics)
+      Option.when(extraIndexedMetric)("replay/runtime-metrics/part-00001" -> metrics) ++
+      runRecord.map(record => runManifestFile -> (Wire.write(record) + "\n"))
     val index = payloads.toVector
       .sortBy(_._1)
       .map { (name, contents) =>
@@ -187,6 +217,62 @@ class BoundedGraphReadersSuite extends munit.FunSuite:
     assert(load(content.updated(indexFile, content(indexFile) + "\n")).isLeft)
     assert(load(content, Some("sha256:" + "0" * 64)).isLeft)
     assert(load(content.updated(metricFile, content(metricFile) + "\n")).isLeft)
+  }
+
+  test("a verified load receipt cannot relabel the publication's input snapshot") {
+    val content = frozen(Vector(metric(alpha, 2)), runRecord = Some(runManifest))
+    val digest = hash(content(manifestFile))
+    val matching = new S3Fixture(content)
+    assert(
+      BoundedGraphReaders.load(matching, scope, base + manifestFile, digest, Some(snapshot)).isRight
+    )
+    assert(matching.opened.contains(runManifestFile))
+
+    val foreign = new S3Fixture(content)
+    assertEquals(
+      BoundedGraphReaders
+        .load(foreign, scope, base + manifestFile, digest, Some(foreignSnapshot))
+        .swap
+        .toOption,
+      Some(QueryIssue.InvalidData("configured snapshot is not an input of the graph export"))
+    )
+    assert(!foreign.opened.contains(metricFile))
+  }
+
+  test("snapshot proof requires an indexed, stable run manifest for the selected window") {
+    val rows = Vector(metric(alpha, 2))
+    val content = frozen(rows, runRecord = Some(runManifest))
+    val altered = runManifest.copy(inputSnapshotIds = Vector(foreignSnapshot))
+    val rebased = frozen(rows, runRecord = Some(altered))
+    val corrupted = content.updated(runManifestFile, Wire.write(altered) + "\n")
+    val unindexed = frozen(rows) + (runManifestFile -> content(runManifestFile))
+    val digest = hash(content(manifestFile))
+    for broken <- Vector(rebased, corrupted, unindexed) do
+      assert(
+        BoundedGraphReaders
+          .load(new S3Fixture(broken), scope, base + manifestFile, digest, Some(foreignSnapshot))
+          .isLeft
+      )
+
+    val otherRun = frozen(rows, runRecord = Some(runManifest.copy(runId = runId(2), attempt = 2)))
+    assertEquals(
+      BoundedGraphReaders
+        .load(new S3Fixture(otherRun), scope, base + manifestFile, digest, Some(snapshot))
+        .swap
+        .toOption,
+      Some(QueryIssue.InvalidData("graph export run manifest identifies a different run"))
+    )
+
+    val otherWindow = scope.copy(window = YearWindow(2016, 2020))
+    assertEquals(
+      BoundedGraphReaders
+        .load(new S3Fixture(content), otherWindow, base + manifestFile, digest, Some(snapshot))
+        .swap
+        .toOption,
+      Some(
+        QueryIssue.InvalidData("graph export run manifest window differs from the approved view")
+      )
+    )
   }
 
   test("rejects duplicate, wrong-window, wrong-count and extra indexed metric shards") {

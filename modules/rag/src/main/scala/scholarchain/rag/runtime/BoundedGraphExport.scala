@@ -8,7 +8,7 @@ import java.time.Duration
 import java.util.HexFormat
 
 import scholarchain.core.ids.IdHash
-import scholarchain.core.model.LoadManifest
+import scholarchain.core.model.{LoadManifest, RunManifest}
 import scholarchain.core.validation.Validator
 import scholarchain.core.wire.{RecordCodec, Wire}
 import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration
@@ -100,6 +100,25 @@ private[runtime] final class BoundedGraphExport(
     )
     byPath
 
+  def verifySnapshot(snapshotId: String): Unit =
+    val checksum = index.getOrElse(
+      RunManifestFile,
+      throw new InvalidExport("graph export run manifest is not indexed")
+    )
+    val bytes = read(RunManifestFile, MaxRunManifestBytes)
+    check(hash(bytes) == checksum, "graph export run manifest checksum mismatch")
+    val run = decode[RunManifest](ujson.read(text(bytes)))
+    check(run.runId == scope.runId, "graph export run manifest identifies a different run")
+    check(
+      run.inputSnapshotIds.contains(snapshotId),
+      "configured snapshot is not an input of the graph export"
+    )
+    check(
+      run.parameters.get("windowStartYear").contains(scope.window.start.toString) &&
+        run.parameters.get("windowEndYear").contains(scope.window.end.toString),
+      "graph export run manifest window differs from the approved view"
+    )
+
   def records[A](directory: String, destination: String)(
       decodeRow: (ujson.Value, String) => A
   ): Option[Vector[A]] =
@@ -164,6 +183,8 @@ private[runtime] final class BoundedGraphExport(
 
 private[runtime] object BoundedGraphExport:
   private val Manifest = "_load-manifests.ndjson"
+  private val RunManifestFile = "_run-manifest.json"
+  private val MaxRunManifestBytes = 1024 * 1024
   private val MaxIndexEntries = 100000
   private val MaxLineLength = 1024 * 1024
 

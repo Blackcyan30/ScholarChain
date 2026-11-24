@@ -2,7 +2,7 @@ package scholarchain.rag.runtime
 
 import scala.util.control.NonFatal
 
-import scholarchain.core.ids.{IdHash, Normalization}
+import scholarchain.core.ids.{IdHash, Normalization, StableIds}
 import scholarchain.core.model.*
 import scholarchain.storage.neptune.GraphBatch
 import software.amazon.awssdk.core.exception.SdkException
@@ -27,13 +27,20 @@ object BoundedGraphReaders:
       client: S3Client,
       scope: GraphScope,
       manifestUri: String,
-      manifestSha256: String
+      manifestSha256: String,
+      expectedSnapshotId: Option[String] = None
   ): Either[QueryIssue, BoundedGraphReaders] =
     if client == null || scope == null || !scope.valid || manifestUri == null ||
-      manifestSha256 == null || !IdHash.TextHashPattern.matches(manifestSha256)
+      manifestSha256 == null || !IdHash.TextHashPattern.matches(manifestSha256) ||
+      expectedSnapshotId == null || expectedSnapshotId.exists(id =>
+        id == null || !StableIds.isSnapshotId(id)
+      )
     then Left(QueryIssue.InvalidRequest("invalid approved graph export configuration"))
     else
-      try Right(build(new BoundedGraphExport(client, scope, manifestUri, manifestSha256), scope))
+      try
+        val replay = new BoundedGraphExport(client, scope, manifestUri, manifestSha256)
+        expectedSnapshotId.foreach(replay.verifySnapshot)
+        Right(build(replay, scope))
       catch
         case error: InvalidExport                  => Left(QueryIssue.InvalidData(error.getMessage))
         case _: (SdkException | ExportUnavailable) =>
