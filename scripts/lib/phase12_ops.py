@@ -1,17 +1,24 @@
 """Course operations invoked by the checked-in Bash entry points."""
 
 import argparse
+import base64
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
+import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 from urllib.parse import unquote, urlsplit
+from zipfile import BadZipFile, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +30,12 @@ RUN_ID = r"[a-z0-9][a-z0-9-]{0,47}"
 IMAGE_DIGEST = rf"sha256:{HEX_SHA}"
 PLAN_OPERATIONS = ("foundation", "release", "rollback", "nat-off")
 NAT_DELETIONS = {"aws_nat_gateway.private_egress[0]", "aws_eip.nat[0]"}
+HADOOP_SOURCE = "datasets/samples/dblp/dblp-sample.xml"
+HADOOP_SOURCE_KEY = "bounded/dblp/sample/dblp-sample.xml"
+HADOOP_SOURCE_SHA = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
+HADOOP_STAGE = "hadoop-j09-stage"
+HADOOP_STAGE_JAR = "hadoop-0.1.0-SNAPSHOT.jar"
+HADOOP_STAGE_OBJECTS = ("sample", "hadoopJar", "publisher", "ops")
 TERMINAL_EXECUTION_EVENTS = {
     "SUCCEEDED": "ExecutionSucceeded", "FAILED": "ExecutionFailed",
     "ABORTED": "ExecutionAborted", "TIMED_OUT": "ExecutionTimedOut",
@@ -60,11 +73,11 @@ def step(message):
     print(f"==> {message}", flush=True)
 
 
-def command(args, *, timeout=30, live_output=False, env=None, stdin=None):
+def command(args, *, timeout=30, live_output=False, env=None, stdin=None, pass_fds=()):
     try:
         result = subprocess.run(
             args, cwd=ROOT, timeout=timeout, env=env, input=stdin, text=True,
-            capture_output=not live_output, check=False,
+            capture_output=not live_output, check=False, pass_fds=pass_fds,
         )
     except subprocess.TimeoutExpired:
         raise OperationError(f"{args[0]} timed out after {timeout}s") from None
@@ -117,9 +130,13 @@ def usd(value):
     return amount
 
 
+def receipt_text(record):
+    return json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
 def write_receipt(path, record):
     with path.open("x", encoding="utf-8") as output:
-        output.write(json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n")
+        output.write(receipt_text(record))
     step(f"evidence {path}")
 
 
@@ -154,6 +171,7 @@ class Target:
         self.profile = args.profile
         self.account = args.account
         self.environment = args.environment
+        self._aws_pass_fds = ()
         self.env = {
             name: value for name, value in os.environ.items()
             if not name.startswith(("TF_CLI_ARGS", "AWS_ENDPOINT_URL"))
@@ -176,7 +194,7 @@ class Target:
         ]
         if json_output:
             flags += ["--output", "json"]
-        output = command([*flags, *args], env=self.env, timeout=timeout)
+        output = command([*flags, *args], env=self.env, timeout=timeout, pass_fds=self._aws_pass_fds)
         return parse_json(output, "AWS CLI") if json_output else output
 
     def identify(self):
@@ -1244,12 +1262,309 @@ def pipeline(args, target):
         write_receipt(output, evidence)
 
 
+def snapshot_stage_file(source, snapshot, limit):
+    require(source.is_file() and not source.is_symlink(), f"expected a regular staging file: {source}")
+    digest, size = hashlib.sha256(), 0
+    with source.open("rb") as content, snapshot.open("xb") as output:
+        for block in iter(lambda: content.read(1024 * 1024), b""):
+            size += len(block)
+            require(size <= limit, f"staging file exceeds its byte limit: {source}")
+            digest.update(block)
+            output.write(block)
+    require(size > 0, f"empty staging file: {source}")
+    return {"bytes": size, "sha256": digest.hexdigest(),
+            "checksumSHA256": base64.b64encode(digest.digest()).decode("ascii")}
+
+
+def require_hadoop_assembly(path):
+    try:
+        with ZipFile(path) as jar:
+            entries = set(jar.namelist())
+    except BadZipFile:
+        entries = set()
+    require({"scholarchain/hadoop/graphoutput/BoundedDblpGraphPipeline.class",
+             "scala/Predef.class"} <= entries, "expected the bounded Hadoop assembly JAR")
+
+
+def staging_state(create):
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    state = common / "scholarchain-hadoop-staging"
+    token = state / "checkout-id"
+    if create:
+        state.mkdir(mode=0o700, exist_ok=True)
+        if not token.exists():
+            with TemporaryDirectory(dir=state) as tmp:
+                candidate = Path(tmp) / token.name
+                candidate.write_text(secrets.token_hex(32), encoding="ascii")
+                try:
+                    os.link(candidate, token)
+                except FileExistsError:
+                    pass
+    require(token.is_file(), "missing local Hadoop staging state for this checkout")
+    checkout = token.read_text(encoding="ascii")
+    require(re.fullmatch(HEX_SHA, checkout), "invalid local Hadoop staging checkout ID")
+    return state, checkout
+
+
+def build_staging_jar(commit, scratch):
+    # A tracked-file export excludes any ignored stale class, source override or assembly.
+    release = scratch / "release"
+    release.mkdir()
+    archive = scratch / "release.tar"
+    git("archive", "--format=tar", f"--output={archive}", commit)
+    command(["tar", "-xf", str(archive), "-C", str(release)])
+    stage_build = ["bash", str(release / "scripts/locked-check.sh"), "hadoop/clean", "hadoop/assembly"]
+    step(f"assemble Hadoop from reviewed revision {commit}")
+    with subprocess.Popen(stage_build, cwd=release, stdin=subprocess.DEVNULL) as build:
+        try:
+            status = build.wait(timeout=1800)
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+            build.terminate()  # The lock wrapper forwards SIGTERM to sbt.
+            try:
+                build.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                build.kill()
+                build.wait()
+            raise OperationError("queued Hadoop staging assembly was interrupted or timed out") from None
+    require(status == 0, f"queued Hadoop staging assembly failed with exit {status}")
+    return release / "target/jobs" / HADOOP_STAGE_JAR
+
+
+def staging_jar_cache(state, commit, digest):
+    require(isinstance(digest, str) and re.fullmatch(HEX_SHA, digest), "invalid staged Hadoop JAR digest")
+    return state / "builds" / commit / digest / HADOOP_STAGE_JAR
+
+
+def cache_staging_jar(cache, snapshot, digest):
+    cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=cache.parent) as tmp:
+        candidate = Path(tmp) / cache.name
+        shutil.copyfile(snapshot, candidate)
+        try:
+            os.link(candidate, cache)
+        except FileExistsError:
+            require(sha256(cache) == digest, "local Hadoop staging assembly cache is corrupt")
+
+
+def staging_manifest(target, commit, checkout, jar, scratch):
+    bucket_prefix = f"scholarchain-{target.environment}-{target.account}-{REGION}-"
+    artifact_prefix = f"releases/{commit}/jobs/"
+    sources = (
+        (ROOT / HADOOP_SOURCE, bucket_prefix + "raw", HADOOP_SOURCE_KEY, 12587, HADOOP_SOURCE),
+        (jar, bucket_prefix + "artifact", artifact_prefix + jar.name, 134217728, None),
+        *((ROOT / f"scripts/lib/{name}", bucket_prefix + "artifact", artifact_prefix + name,
+           1048576, f"scripts/lib/{name}")
+          for name in ("bounded_hadoop_publication.py", "phase12_ops.py")),
+    )
+    objects, snapshots = [], []
+    for object_id, (source, bucket, key, limit, tracked) in zip(HADOOP_STAGE_OBJECTS, sources):
+        snapshot = scratch / source.name
+        entry = {"objectId": object_id, "bucket": bucket, "key": key,
+                 **snapshot_stage_file(source, snapshot, limit)}
+        if tracked is not None:
+            require(git("hash-object", "--no-filters", "--", str(snapshot)) ==
+                    git("rev-parse", f"{commit}:{tracked}"), f"staging file differs from {commit}: {tracked}")
+        if key == HADOOP_SOURCE_KEY:
+            require(entry["bytes"] == 12587 and entry["sha256"] == HADOOP_SOURCE_SHA,
+                    "staging requires the trusted DBLP sample")
+            # A single-part SSE-S3 upload of this sample has a content MD5 ETag.
+            entry["expectedETag"] = hashlib.md5(snapshot.read_bytes(), usedforsecurity=False).hexdigest()
+        if tracked is None:
+            require_hadoop_assembly(snapshot)
+        objects.append(entry)
+        snapshots.append(snapshot)
+    require(clean_commit() == commit, "reviewed Git revision changed during staging preflight")
+    return {"schemaVersion": 2, "operation": HADOOP_STAGE, "commit": commit, "checkoutId": checkout,
+            "environment": target.environment, "account": target.account, "region": REGION,
+            "profile": target.profile, "bucketPrefix": bucket_prefix, "artifactPrefix": artifact_prefix,
+            "objects": objects}, snapshots
+
+
+def approved_staging(gate, manifest_path, target, commit, checkout):
+    expected = {
+        "APPROVED-STAGING-OPERATION": HADOOP_STAGE,
+        "APPROVED-STAGING-COMMIT": commit,
+        "APPROVED-STAGING-ENVIRONMENT": target.environment,
+        "APPROVED-STAGING-AWS-ACCOUNT": target.account,
+        "APPROVED-STAGING-AWS-PROFILE": target.profile,
+    }
+    fields = gate_fields(gate, *expected, "APPROVED-STAGING-MANIFEST-SHA256",
+                         "APPROVED-STAGING-ATTEMPT-ID", "APPROVED-STAGING-PUT-OBJECTS",
+                         "STAGING-COST-ESTIMATE-USD", "APPROVED-STAGING-LIMIT-USD",
+                         "STAGING-BUDGET-REMAINING-USD")
+    for name, value in expected.items():
+        require(fields[name] == value, f"human gate {name} mismatch")
+    estimate = usd(fields["STAGING-COST-ESTIMATE-USD"])
+    limit = usd(fields["APPROVED-STAGING-LIMIT-USD"])
+    balance = usd(fields["STAGING-BUDGET-REMAINING-USD"])
+    require(0 < estimate <= limit <= balance,
+            "approved staging estimate or limit exceeds the budget")
+    attempt = fields["APPROVED-STAGING-ATTEMPT-ID"]
+    require(re.fullmatch(RUN_ID, attempt), "invalid approved staging attempt ID")
+    scope = fields["APPROVED-STAGING-PUT-OBJECTS"]
+    objects = [] if scope == "none" else scope.split(",")
+    require(objects == [name for name in HADOOP_STAGE_OBJECTS if name in objects],
+            "approved staging PUT object IDs must use manifest order")
+    digest = fields["APPROVED-STAGING-MANIFEST-SHA256"]
+    approved = load_receipt(manifest_path, expected_sha256=digest, label="Hadoop staging manifest")
+    require(approved.get("checkoutId") == checkout, "human gate staging checkout mismatch")
+    return {"manifestSha256": digest, "gate": gate, "estimatedCostUsd": str(estimate),
+            "approvedLimitUsd": str(limit), "budgetRemainingUsd": str(balance),
+            "attemptId": attempt, "approvedPutObjects": objects}, approved
+
+
+def claim_staging_attempt(marker, approval, consumed):
+    try:
+        with marker.open("x", encoding="utf-8") as claimed:
+            claimed.write(receipt_text(approval))
+            claimed.flush()
+            os.fsync(claimed.fileno())
+    except FileExistsError:
+        raise OperationError(consumed) from None
+    parent = os.open(marker.parent, os.O_RDONLY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+@contextmanager
+def staging_activity(path, target):
+    # Open the same inode across linked worktrees. Close it instead of unlocking
+    # explicitly so a running AWS CLI child keeps the lock if its parent exits.
+    with path.open("a", encoding="utf-8") as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise OperationError("staging attempt is still running; wait for it to exit") from None
+        previous = target._aws_pass_fds
+        target._aws_pass_fds = (*previous, lease.fileno())
+        try:
+            yield
+        finally:
+            target._aws_pass_fds = previous
+
+
+def staging_object_args(target, entry):
+    return ("--bucket", entry["bucket"], "--key", entry["key"],
+            "--expected-bucket-owner", target.account)
+
+
+def staging_head(target, entry, *, allow_missing=False):
+    try:
+        response = target.aws("s3api", "head-object", *staging_object_args(target, entry),
+                              "--checksum-mode", "ENABLED")
+    except AwsCommandError as error:
+        if allow_missing and error.code in {"404", "NotFound", "NoSuchKey"}:
+            return None
+        raise
+    etag = re.fullmatch(r'"([a-f0-9]{32})"', response.get("ETag", ""))
+    require(etag is not None and etag[1] == entry.get("expectedETag", etag[1]) and
+            response.get("ChecksumType") == "FULL_OBJECT" and
+            response.get("ChecksumSHA256") == entry["checksumSHA256"] and
+            response.get("ContentLength") == entry["bytes"], f"staging readback mismatch: {entry['key']}")
+    return etag[1]
+
+
+def upload_staging_object(target, entry, snapshot):
+    try:
+        target.aws("s3api", "put-object", *staging_object_args(target, entry), "--body", str(snapshot),
+                   "--if-none-match", "*", "--checksum-algorithm", "SHA256",
+                   "--checksum-sha256", entry["checksumSHA256"], "--server-side-encryption", "AES256")
+    except AwsCommandError as error:
+        if error.code not in {"412", "PreconditionFailed", "409", "ConditionalRequestConflict"}:
+            raise
+        return "EXISTING", staging_head(target, entry)
+    return "CREATED", staging_head(target, entry)
+
+
+def stage_hadoop(args, target):
+    commit = clean_commit()
+    if args.dry_run:
+        require(args.human_gate is None and args.receipt is None, "dry run accepts only a new manifest path")
+        output = new_receipt(args.manifest)
+    else:
+        require(args.human_gate is not None and args.receipt is not None,
+                "staging requires --human-gate and a new --receipt")
+        output = new_receipt(args.receipt)
+    state, checkout = staging_state(args.dry_run)
+    with TemporaryDirectory(prefix="scholarchain-hadoop-stage-") as scratch:
+        scratch = Path(scratch)
+        if args.dry_run:
+            jar = build_staging_jar(commit, scratch)
+            manifest, snapshots = staging_manifest(target, commit, checkout, jar, scratch)
+            digest = manifest["objects"][1]["sha256"]
+            cache_staging_jar(staging_jar_cache(state, commit, digest), snapshots[1], digest)
+            write_receipt(output, manifest)
+            step(f"staging manifest SHA-256 {sha256(output)}")
+            return
+        approval, approved = approved_staging(args.human_gate, args.manifest, target, commit, checkout)
+        attempt_id = approval["attemptId"]
+        upload_claim = state / f"attempt-{attempt_id}.json"
+        resume_claim = state / f"resume-{attempt_id}.json"
+        puts_allowed = approval["approvedPutObjects"]
+        if args.resume:
+            marker = resume_claim
+            consumed = "staging resume approval already consumed; obtain fresh approval"
+            if puts_allowed:
+                started = load_receipt(upload_claim, label="staging upload claim")
+                require(started == approval, "staging resume does not match the started upload approval")
+        else:
+            require(puts_allowed, "read-only staging approval permits only --resume")
+            marker = upload_claim
+            consumed = "staging upload approval already consumed; use --resume"
+        require(not marker.exists(), consumed)
+        jar = staging_jar_cache(state, commit, approved["objects"][1]["sha256"])
+        manifest, snapshots = staging_manifest(target, commit, checkout, jar, scratch)
+        require(hashlib.sha256(receipt_text(manifest).encode("utf-8")).hexdigest() ==
+                approval["manifestSha256"], "local staging inputs differ from the approved manifest")
+        entries = manifest["objects"]
+        evidence = {**manifest, **approval, "status": "INCOMPLETE", "objects": [],
+                    "mode": "RESUME" if args.resume else "UPLOAD", "putAttempts": 0}
+        target.env.update(AWS_IGNORE_CONFIGURED_ENDPOINT_URLS="true", AWS_CLI_AUTO_PROMPT="off")
+        activity = state / f"active-{attempt_id}.lock"
+        with staging_activity(activity, target), output.open("x", encoding="utf-8") as receipt:
+            try:
+                claim_staging_attempt(marker, approval, consumed)
+                target.identify()
+                for bucket in dict.fromkeys(entry["bucket"] for entry in entries):
+                    head = target.aws("s3api", "head-bucket", "--bucket", bucket,
+                                      "--expected-bucket-owner", target.account)
+                    require(head.get("BucketRegion") == REGION, f"unexpected bucket region for {bucket}")
+                prior = [staging_head(target, entry, allow_missing=True) for entry in entries]
+                missing = [entry["objectId"] for entry, etag in zip(entries, prior) if etag is None]
+                if not args.resume:
+                    require(set(missing) <= set(puts_allowed),
+                            "missing staging objects exceed the approved PUT scope")
+                step("reconcile Hadoop staging read-only" if args.resume else "stage approved Hadoop inputs")
+                for entry, snapshot, etag in zip(entries, snapshots, prior):
+                    disposition = "EXISTING"
+                    if etag is None and not args.resume:
+                        evidence["pendingObject"] = {"bucket": entry["bucket"], "key": entry["key"]}
+                        evidence["putAttempts"] += 1
+                        disposition, etag = upload_staging_object(target, entry, snapshot)
+                        del evidence["pendingObject"]
+                    if etag is None:
+                        evidence["objects"].append({**entry, "disposition": "MISSING"})
+                        continue
+                    evidence["objects"].append({**entry, "eTag": etag, "disposition": disposition})
+                    if entry["key"] == HADOOP_SOURCE_KEY:
+                        evidence["sourceETag"] = etag
+                require(not args.resume or not missing,
+                        "staging incomplete; missing PUTs require fresh approval")
+                evidence["status"] = "VERIFIED"
+            finally:
+                receipt.write(receipt_text(evidence))
+                step(f"evidence {output}")
+
+
 def parser(action):
     descriptions = {
         "plan": "Save a visible Terraform plan and immutable review receipt.",
         "deploy": "Apply the approved saved plan and verify the landed release.",
         "smoke": "Check liveness and readiness at the approved origin.",
         "pipeline": "Submit one run to the approved bounded Step Functions workflow.",
+        "stage": "Preview or stage the four pinned Hadoop objects for one reviewed release.",
     }
     result = argparse.ArgumentParser(description=descriptions[action])
     result.add_argument("--environment", choices=["course"], required=True, help="explicit course target")
@@ -1281,6 +1596,7 @@ def parser(action):
     if action == "deploy":
         result.add_argument("--question")
     if action == "pipeline":
+        result.epilog = "Use bash scripts/run-bounded-pipeline.sh --stage --help to prepare Hadoop inputs."
         result.add_argument("--state-machine-arn", required=True)
         result.add_argument("--run-id", required=True)
         result.add_argument("--plan", type=Path, required=True)
@@ -1288,6 +1604,16 @@ def parser(action):
         result.add_argument("--resume", action="store_true", help="read an existing run without starting it")
         result.add_argument("--wait-seconds", type=int,
                             help="poll and verify budget in seconds (legacy 1800, Hadoop J09 3900)")
+    if action == "stage":
+        result.prog = "bash scripts/run-bounded-pipeline.sh --stage"
+        mode = result.add_mutually_exclusive_group(required=True)
+        mode.add_argument("--dry-run", action="store_true",
+                          help="assemble from reviewed Git revision and write a local manifest")
+        mode.add_argument("--upload", action="store_true", help="stage the approved manifest once")
+        mode.add_argument("--resume", action="store_true", help="reconcile the approved objects without uploads")
+        result.add_argument("--manifest", type=Path, required=True, help="new for dry run, approved for upload")
+        result.add_argument("--human-gate", help="phase human-gate.md on local main for upload or resume")
+        result.add_argument("--receipt", type=Path, help="new receipt path for upload or resume")
     return result
 
 
@@ -1297,7 +1623,7 @@ def main(action, argv):
         if action == "smoke":
             step("smoke passed " + json.dumps(smoke(args), sort_keys=True))
         else:
-            operations = {"plan": plan, "deploy": deploy, "pipeline": pipeline}
+            operations = {"plan": plan, "deploy": deploy, "pipeline": pipeline, "stage": stage_hadoop}
             operations[action](args, Target(args))
     except (OperationError, OSError, KeyError, TypeError, ValueError) as error:
         reason = str(error) if isinstance(error, OperationError) else "invalid response or artifact"
