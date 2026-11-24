@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "state": "DRAFT",
+  "region": "us-east-2",
+  "experiment_id": "d-query-load",
+  "operation": "query_load",
+  "estimated_cost_usd": "0.75",
+  "execution": {
+    "commit_sha": null,
+    "run_id": null,
+    "input_manifest_sha256": null,
+    "configuration_sha256": null,
+    "started_at_utc": null,
+    "ended_at_utc": null,
+    "account": null,
+    "deployed_revision": null,
+    "approved_cost_usd": null,
+    "approval_reference": null
+  },
+  "input_registry": {
+    "path": "datasets/dataset-manifest.yaml",
+    "sha256": "312e95960de8755b50a11f5c357c36f7bd6a6ee8598ecfeeaac0911f7d5189a7"
+  },
+  "dataset_requirements": {
+    "serving_graph_run_id": null,
+    "query_cohort_manifest_sha256": null,
+    "reuse_fixed_case_mix_across_levels": true
+  },
+  "configuration": {
+    "protocol": "synchronous query POST",
+    "retrieval_mode": "fused",
+    "load_levels": [
+      {
+        "concurrent_clients": 1,
+        "max_post_requests": 100
+      },
+      {
+        "concurrent_clients": 10,
+        "max_post_requests": 100
+      },
+      {
+        "concurrent_clients": 50,
+        "max_post_requests": 200
+      },
+      {
+        "concurrent_clients": 100,
+        "max_post_requests": 200
+      }
+    ],
+    "distinct_idempotency_key_per_intent": true,
+    "retry_requests": false
+  },
+  "limits": {
+    "elapsed_seconds": 2700,
+    "max_request_elapsed_ms": 20000,
+    "max_post_requests": 600,
+    "max_query_tasks": 2,
+    "total_window_runtime_tasks": 4
+  },
+  "prerequisites": [
+    "reviewed deployed image and per-role limits",
+    "tested archive-before-retirement for the signed window",
+    "synchronized UTC timestamps and recorded metric sampling interval",
+    "exact query cohort and serving slice pinned before load",
+    "deployed load tracing and reviewed query-role scaling policy"
+  ],
+  "evidence": {
+    "raw_path_template": "experiments/phase15-course/raw/<run-id>/",
+    "grading_archive_receipt": null,
+    "required": {
+      "run.json": [
+        "release and deployed revision",
+        "run ID",
+        "region",
+        "dataset pins",
+        "resolved configuration and limits",
+        "UTC start and end",
+        "terminal outcome"
+      ],
+      "requests.jsonl": [
+        "client concurrency",
+        "actual overlap",
+        "monotonic duration",
+        "HTTP status",
+        "completed and pending responses",
+        "timeouts",
+        "typed errors",
+        "UTC start and end"
+      ],
+      "service-metrics.jsonl": [
+        "ECS desired and running tasks",
+        "CPU",
+        "memory",
+        "Neptune latency",
+        "DynamoDB throttles",
+        "vector-query latency",
+        "LLM latency"
+      ],
+      "cost.json": [
+        "estimate",
+        "metered usage",
+        "observed charges when available",
+        "shared and retained allocation",
+        "outstanding resources"
+      ]
+    },
+    "derived_metrics": [
+      "p50",
+      "p95",
+      "p99",
+      "throughput",
+      "error rate",
+      "sample counts",
+      "pending rate"
+    ]
+  },
+  "results": null
+}

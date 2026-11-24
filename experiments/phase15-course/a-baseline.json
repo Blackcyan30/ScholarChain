@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "state": "DRAFT",
+  "region": "us-east-2",
+  "experiment_id": "a-baseline",
+  "operation": "hadoop_spark_baseline",
+  "estimated_cost_usd": "1.50",
+  "execution": {
+    "commit_sha": null,
+    "run_id": null,
+    "input_manifest_sha256": null,
+    "configuration_sha256": null,
+    "started_at_utc": null,
+    "ended_at_utc": null,
+    "account": null,
+    "deployed_revision": null,
+    "approved_cost_usd": null,
+    "approval_reference": null
+  },
+  "input_registry": {
+    "path": "datasets/dataset-manifest.yaml",
+    "sha256": "312e95960de8755b50a11f5c357c36f7bd6a6ee8598ecfeeaac0911f7d5189a7"
+  },
+  "dataset_requirements": {
+    "source_snapshot": "snapshot:dblp:2026-11-01",
+    "same_immutable_subset_as": "integrated",
+    "minimum_dblp_works": 100000,
+    "maximum_dblp_works": 100000
+  },
+  "configuration": {
+    "emr_release": "emr-spark-8.2.0",
+    "fixed_minimum_capacity": true,
+    "stages": [
+      "Hadoop",
+      "Spark"
+    ],
+    "identical_partitions_per_replayed_configuration": true
+  },
+  "limits": {
+    "elapsed_seconds": 10800,
+    "emr_seconds": 10800,
+    "preferred_instance_type": "m6g.xlarge",
+    "fallback_instance_type": "m5.xlarge",
+    "on_demand_primary_nodes": 1,
+    "on_demand_core_nodes": 1,
+    "simultaneous_clusters": 1,
+    "spot_task_nodes": 0,
+    "spot_task_node_hours": 0
+  },
+  "prerequisites": [
+    "approved ordered cloud subset with work count, bytes, versions and SHA-256",
+    "reviewed larger Hadoop producer and Spark J09 staging bounds",
+    "release-specific EMR instance orderability and measured storage and compute limits",
+    "sequential Hadoop and Spark, retaining all stage IDs and failed attempt receipts",
+    "same measured input, configuration and outcome when reusing an integrated trace"
+  ],
+  "evidence": {
+    "raw_path_template": "experiments/phase15-course/raw/<run-id>/",
+    "grading_archive_receipt": null,
+    "required": {
+      "run.json": [
+        "release and deployed revision",
+        "run ID",
+        "region",
+        "dataset pins",
+        "resolved configuration and limits",
+        "UTC start and end",
+        "terminal outcome"
+      ],
+      "stage-counters.jsonl": [
+        "input records",
+        "output records",
+        "task counts",
+        "duration",
+        "failures"
+      ],
+      "spark-events.jsonl": [
+        "shuffle read and write bytes",
+        "task attempts",
+        "stage duration",
+        "failed attempts"
+      ],
+      "capacity.jsonl": [
+        "observed and expected fixed capacity",
+        "pending work",
+        "UTC timestamps"
+      ],
+      "cost.json": [
+        "estimate",
+        "metered usage",
+        "observed charges when available",
+        "shared and retained allocation",
+        "outstanding resources"
+      ]
+    }
+  },
+  "results": null
+}
