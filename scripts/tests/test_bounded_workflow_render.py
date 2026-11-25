@@ -227,6 +227,7 @@ locals {
   }
   data_deletion_protection = false
   pipeline_four_stage = false
+  neptune_loader_csv_prefix = null
   emr_pipeline_work_prefix = "pipeline-work"
   emr_spark_proof_arn = "arn:aws:s3:::fixture-graph/pipeline-work/*/spark/*"
 """ + "\n".join((protection, key_rules, policy)) + "\n}"
