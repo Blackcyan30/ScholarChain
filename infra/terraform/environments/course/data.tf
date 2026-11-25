@@ -162,7 +162,15 @@ resource "aws_s3_bucket_policy" "lake_tls" {
         Principal = "*"
         Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
         Resource  = arns
-    } if length(arns) > 0])
+        } if length(arns) > 0], [for prefix in [local.neptune_loader_csv_prefix] : {
+        # The loader resolves this prefix asynchronously. Freeze every key in it
+        # after the approved Spark publication already exists.
+        Sid       = "FreezeApprovedNeptuneCsv"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ReplicateObject", "s3:ReplicateDelete"]
+        Resource  = "${each.value.arn}/${prefix}*"
+    } if each.key == "graph" && prefix != null])
   })
 
   depends_on = [aws_s3_bucket_public_access_block.lake, aws_s3_bucket_versioning.lake]
