@@ -44,8 +44,9 @@ final class S3NeptuneArtifactVerifier(client: S3Client, exportUri: String, index
   )
   private val rootUri = s"s3://$bucket/$keyRoot"
 
-  override def verify(manifest: LoadManifest): VerifiedArtifact =
-    val sourceUri = s"$rootUri/$CsvFolder"
+  private val sourceUri = s"$rootUri/$CsvFolder"
+
+  private def verifySource(manifest: LoadManifest): Unit =
     require(
       Validation.errors(manifest).isEmpty && manifest.destination == "NEPTUNE" &&
         manifest.artifactUri == sourceUri && manifest.sourcePointers.contains(
@@ -53,6 +54,25 @@ final class S3NeptuneArtifactVerifier(client: S3Client, exportUri: String, index
         ),
       "manifest is outside the dedicated Neptune export prefix"
     )
+
+  override def verify(manifest: LoadManifest): VerifiedArtifact =
+    verifySource(manifest)
+    verifyExport(None) { published =>
+      require(published == manifest, "Neptune manifest differs from the approved publication")
+    }._2
+
+  private[neptune] def verifyApproved(
+      runId: String,
+      loadManifestsHash: String
+  ): (LoadManifest, VerifiedArtifact) =
+    verifyExport(Some(loadManifestsHash)) { published =>
+      require(published.runId == runId, "Neptune manifest differs from the approved run")
+      require(published.recordCount > 0, "the approved Neptune export is empty")
+    }
+
+  private def verifyExport(
+      loadManifestsHash: Option[String]
+  )(checkManifest: LoadManifest => Unit): (LoadManifest, VerifiedArtifact) =
     val budget = new ReadBudget
     require(
       utf8(budget.read("_SUCCESS")) == s"$indexHash\n",
@@ -68,13 +88,16 @@ final class S3NeptuneArtifactVerifier(client: S3Client, exportUri: String, index
       index.getOrElse(path, throw IllegalArgumentException("missing published artifact"))
 
     val manifestPath = "_load-manifests.ndjson"
-    val listed = utf8(budget.checked(manifestPath, published(manifestPath))).linesIterator
+    val manifestDigest = published(manifestPath)
+    require(loadManifestsHash.forall(_ == manifestDigest), "load manifest approval hash mismatch")
+    val listed = utf8(budget.checked(manifestPath, manifestDigest)).linesIterator
       .map(line => decoded[LoadManifest](ujson.read(line)))
       .toVector
-    require(
-      listed.filter(_.destination == "NEPTUNE") == Vector(manifest),
-      "Neptune manifest differs from the approved publication"
-    )
+    val neptune = listed.filter(_.destination == "NEPTUNE")
+    require(neptune.size == 1, "publication must contain one Neptune manifest")
+    val manifest = neptune.head
+    verifySource(manifest)
+    checkManifest(manifest)
     require(published(CsvIndex) == manifest.contentHash, "CSV index hash mismatch")
     val csvs = uniqueDigests(
       indexedLines(budget.checked(CsvIndex, manifest.contentHash)).map { row =>
@@ -89,14 +112,17 @@ final class S3NeptuneArtifactVerifier(client: S3Client, exportUri: String, index
 
     val before = inventory()
     require(before.keySet == csvs.keySet, "S3 contains an unverified or missing CSV file")
-    csvs.foreach { (path, digest) =>
-      budget.checked(path, digest, Some(before(path)))
-    }
     val graph = verifiedGraph(listed, index, budget, manifest)
+    val rows = NeptuneCsv.Verification(graph)
+    csvs.foreach { (path, digest) =>
+      val contents = utf8(budget.checked(path, digest, Some(before(path))))
+      rows.verifyShard(contents, vertex = path.startsWith(s"${CsvFolder}vertices-"))
+    }
+    rows.requireComplete()
     def confirmCurrent(): Unit =
       require(inventory() == before, "Neptune source changed during verification")
     confirmCurrent()
-    VerifiedArtifact(
+    manifest -> VerifiedArtifact(
       sourceUri,
       manifest.contentHash,
       manifest.recordCount,

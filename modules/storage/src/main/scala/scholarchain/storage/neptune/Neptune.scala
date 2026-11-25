@@ -17,6 +17,7 @@ import scholarchain.core.validation.Validation
 import software.amazon.awssdk.services.neptunedata.NeptunedataClient
 import software.amazon.awssdk.services.neptunedata.model.{
   ExecuteOpenCypherQueryRequest,
+  Mode,
   StartLoaderJobRequest
 }
 import software.amazon.awssdk.services.s3.S3Client
@@ -129,7 +130,8 @@ final class NeptuneAdapter(client: NeptunedataClient):
 
   private[neptune] def submitVerified(
       manifest: LoadManifest,
-      config: LoaderConfig
+      config: LoaderConfig,
+      mode: Mode
   ): java.util.Map[String, String] =
     require(
       Validation.errors(manifest).isEmpty && manifest.destination == "NEPTUNE",
@@ -141,6 +143,7 @@ final class NeptuneAdapter(client: NeptunedataClient):
       .format("csv")
       .s3BucketRegion(config.region)
       .iamRoleArn(config.roleArn)
+      .mode(mode)
       .failOnError(true)
       .userProvidedEdgeIds(true)
       .build()
@@ -193,17 +196,20 @@ object LoadCoordinator:
       publicationIndexHash: String,
       ledger: SubmissionLedger
   ): LoadCoordinator =
+    LoadCoordinator(
+      sparkLoader(neptune),
+      S3NeptuneArtifactVerifier(s3, exportUri, publicationIndexHash),
+      ledger
+    )
+
+  private[neptune] def sparkLoader(neptune: NeptunedataClient): NeptuneAdapter =
     require(neptune != null, "missing Neptune client")
     val configuration = neptune.serviceClientConfiguration().overrideConfiguration()
     require(
       configuration.retryStrategy().toScala.exists(_.maxAttempts() == 1),
       "Neptune loader client must be configured for exactly one SDK attempt"
     )
-    LoadCoordinator(
-      NeptuneAdapter(neptune),
-      S3NeptuneArtifactVerifier(s3, exportUri, publicationIndexHash),
-      ledger
-    )
+    NeptuneAdapter(neptune)
 
 /** Explicit verifier injection is also available for isolated fixture loaders. */
 final class LoadCoordinator(
@@ -218,9 +224,21 @@ final class LoadCoordinator(
     )
     val actual = verifier.verify(manifest)
     require(
+      actual.graph == expected,
+      "artifact does not match manifest and graph"
+    )
+    submitVerified(manifest, actual, config)
+
+  private[neptune] def submitVerified(
+      manifest: LoadManifest,
+      actual: VerifiedArtifact,
+      config: LoaderConfig,
+      mode: Mode = Mode.AUTO
+  ): SubmitOutcome =
+    require(
       actual.uri == manifest.artifactUri && actual.contentHash == manifest.contentHash &&
-        actual.recordCount == manifest.recordCount && actual.graph == expected &&
-        actual.recordCount == expected.nodes.size.toLong + expected.edges.size.toLong,
+        actual.recordCount == manifest.recordCount &&
+        actual.recordCount == actual.graph.nodes.size.toLong + actual.graph.edges.size.toLong,
       "artifact does not match manifest and graph"
     )
     val source = actual.source
@@ -244,7 +262,7 @@ final class LoadCoordinator(
             catch case NonFatal(release) if release ne failure => failure.addSuppressed(release)
             throw failure
         try
-          val result = adapter.submitVerified(manifest, config).asScala.toMap
+          val result = adapter.submitVerified(manifest, config, mode).asScala.toMap
           val validId = result
             .get("loadId")
             .exists(id =>

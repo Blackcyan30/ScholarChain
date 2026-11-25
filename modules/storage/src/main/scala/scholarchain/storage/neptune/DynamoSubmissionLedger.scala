@@ -57,6 +57,14 @@ final class DynamoSubmissionLedger(store: DynamoStore) extends SubmissionLedger:
   override def submitted(manifest: LoadManifest, response: Map[String, String]): Unit =
     settle(success(manifest, response), None)
 
+  private[neptune] def submittedLoadId(manifest: LoadManifest): String =
+    val (record, _) = load(validatedKey(manifest))
+    require(
+      record.manifest == manifest && record.state == State.Submitted,
+      "Neptune load ID is absent from the submission ledger"
+    )
+    record.loadId.get
+
   private def success(manifest: LoadManifest, response: Map[String, String]): Submission =
     val loadId = Option(response).flatMap(_.get("loadId")).filter(validLoadId)
     require(loadId.nonEmpty, "a valid Neptune load ID is required")

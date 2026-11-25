@@ -7,8 +7,8 @@ import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
 
 import munit.FunSuite
-import scholarchain.core.model.{GraphNode, LoadManifest}
-import scholarchain.core.wire.Wire
+import scholarchain.core.model.{GraphEdge, GraphNode, LoadManifest, NodeClass, Provenance}
+import scholarchain.core.wire.{StrictJson, Wire}
 import scholarchain.storage.dynamodb.{DynamoPort, DynamoStore, StoredItem, TableKey}
 import scholarchain.storage.s3.StoredObject
 import software.amazon.awssdk.auth.credentials.{AwsBasicCredentials, StaticCredentialsProvider}
@@ -66,6 +66,22 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
     Vector.empty,
     Vector.empty
   )
+  private val edge = Wire
+    .readValidated[GraphEdge](
+      Files.readString(Path.of("tests/contracts/resources/wire/GraphEdge.v1.json"))
+    )
+    .toOption
+    .get
+  private val graphWithEdge = graph.copy(
+    nodes = graph.nodes :+ GraphNode(
+      edge.toId,
+      NodeClass.Work,
+      "Example, \"quoted\"\nTitle",
+      Map("graphRunId" -> node.provenance.runId),
+      edge.provenance
+    ),
+    edges = Vector(edge)
+  )
 
   private def hash(bytes: Array[Byte]): String = StoredObject.contentHash(bytes)
   private def ndjson(rows: String*): Array[Byte] = rows.mkString("", "\n", "\n").getBytes(UTF_8)
@@ -82,18 +98,36 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
       )
       .build()
 
-  private final class LostLoaderReply extends SdkHttpClient:
+  private final class LoaderTransport(loseFirstStartReply: Boolean = true) extends SdkHttpClient:
     var accepted = 0
+    var statusReads = 0
+    var lastStart: ujson.Value = ujson.Obj()
+    var statusReply = loaderStatus()
+    var failNextStatus = false
+    var duringStatus: () => Unit = () => ()
 
     override def close(): Unit = ()
     override def prepareRequest(request: HttpExecuteRequest): ExecutableHttpRequest =
       new ExecutableHttpRequest:
         override def abort(): Unit = ()
         override def call(): HttpExecuteResponse =
-          assertEquals(request.httpRequest().encodedPath(), "/loader")
-          accepted += 1
-          if accepted == 1 then throw IOException("accepted load, response lost")
-          val json = """{"status":"200 OK","payload":{"loadId":"repeated-load"}}"""
+          val json = request.httpRequest().encodedPath() match
+            case "/loader" =>
+              accepted += 1
+              val body = request.contentStreamProvider().get().newStream()
+              try lastStart = ujson.read(new String(body.readAllBytes(), UTF_8))
+              finally body.close()
+              if loseFirstStartReply && accepted == 1 then
+                throw IOException("accepted load, response lost")
+              """{"status":"200 OK","payload":{"loadId":"test-load"}}"""
+            case "/loader/test-load" =>
+              statusReads += 1
+              duringStatus()
+              if failNextStatus then
+                failNextStatus = false
+                throw IOException("loader status temporarily unavailable")
+              ujson.write(statusReply)
+            case unexpected => fail(s"unexpected Neptune request path $unexpected")
           HttpExecuteResponse
             .builder()
             .response(
@@ -119,19 +153,104 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
       .overrideConfiguration(retries(maxAttempts))
       .build()
 
-  private final class Fixture:
-    private val csv = NeptuneCsv.encode(graph)
-    private val csvPayload = Vector(vertices -> csv.vertices.toArray, edges -> csv.edges.toArray)
+  private def loaderStatus(status: String = "LOAD_COMPLETED", source: String = s"$uri/$csvDir") =
+    ujson.Obj(
+      "status" -> "200 OK",
+      "payload" -> ujson.Obj(
+        "overallStatus" -> ujson.Obj(
+          "fullUri" -> source,
+          "status" -> status,
+          "totalRecords" -> 4,
+          "totalDuplicates" -> 0,
+          "parsingErrors" -> 0,
+          "datatypeMismatchErrors" -> 0,
+          "insertErrors" -> 0
+        )
+      )
+    )
+
+  private def encodedFiles(batch: GraphBatch): Vector[(String, Array[Byte])] =
+    val csv = NeptuneCsv.encode(batch)
+    Vector(vertices -> csv.vertices.toArray, edges -> csv.edges.toArray)
+
+  private def changeFile(
+      path: String
+  )(change: String => String)(batch: GraphBatch): Vector[(String, Array[Byte])] =
+    encodedFiles(batch).map { (key, bytes) =>
+      if key == path then key -> change(new String(bytes, UTF_8)).getBytes(UTF_8)
+      else key -> bytes
+    }
+
+  private def sparkFields(p: Provenance): Vector[(String, String)] = Vector(
+    "policyVersion" -> p.policyVersion.getOrElse(""),
+    "promptVersion" -> p.promptVersion.getOrElse(""),
+    "runId" -> p.runId,
+    "snapshotId" -> p.snapshotId.getOrElse(""),
+    "sourceRecordIds" -> StrictJson.write(p.sourceRecordIds),
+    "sourceType" -> p.sourceType.wire
+  )
+
+  private def csvText(fields: Vector[(String, String)]): String =
+    val header = fields.map(_._1).mkString(",")
+    val row = fields.map((_, value) => "\"" + value.replace("\"", "\"\"") + "\"").mkString(",")
+    s"$header\n$row\n"
+
+  private def sparkVertexFiles(batch: GraphBatch): Vector[(String, Array[Byte])] =
+    val selected = batch.nodes.head
+    val ids = Vector(
+      "~id" -> selected.nodeId,
+      "~label" -> selected.nodeClass.wire,
+      "displayName:String(single)" -> selected.label
+    )
+    val fields = sparkFields(selected.provenance) ++
+      Vector(
+        "identityStatus" -> "",
+        "year" -> "",
+        "graphRunId" -> selected.properties("graphRunId")
+      )
+    val text = csvText(ids ++ fields.map((key, value) => s"$key:String(single)" -> value))
+    changeFile(vertices)(_ => text)(batch)
+
+  private def sparkEdgeFiles(batch: GraphBatch): Vector[(String, Array[Byte])] =
+    val selected = batch.edges.head
+    val ids = Vector(
+      "~id" -> selected.edgeId,
+      "~from" -> selected.fromId,
+      "~to" -> selected.toId,
+      "~label" -> selected.edgeType.wire
+    )
+    val fields = sparkFields(selected.provenance).map((key, value) => s"$key:String" -> value) ++
+      Vector(
+        "coauthorEdgeId:String" -> "",
+        "firstCollaborationYear:Int" -> "",
+        "influenceWeight:String" -> "",
+        "jointPublicationCount:Long" -> "",
+        "lastCollaborationYear:Int" -> "",
+        "matchConfidence:String" -> "",
+        "mentionId:String" -> "",
+        "position:String" -> selected.properties("position"),
+        "windowEndYear:Int" -> "",
+        "windowStartYear:Int" -> ""
+      )
+    changeFile(edges)(_ => csvText(ids ++ fields))(batch)
+
+  private final class Fixture(
+      batch: GraphBatch = graph,
+      csvFiles: GraphBatch => Vector[(String, Array[Byte])] = encodedFiles
+  ):
+    private val csvPayload = csvFiles(batch)
     private val indexedCsv = ndjson(csvPayload.map { (key, bytes) =>
       ujson.write(ujson.Obj("artifactUri" -> s"$uri/$key", "contentHash" -> hash(bytes)))
     }*)
-    private val typedPayload = ndjson(Wire.write(graph.nodes.head))
+    private val typedRows = batch.nodes.map(Wire.write(_)) ++ batch.edges.map(Wire.write(_)) ++
+      batch.coauthors.map(Wire.write(_)) ++ batch.works.map(Wire.write(_))
+    private val typedPayload = ndjson(typedRows*)
     val manifest = LoadManifest(
       node.provenance.runId,
       "NEPTUNE",
       s"$uri/$csvDir",
       hash(indexedCsv),
-      1L,
+      batch.nodes.size.toLong + batch.edges.size,
       Vector(s"$uri/$csvIndex"),
       node.provenance
     )
@@ -139,6 +258,7 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
       destination = "S3",
       artifactUri = s"$uri/$typedPart",
       contentHash = hash(typedPayload),
+      recordCount = typedRows.size.toLong,
       sourcePointers = Vector(node.provenance.runId)
     )
     private val published = csvPayload ++ Vector(
@@ -150,6 +270,12 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
       ujson.write(ujson.Obj("path" -> key, "sha256" -> hash(bytes).stripPrefix("sha256:")))
     }*)
     val publicationHash = hash(index)
+    val approval = SparkNeptuneLoadApproval(
+      manifest.runId,
+      uri,
+      publicationHash,
+      hash(published.toMap.apply("_load-manifests.ndjson"))
+    )
     var objects = (published ++ Vector(
       "_publication-index.ndjson" -> index,
       "_SUCCESS" -> s"$publicationHash\n".getBytes(UTF_8)
@@ -236,10 +362,17 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
     def runWith(client: NeptunedataClient, m: LoadManifest = manifest): SubmitOutcome =
       LoadCoordinator
         .forSparkExport(client, s3, uri, publicationHash, DynamoSubmissionLedger(DynamoStore(port)))
-        .submit(m, graph, LoaderConfig("test-role", "us-east-2"))
+        .submit(m, batch, LoaderConfig("test-role", "us-east-2"))
+
+    def advance(
+        client: NeptunedataClient,
+        pins: SparkNeptuneLoadApproval = approval
+    ): SparkNeptuneLoadResult =
+      SparkNeptuneLoad(client, s3, DynamoStore(port), LoaderConfig("test-role", "us-east-2"))
+        .advance(pins)
 
     def extraCsv(): Unit =
-      objects += s"$root/${csvDir}extra.csv" -> csv.vertices.toArray
+      objects += s"$root/${csvDir}extra.csv" -> objects(s"$root/$vertices")
 
     def mutate(key: String): Unit = objects += s"$root/$key" -> "other data".getBytes(UTF_8)
 
@@ -302,7 +435,7 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
 
   test("a retry-enabled SDK sender is refused before acquiring the durable claim") {
     val f = new Fixture
-    val transport = new LostLoaderReply
+    val transport = new LoaderTransport
     val client = transport.client(2)
     try
       val result = scala.util.Try(f.runWith(client))
@@ -314,11 +447,196 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
 
   test("lost Neptune response with the one-attempt client is permanently uncertain") {
     val f = new Fixture
-    val transport = new LostLoaderReply
+    val transport = new LoaderTransport
     val client = transport.client(1)
     try
       assertEquals(f.runWith(client), SubmitOutcome.Unknown)
       assertEquals(f.runWith(client), SubmitOutcome.Unknown)
       assertEquals(transport.accepted, 1)
+    finally client.close()
+  }
+
+  test("the pinned facade starts once and polls only the durable load ID after a new invocation") {
+    import SparkNeptuneLoadResult.*
+    val f = new Fixture
+    val transport = new LoaderTransport(loseFirstStartReply = false)
+    val client = transport.client(1)
+    try
+      transport.statusReply = loaderStatus("LOAD_IN_PROGRESS")
+      assertEquals(f.advance(client), Pending("test-load", "LOAD_IN_PROGRESS"))
+      assertEquals(transport.lastStart("source").str, s"$uri/$csvDir")
+      assertEquals(transport.lastStart("mode").str, "NEW")
+      assertEquals(transport.lastStart("region").str, "us-east-2")
+      transport.failNextStatus = true
+      assert(scala.util.Try(f.advance(client)).isFailure)
+      transport.statusReply = loaderStatus()
+      val expected =
+        Verified("test-load", s"$uri/$csvDir", 1L, NeptuneLoadCounters(4L, 0L, 0L, 0L, 0L))
+      assertEquals(f.advance(client), expected)
+      assertEquals(transport.accepted, 1)
+      assertEquals(transport.statusReads, 3)
+    finally client.close()
+  }
+
+  test("the facade refuses substituted publication pins, typed bytes and additional CSVs") {
+    val transport = new LoaderTransport
+    val client = transport.client(1)
+    try
+      val f = new Fixture
+      val otherHash = hash("another publication".getBytes(UTF_8))
+      val changedIndex = f.approval.copy(publicationIndexHash = otherHash)
+      val changedManifests = f.approval.copy(loadManifestsHash = otherHash)
+      val otherRun = "run:" + "0" * 32
+      intercept[IllegalArgumentException](f.advance(client, changedIndex))
+      intercept[IllegalArgumentException](f.advance(client, changedManifests))
+      intercept[IllegalArgumentException](f.advance(client, f.approval.copy(runId = otherRun)))
+      val typed = new Fixture
+      typed.mutate(typedPart)
+      intercept[IllegalArgumentException](typed.advance(client))
+      f.extraCsv()
+      intercept[IllegalArgumentException](f.advance(client))
+      assertEquals(f.claims + typed.claims, 0)
+      assertEquals(transport.accepted, 0)
+      assertEquals(transport.statusReads, 0)
+    finally client.close()
+  }
+
+  test("the facade holds ambiguous POST outcomes without a second submit or status call") {
+    import SparkNeptuneLoadResult.*
+    val f = new Fixture
+    val transport = new LoaderTransport
+    val client = transport.client(1)
+    try
+      assertEquals(f.advance(client), Held(SubmitOutcome.Unknown))
+      assertEquals(f.advance(client), Held(SubmitOutcome.Unknown))
+      assertEquals(transport.accepted, 1)
+      assertEquals(transport.statusReads, 0)
+    finally client.close()
+  }
+
+  test("a sealed CSV for a different researcher refuses the facade before submission") {
+    val f = new Fixture(
+      csvFiles =
+        changeFile(vertices)(_.replace(node.nodeId, "researcher:orcid:0000-0001-5109-3700"))
+    )
+    val transport = new LoaderTransport(loseFirstStartReply = false)
+    val client = transport.client(1)
+    try
+      intercept[IllegalArgumentException](f.advance(client))
+      assertEquals(f.claims, 0)
+      assertEquals(transport.accepted, 0)
+    finally client.close()
+  }
+
+  test("sealed CSV edge endpoints, labels, properties and provenance agree with typed records") {
+    val transport = new LoaderTransport(loseFirstStartReply = false)
+    val client = transport.client(1)
+    try
+      val mismatches = Vector(
+        edge.toId -> edge.fromId,
+        "AUTHORED" -> "RESOLVES_TO",
+        "\"0\"" -> "\"999\"",
+        "graph-v1" -> "unknown-policy"
+      )
+      for (expected, changed) <- mismatches do
+        val f = new Fixture(graphWithEdge, changeFile(edges)(_.replace(expected, changed)))
+        val failure = intercept[IllegalArgumentException](f.advance(client))
+        assert(failure.getMessage.contains("Neptune CSV row differs from its typed graph row"))
+        assertEquals(f.claims, 0)
+      assertEquals(transport.accepted, 0)
+    finally client.close()
+  }
+
+  test("a fixed Spark CSV refuses an omitted populated vertex property before claiming") {
+    val f = new Fixture(csvFiles = sparkVertexFiles)
+    val transport = new LoaderTransport(loseFirstStartReply = false)
+    val client = transport.client(1)
+    try
+      intercept[IllegalArgumentException](f.advance(client))
+      assertEquals(f.claims, 0)
+      assertEquals(transport.accepted, 0)
+    finally client.close()
+  }
+
+  test("a fixed Spark CSV refuses an omitted populated edge property before claiming") {
+    val changed = edge.copy(properties = edge.properties.updated("unpublished", "populated"))
+    val f = new Fixture(graphWithEdge.copy(edges = Vector(changed)), sparkEdgeFiles)
+    val transport = new LoaderTransport(loseFirstStartReply = false)
+    val client = transport.client(1)
+    try
+      intercept[IllegalArgumentException](f.advance(client))
+      assertEquals(f.claims, 0)
+      assertEquals(transport.accepted, 0)
+    finally client.close()
+  }
+
+  test("fixed Spark CSV headers can carry all populated vertex and edge properties") {
+    val own = graph.nodes.head
+    val completeVertex = graph.copy(nodes = Vector(own.copy(properties = own.properties - "orcid")))
+    assertEquals(new Fixture(completeVertex, sparkVertexFiles).run(), SubmitOutcome.Submitted)
+    assertEquals(new Fixture(graphWithEdge, sparkEdgeFiles).run(), SubmitOutcome.Submitted)
+  }
+
+  test("verification accepts reordered shards and quoted multiline values and refuses repeats") {
+    def shardFiles(replaceLast: Boolean)(batch: GraphBatch): Vector[(String, Array[Byte])] =
+      val original = encodedFiles(batch).toMap
+      val text = new String(original(vertices), UTF_8)
+      val headerEnd = text.indexOf('\n') + 1
+      val second = text.indexOf(s"\n\"${edge.toId}\"") + 1
+      assert(second > headerEnd)
+      val header = text.take(headerEnd)
+      val firstRow = text.substring(headerEnd, second)
+      val lastRow = if replaceLast then firstRow else text.substring(second)
+      Vector(
+        vertices -> (header + lastRow).getBytes(UTF_8),
+        s"${csvDir}vertices-part-00001.csv" -> (header + firstRow).getBytes(UTF_8),
+        edges -> original(edges)
+      )
+
+    val accepted = new Fixture(graphWithEdge, shardFiles(false))
+    assertEquals(accepted.run(), SubmitOutcome.Submitted)
+    val doubled = new Fixture(graphWithEdge, shardFiles(true))
+    val failure = intercept[IllegalArgumentException](doubled.run())
+    assert(failure.getMessage.contains("Neptune CSV identifier is unknown or repeated"))
+    assertEquals(doubled.claims, 0)
+    assertEquals(doubled.startRequests.size, 0)
+  }
+
+  test("terminal readback refuses failure, errors, missing rows and a different source") {
+    import SparkNeptuneLoadResult.*
+    val f = new Fixture
+    val transport = new LoaderTransport(loseFirstStartReply = false)
+    val client = transport.client(1)
+    try
+      transport.statusReply = loaderStatus("LOAD_FAILED")
+      assertEquals(f.advance(client), Rejected("test-load", "LOAD_FAILED", None))
+      transport.statusReply = loaderStatus()
+      transport.statusReply("payload")("overallStatus")("parsingErrors") = ujson.Num(1)
+      assertEquals(
+        f.advance(client),
+        Rejected("test-load", "LOAD_COMPLETED", Some(NeptuneLoadCounters(4L, 0L, 1L, 0L, 0L)))
+      )
+      transport.statusReply = loaderStatus()
+      transport.statusReply("payload")("overallStatus")("totalRecords") = ujson.Num(0)
+      assertEquals(
+        f.advance(client),
+        Rejected("test-load", "LOAD_COMPLETED", Some(NeptuneLoadCounters(0L, 0L, 0L, 0L, 0L)))
+      )
+      transport.statusReply = loaderStatus(source = s"$uri/replay/")
+      intercept[IllegalArgumentException](f.advance(client))
+      assertEquals(transport.accepted, 1)
+    finally client.close()
+  }
+
+  test("an extra CSV appearing during the load invalidates terminal readback") {
+    val f = new Fixture
+    val transport = new LoaderTransport(loseFirstStartReply = false)
+    val client = transport.client(1)
+    try
+      transport.duringStatus = () => f.extraCsv()
+      intercept[IllegalArgumentException](f.advance(client))
+      intercept[IllegalArgumentException](f.advance(client))
+      assertEquals(transport.accepted, 1)
+      assertEquals(transport.statusReads, 1)
     finally client.close()
   }
