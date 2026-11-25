@@ -68,6 +68,73 @@ This pass covered local rendered fixtures.
 The newer checkout did not run provider validation or the parked watcher.
 [Captured test footer][output].
 
+## Private loader release rehearsal
+
+The same clean detached checkout ran the operations suite at
+`93d65e356433f72db3b71d5dfc8e921afeae7d90`.
+One of its 184 cases failed and three were skipped.
+The existing source-extraction fixture lacked `neptune_loader_csv_prefix`, an input
+used by the newly extended bucket policy.
+The reviewed fix supplied `null` for the disabled loader in the fixture and
+preserved its assertions.
+The fix changes the test fixture only. [Fixture repair and checks][loader-fixture].
+
+The failed operations case is separate from the package and runtime rehearsal at
+`93d65e3`.
+That exact revision passed packaging, packaged loopback smoke, the real-sample
+known-answer replay and the private loader replay against local stand-ins.
+Find `offline-runtime-rehearsal/` under the full revision in
+`~/dev/ScholarChain-release/scripts/target/evidence/`.
+Its verified manifest SHA-256 is
+`b5e15e82814c381ae463c577b976fc3cfd578c4ac172164f37e0abbe95df921b`.
+
+After the fixture repair, the clean checkout at
+`aa55c88193b8de271f954d2b0bd72648c16c6473` passed the same provider-free operations
+command with 181 passes, three skips and zero failures.
+The retained log is `target/release-aa55c88-provider-free-ops.txt` in Track 1.
+The final unittest lines are preserved here.
+
+```text
+Ran 184 tests in 79.771s
+
+OK (skipped=3)
+```
+
+The fixture owner's shared Scala check recorded 1,486 passes and three ignored.
+A repeat shared check of the final source finished at 19:30:08 CST on November 24
+with 1,486 passes, three ignored and zero failures.
+The terminal log is `target/c14-final-shared-check.txt` in Track 1.
+
+On `aa55c88`, the clean checkout also verified four packaged JARs and built a local
+`linux/arm64` image, whose registry manifest digest remained `null`.
+The packaged loopback smoke returned and retrieved
+`evidence:062a161a574f8576fedd8979974e6129`.
+The real DBLP sample replay returned and retrieved all eight citations for the
+researchers tied at seven distinct coauthors.
+The private loader replay verified 334 rows with one simulated submission and
+ten status reads against local stand-ins.
+The [portable result][final-receipt] records selected values and links each runtime
+receipt to the archive by checksum.
+
+The final local archive contains eight artifacts, including the check summary,
+package manifest and all three runtime receipts.
+It contains no deployed dashboard exports.
+Run the following from `~/dev/ScholarChain-release` to verify the archive.
+
+```sh
+release_sha=aa55c88193b8de271f954d2b0bd72648c16c6473
+final_archive="scripts/target/evidence/$release_sha/offline-final-rehearsal"
+final_digest=4d4911819e9670bb08d647c3d07c8b6dca8924c38071f7fe1af0b01748ba9fee
+bash scripts/archive-evidence.sh verify --archive "$final_archive" \
+  --expect-sha256 "$final_digest"
+```
+
+The full backend-free Terraform provider check above is for `d0fb346` only.
+Provider-backed validation of the newer source, a signed private launch, automatic
+retirement and managed AWS proof remain open.
+The checkout was restored to `bc1dec4` for the [offline demo][demo] after preserving
+the `aa55c88` archive.
+
 ## Dashboard capture and automatic retirement
 
 The signed dashboard export tool was reviewed and committed at
@@ -125,6 +192,10 @@ Managed experiment execution requires separate approval and a deployed run trace
 [output]: output-offline-release-rehearsal.txt
 [camera]: ../inbox/20261124T225146Z-infra-engineer-P13-DASHBOARD-CAPTURE-R1.md
 [p12]: ../phase-12/runtime-retirement-c14-checkpoint.md
+[loader-fixture]:
+ ../inbox/20261125T011904Z-infra-engineer-P14-NEPTUNE-PRIVATE-TASK-FIXTURE.md
+[final-receipt]: offline-final-release-receipt.json
+[demo]: ../../../reports/demo-run-sheet.md
 [experiments]: ../../../experiments/phase15-course/README.md
 [experiments-report]:
  ../inbox/20261124T233355Z-experiment-engineer-P13-P15-OFFLINE-EXPERIMENTS-R2.md

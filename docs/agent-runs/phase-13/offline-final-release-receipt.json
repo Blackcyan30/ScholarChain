@@ -1,0 +1,61 @@
+{
+  "release": "aa55c88193b8de271f954d2b0bd72648c16c6473",
+  "scope": "Selected values from the clean checkout and local stand-ins",
+  "operations": {
+    "cases": 184,
+    "passed": 181,
+    "skipped": 3,
+    "failed": 0,
+    "elapsedSeconds": 79.771
+  },
+  "sharedCheck": {
+    "passed": 1486,
+    "ignored": 3,
+    "failed": 0,
+    "elapsedSeconds": 322,
+    "endedAt": "2026-11-24T19:30:08-06:00"
+  },
+  "package": {
+    "sha256": "74eb4e220770732127c727d195ef0f174cee9326ff555a488f296e45819b19c7",
+    "serviceJar": "1b2f41f10d4e07b7378e2897aeb03496ca6c2a80f871f10a4a23aa2f47a7a0c8",
+    "verifiedJars": 4,
+    "platform": "linux/arm64",
+    "config": "sha256:8af43f501ab25916c698ced570f0139d5b76377280a922534b55ae6976ccdd31",
+    "registryManifestDigest": null
+  },
+  "smoke": {
+    "artifact": "local-smoke-receipt.json",
+    "sha256": "013ad02f60ec97323d66d6669e0748a027f2ddbbae96621010a280b49338fc06",
+    "evidenceId": "evidence:062a161a574f8576fedd8979974e6129",
+    "mode": "offline-local-stand-ins",
+    "status": "succeeded"
+  },
+  "knownAnswer": {
+    "artifact": "local-known-answer.json",
+    "sha256": "4db8bf928f6ca74bc45c68c275792e5260e73e6d2148a42744641b2629e88750",
+    "queryId": "query:b51757f270b8abe1929c799a692c1361",
+    "runId": "run:f3b4907d754a7b0c69d015d4c9e3ec8f",
+    "snapshotId": "snapshot:dblp:sample",
+    "distinctCoauthors": 7,
+    "verifiedCitations": 8,
+    "exampleEvidenceId": "evidence:e39e43140eb7f023774a9d27756a60ac"
+  },
+  "privateLoader": {
+    "artifact": "local-neptune-fixture.json",
+    "sha256": "68438a3fdbb3ad3de61338d314b57a3b34f5b743ae86fdd4164a55ce369dad1b",
+    "simulatedStarts": 1,
+    "statusReads": 10,
+    "invalidAcknowledgements": 4,
+    "rejectedBeforeStart": 8,
+    "rejectedStatusReads": 7,
+    "approvedRows": 334,
+    "outcome": "verified"
+  },
+  "archive": {
+    "runId": "offline-final-rehearsal",
+    "sha256": "4d4911819e9670bb08d647c3d07c8b6dca8924c38071f7fe1af0b01748ba9fee",
+    "artifacts": 8,
+    "dashboards": [],
+    "outcome": "succeeded"
+  }
+}
