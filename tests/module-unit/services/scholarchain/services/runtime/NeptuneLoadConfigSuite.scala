@@ -1,0 +1,110 @@
+package scholarchain.services.runtime
+
+import scholarchain.storage.dynamodb.Table
+
+class NeptuneLoadConfigSuite extends munit.FunSuite:
+  private val account = "123456789012"
+  private val cluster = "cluster-ABCDEFGHIJ"
+  private val run = "a" * 32
+  private val load = "SCHOLARCHAIN_NEPTUNE_LOAD_CONFIG"
+  private val fixture = "SCHOLARCHAIN_NEPTUNE_LOAD_FIXTURE_ENDPOINT"
+  private val region = "us-east-2"
+
+  private def document: ujson.Obj = ujson.Obj(
+    "version" -> 1,
+    "accountId" -> account,
+    "clusterResourceId" -> cluster,
+    "writerEndpoint" -> "course.cluster-example.us-east-2.neptune.amazonaws.com",
+    "bulkRoleArn" -> s"arn:aws:iam::$account:role/course-graph-load",
+    "dynamoTables" -> ujson.Obj.from(
+      Table.values.map(table => table.toString -> ujson.Str(s"test-$table"))
+    ),
+    "runId" -> s"run:$run",
+    "exportUri" -> s"s3://course-graph/pipeline-work/window-run/spark/run_id=$run/window=2000-2024",
+    "publicationIndexHash" -> s"sha256:${"a" * 64}",
+    "loadManifestsHash" -> s"sha256:${"b" * 64}"
+  )
+
+  private def environment(config: ujson.Obj = document): Map[String, String] =
+    Map("AWS_REGION" -> region, load -> ujson.write(config))
+
+  private def replace(field: String, value: ujson.Value): Map[String, String] =
+    val config = document
+    config(field) = value
+    environment(config)
+
+  test(
+    "one-shot loader derives the account, cluster and table scope from pinned deployment configuration"
+  ) {
+    val config = NeptuneLoadConfig.read(environment()).get
+    assertEquals(config.approval.runId, s"run:$run")
+    assertEquals(config.ledgerPrefix, s"neptune:$account:$region:$cluster:")
+    assertEquals(
+      config.writerEndpoint.toString,
+      "https://course.cluster-example.us-east-2.neptune.amazonaws.com:8182"
+    )
+    assertEquals(
+      config.tables(Table.ArtifactRegistry),
+      s"arn:aws:dynamodb:$region:$account:table/test-ArtifactRegistry"
+    )
+    assert(config.fixtureEndpoint.isEmpty)
+  }
+
+  test(
+    "the runner rejects cross-account and cross-publication configuration before creating clients"
+  ) {
+    val invalid = Vector(
+      replace("runId", ujson.Str(s"run:${"c" * 32}")),
+      replace("bulkRoleArn", ujson.Str("arn:aws:iam::987654321098:role/course-graph-load")),
+      replace("clusterResourceId", ujson.Str("cluster-short")),
+      replace(
+        "exportUri",
+        ujson.Str(s"s3://course-graph/pipeline-work/%2e%2e/run_id=$run/window=2000-2024")
+      ),
+      replace(
+        "writerEndpoint",
+        ujson.Str("course.cluster-ro-example.us-east-2.neptune.amazonaws.com")
+      ),
+      environment().updated("AWS_REGION", "us-east-1")
+    )
+    invalid.foreach { env =>
+      assertEquals(
+        NeptuneLoadCommand.run(true, env).document,
+        ujson.Obj("schemaVersion" -> 1, "outcome" -> "invalid-config")
+      )
+    }
+  }
+
+  test("malformed, unexpected and duplicate fields cannot select a loader target") {
+    val good = ujson.write(document)
+    val invalid = Vector(
+      replace("version", ujson.Str("1")),
+      replace("unapproved", ujson.Num(1)),
+      environment().updated(load, "{\"version\":2," + good.drop(1)),
+      environment().updated(
+        load,
+        good.replace("\"QuerySession\":", "\"ArtifactRegistry\":\"wrong-table\",\"QuerySession\":")
+      ),
+      environment().updated(load, " " * 8193),
+      environment() - load
+    )
+    invalid.foreach(env => assert(NeptuneLoadConfig.read(env).isEmpty))
+    assertEquals(NeptuneLoadCommand.run(false, environment()).exitCode, 1)
+  }
+
+  test("only an explicit local loopback can select the packaged fixture transport") {
+    val local = environment().updated(fixture, "http://127.0.0.1:12345")
+    assertEquals(
+      NeptuneLoadConfig.read(local).flatMap(_.fixtureEndpoint).map(_.toString),
+      Some("http://127.0.0.1:12345")
+    )
+    assert(
+      NeptuneLoadConfig
+        .read(local.updated("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "present"))
+        .isEmpty
+    )
+    Vector("http://192.0.2.10:12345", "http://127.0.0.1:12345/path", "http://127.0.0.1:99999")
+      .foreach { endpoint =>
+        assert(NeptuneLoadConfig.read(environment().updated(fixture, endpoint)).isEmpty)
+      }
+  }

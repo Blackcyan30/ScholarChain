@@ -9,6 +9,13 @@ object Main:
   configureTransportLogging()
 
   def main(args: Array[String]): Unit =
+    if args.headOption.contains("neptune-load") then
+      val result = NeptuneLoadCommand.run(args.length == 1, sys.env)
+      println(ujson.write(result.document))
+      if result.exitCode != 0 then System.exit(result.exitCode)
+    else startService()
+
+  private def startService(): Unit =
     ServiceConfig.read(sys.env).flatMap(ProductionRuntime.start) match
       case Left(issue) =>
         System.err.println(issue.message)

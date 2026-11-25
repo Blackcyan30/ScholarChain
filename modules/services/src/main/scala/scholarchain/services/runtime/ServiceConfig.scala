@@ -206,7 +206,7 @@ private[runtime] object ServiceConfig:
     try Right(decode)
     catch case NonFatal(_) => Left(issue)
 
-  private def decodeTables(value: ujson.Value): Map[Table, String] =
+  private[runtime] def decodeTables(value: ujson.Value): Map[Table, String] =
     val dynamo = value.obj
     require(dynamo.keySet == Table.values.map(_.toString).toSet)
     val tables = Table.values.map(table => table -> dynamo(table.toString).str).toMap
