@@ -104,9 +104,22 @@ Seven bounded Phase 15 drafts and their validator are committed at
 `87eb0993ac530910a3a1f5b65154730b4c0ab4f4`.
 The author reported nine validator regression tests passed.
 The drafts contain plans and empty observations.
-The separate Stage A dispatcher draft remains under review.
-Managed experiment execution requires separate approval.
-[Drafts and validator][experiments], [validator evidence][experiments-report].
+The reviewed Stage A dispatcher is at `b192ac198c240e0b4de6139e2f2a0be49e9acf64`.
+It supports one separately signed baseline Hadoop or Spark stage.
+In the clean detached checkout at that revision, the local operations suite ran 177
+cases with 174 passes and three skips, using provider-free fixtures.
+Its retained log is `target/release-b192ac1-provider-free-ops.txt`.
+The final unittest lines are preserved here.
+
+```text
+Ran 177 tests in 69.521s
+
+OK (skipped=3)
+```
+
+Managed experiment execution requires separate approval and a deployed run trace.
+[Drafts and validator][experiments], [validator evidence][experiments-report],
+[Stage A dispatch tests][dispatch-report].
 
 [prompt]: prompt.md
 [output]: output-offline-release-rehearsal.txt
@@ -115,3 +128,5 @@ Managed experiment execution requires separate approval.
 [experiments]: ../../../experiments/phase15-course/README.md
 [experiments-report]:
  ../inbox/20261124T233355Z-experiment-engineer-P13-P15-OFFLINE-EXPERIMENTS-R2.md
+[dispatch-report]:
+ ../inbox/20261124T235307Z-infra-engineer-P13-EXPERIMENT-DISPATCH-R3-addendum.md

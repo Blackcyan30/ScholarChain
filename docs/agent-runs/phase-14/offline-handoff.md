@@ -113,6 +113,18 @@ The deployed query against the sample export remains unverified.
 [Local test result][known-answer-result], [reproduction][known-answer-repro],
 [assertion rerun][known-answer-r2].
 
+The reviewed reusable Neptune loader facade is at
+`bc1dec428de55db659b88cafbcedfbf2fcad7f95`.
+It checked the four actual Spark v4 CSVs against 334 typed graph rows and 107
+coauthor supports.
+Local stand-ins observed one simulated start and a verified receipt on repeated calls.
+The regression tests rejected substituted rows and CSVs missing populated properties.
+The final shared check finished at 18:24:33 CST with 1,482 passes, three ignored and
+zero failures.
+The private loader runner, queue invocation and native AWS proof remain open.
+[Loader design][loader-api], [initial replay][loader-report],
+[negative tests and repeat receipt][loader-r2], [shared check][loader-check].
+
 1. Use the reviewed clean release revision and source-controlled scripts.
    Approve the account, region, remaining budget, release commit, exact saved plan
    checksum, and reviewed changes before an apply.
@@ -420,6 +432,12 @@ An offline package test and public prices cannot close them.
  ../inbox/20261124T232450Z-test-engineer-P14-KNOWN-ANSWER-LOCAL-reproduction.md
 [known-answer-r2]:
  ../inbox/20261124T233813Z-test-engineer-P14-KNOWN-ANSWER-LOCAL-R2-addendum.md
+[loader-api]: ../inbox/20261125T000023Z-storage-engineer-P14-NEPTUNE-BINDING-api.md
+[loader-report]: ../inbox/20261125T000023Z-storage-engineer-P14-NEPTUNE-BINDING.md
+[loader-r2]:
+ ../inbox/20261125T002137Z-storage-engineer-P14-NEPTUNE-BINDING-R2-addendum.md
+[loader-check]:
+ ../inbox/20261125T002444Z-storage-engineer-P14-NEPTUNE-BINDING-R2-check-addendum.md
 [release-rehearsal]: ../phase-13/offline-release-rehearsal.md
 [p12-c14]: ../phase-12/runtime-retirement-c14-checkpoint.md
 [retirement]: ../inbox/20261124T223823Z-infra-engineer-P11-COURSE-RETIREMENT-api.md

@@ -143,9 +143,13 @@ Read the latest C14 decisions above, check the worktree and preserve existing dr
   A wrong SSM version makes the watcher exit before it can resume after recovery.
   No live release or retirement has been rehearsed. [Review finding][p13-c14].
 - Seven offline experiment plans are committed at `87eb099` without observations.
-  Continue the separate offline dispatcher repair and review.
+  The reviewed Stage A dispatcher is at `b192ac1`.
+  Its clean local operations run passed 174 tests with three skipped. [Proof][p13-c14].
 - The Phase 14 known-answer test is committed at `3636b43`.
   The packaged roles retrieved all eight citations from the local sample export.
+  The Neptune loader facade at `bc1dec4` verified the four CSVs with local stand-ins.
+  The shared check finished at 18:24:33 CST with 1,482 passes and three ignored.
+  The private loader runner and queue invocation remain open.
   Profile confirmation and the deployed sample are still open. [Handoff][p14-c14].
 
 Review and run `scripts/locked-check.sh check` before committing each passing task.
