@@ -148,9 +148,12 @@ Read the latest C14 decisions above, check the worktree and preserve existing dr
 - The Phase 14 known-answer test is committed at `3636b43`.
   The packaged roles retrieved all eight citations from the local sample export.
   The Neptune loader facade at `bc1dec4` verified the four CSVs with local stand-ins.
-  The shared check finished at 18:24:33 CST with 1,482 passes and three ignored.
-  The private loader runner and queue invocation remain open.
-  Profile confirmation and the deployed sample are still open. [Handoff][p14-c14].
+  The private loader command at `e9ed015` passed local package tests with 334 rows.
+  The private task binding at `93d65e3` passed provider-free Terraform fixtures.
+  The runner's shared check at 19:04:21 CST had 1,486 passes and three ignored.
+  The clean `bc1dec4` package, loopback smoke and archive remain the local fallback.
+  The paid sample needs a signed private launcher, a tested drain and retirement
+  path, and provider and account setup checks. [Handoff][p14-c14].
 
 Review and run `scripts/locked-check.sh check` before committing each passing task.
 

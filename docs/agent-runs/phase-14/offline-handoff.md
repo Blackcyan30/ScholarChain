@@ -28,6 +28,18 @@ No account call, deployment, cleanup, or spending is authorized by this document
    Confirm the versioned Bedrock model IDs in the release configuration.
    Use the same Titan ID on the worker and retrieval path.
    [Runtime inputs][runtime].
+5. Set `owner` to a nonsecret team or project label and `expiration_date` to a
+   valid UTC date in `YYYY-MM-DD` format.
+   Terraform requires both values in the course configuration. [Inputs][foundation].
+6. For a public smoke test, approve `enable_public_ingress=true` with the narrow
+   operator IPv4 ranges in `ingress_ipv4_cidrs`.
+   Use an individual operator's `/32` address where possible.
+   Use an HTTPS hostname covered by the existing Ohio ACM certificate.
+   Use `runtime_ingress_dns_name` from the applied release to identify the load
+   balancer.
+   Before smoke, verify from the approved operator network that the hostname reaches
+   that load balancer and presents the expected certificate.
+   Sign any DNS or course account change separately. [Ingress][ingress].
 
 Suggested chat reply once the intended account is known:
 
@@ -117,6 +129,10 @@ The deployed query against the sample export remains unverified.
 [Local test result][known-answer-result], [reproduction][known-answer-repro],
 [assertion rerun][known-answer-r2].
 
+The clean detached release at `bc1dec4` also passed package, loopback smoke and
+local archive verification.
+Use that [recording fallback][demo] if the deployed proof remains open.
+
 The reviewed reusable Neptune loader facade is at
 `bc1dec428de55db659b88cafbcedfbf2fcad7f95`.
 It checked the four actual Spark v4 CSVs against 334 typed graph rows and 107
@@ -125,16 +141,45 @@ Local stand-ins observed one simulated start and a verified receipt on repeated 
 The regression tests rejected substituted rows and CSVs missing populated properties.
 The final shared check finished at 18:24:33 CST with 1,482 passes, three ignored and
 zero failures.
-The private loader runner, queue invocation and native AWS proof remain open.
 [Loader design][loader-api], [initial replay][loader-report],
 [negative tests and repeat receipt][loader-r2], [shared check][loader-check].
+
+The reviewed private loader command is at `e9ed01574d7757230df85b02a358d30937e34f44`.
+The packaged test read the real sealed sample and used loopback stand-ins for AWS.
+One simulated submission returned a verified receipt for 334 rows.
+The test held four malformed submission acknowledgements and rejected seven invalid
+status reads without resubmitting.
+The repository check passed 1,486 tests with three ignored and zero failures.
+The review deferred a minor case from a synthetic response with a contradictory
+failed-feed count and no diagnostic detail.
+[Runner interface][runner-interface], [R2 package and shared check][runner-r2].
+
+The reviewed private task Terraform binding is at
+`93d65e356433f72db3b71d5dfc8e921afeae7d90`.
+Its 18 provider-free fixture checks covered the binding and runtime dashboards.
+The binding pins the approved export and supplies the exact private Fargate task
+configuration for a separate launch.
+Full provider validation and a reviewed saved plan remain open.
+The paid sample also needs a signed private launcher and a rehearsed drain and
+retirement path that accounts for the loader task.
+Native AWS execution remains unverified. [Binding check][task-check],
+[binding interface][task-interface], [shared check][task-check-addendum].
 
 1. Use the reviewed clean release revision and source-controlled scripts.
    Approve the account, region, remaining budget, release commit, exact saved plan
    checksum, and reviewed changes before an apply.
-   Stage the pinned sample and load its verified Hadoop/Spark export and evidence
-   indexes under separately approved run limits.
-2. Confirm the deployed image digest and task revisions.
+   Stage the pinned sample under separately approved run limits and verify the
+   sealed Hadoop/Spark export and evidence indexes.
+2. Review and separately sign the updated release that binds the verified sample
+   to the private loader and freezes its CSV prefix.
+   Verify the applied binding and sign a fresh retirement plan before launch.
+   Obtain separate approval for the private task launch and its bounded advances.
+   Match the image, roles, task revision, and private network to
+   `neptune_loader_launch` from the applied state.
+   Reconcile any unclear submission against durable records with the same signed
+   inputs.
+   Verify the native load receipt and terminal task state before proceeding.
+3. Confirm the deployed image digest and task revisions.
    Check `/healthz` and `/readyz`.
    Ask `Who has the most distinct coauthors from 1989 to 2026?` through
    `POST /v1/query` in graph-only mode with a graph limit of eight.
@@ -144,16 +189,18 @@ The private loader runner, queue invocation and native AWS proof remain open.
    Confirm the same ID, a resolvable sample record, provenance, and the graph run.
    The release smoke code also checks idempotent replay and typed errors.
    [Release smoke implementation][smoke].
-3. If the approved model and sample vector load are ready, issue a separate fused
+4. If the approved model and sample vector load are ready, issue a separate fused
    query and check the returned evidence and its provenance.
    Save the graph-only proof independently of this additional test.
    The Hadoop-only run remains an optional diagnostic.
-4. Verify no critical alarm remains active.
+5. Verify no critical alarm remains active.
+   Reconcile the private task inventory against the launch and terminal receipts.
    Archive the release digest, run receipts, query and evidence responses,
    alarm snapshot, and the inventory recorded before teardown.
    Export the service, pipeline, and elasticity dashboards as JSON plus screenshots
    before their final removal.
-   Then run the signed teardown and append its outcome and post-teardown inventory.
+   Apply the signed teardown only after the [retirement checks][automatic-retirement]
+   pass, then append its outcome and post-teardown inventory.
    [Deployment gate][phase14], [Neptune pricing][neptune],
    and [Neptune stop and restart][neptune-stop].
 
@@ -173,6 +220,10 @@ window.
 
 ### Automatic retirement for one approved window
 
+Apply the approved sample binding and CSV freeze before generating the retirement
+plan for that configuration.
+Verify those changes against the sample and release using the applied state.
+Sign the fresh retirement plan before starting the private task.
 Review the saved retirement plan for the exact approved run and launch deadline.
 The plan lists the Neptune writer, cluster, NAT and associated temporary resources.
 It preserves the evidence archive, its KMS key, the state backend, and retained data.
@@ -185,11 +236,29 @@ An intervening configuration or state change invalidates the saved plan.
 
 Wait for the approved lease to expire.
 Verify that the workflow drained and EMR terminated, or confirm launch absence.
+Before automatic retirement, require signed evidence that the pinned one-shot ECS
+task has stopped or never started, and that its native Neptune load reached a
+terminal state or was verified absent.
+Tie the evidence to the exact release, approved sample, task definition, ECS
+cluster ARN and Neptune cluster resource ID.
+Include the actual task ARN and load ID if created, with the launch, task status
+and native load receipts or the evidence that proves absence.
+Keep the outcome as held while the submission remains unresolved.
+Record a terminal load failure as a failure.
+
+If the task or load is still running or its state is unknown, hold automatic
+deletion and retain the receipts and current inventory.
+The human reviews the exact before inventory and separately signs any bounded
+failure response or forced retirement plan.
+Preserve the evidence and verify the exact after inventory if that plan runs.
+
 Archive and verify the grading evidence before applying the unchanged signed plan.
 Verify after apply that ECS is at zero and NAT and Neptune are gone.
 Use the reviewed window configuration for Neptune deletion protection and the final
 snapshot.
 Keep the public load balancer's retention window in the cost estimate.
+Controller support for these private loader checks and managed verification remain
+open.
 [Window and retirement configuration][retirement].
 
 ### Separately approved manual retirement
@@ -283,6 +352,12 @@ Verify prior course spend and current account charges separately.
 | Shared C-F | 3h Neptune, NAT, ALB, and four capped Fargate tasks | $1.36 |
 | Retained | First-month storage, keys, secrets, DNS, and logs | $2.70 |
 | **Combined** | Before tax, credits, or prior course spend | **$15.62** |
+
+The $1.23 smoke estimate predates any measurement of private task startup or how
+long the sample binding and CSV freeze take on AWS.
+Before signing, reprice Fargate startup and runtime, log use and any extra NAT or
+release window time against observed evidence or reviewed limits.
+Add prior course spend when checking the remaining budget.
 
 The integrated estimate includes three hours of Neptune, Fargate, and ALB, and $0.60
 for data, model use, extra worker-hours, and logging.
@@ -419,6 +494,7 @@ An offline package test and public prices cannot close them.
 
 [backend]: ../../../infra/terraform/environments/course/backend.hcl.example
 [versions]: ../../../infra/terraform/environments/course/versions.tf
+[foundation]: ../../../infra/terraform/environments/course/foundation_variables.tf
 [runtime]: ../../../infra/terraform/environments/course/runtime_variables.tf
 [launcher]: ../../../infra/terraform/environments/course/workflow.tf
 [hadoop-config]: ../../../infra/terraform/environments/course/emr.tf
@@ -442,9 +518,20 @@ An offline package test and public prices cannot close them.
  ../inbox/20261125T002137Z-storage-engineer-P14-NEPTUNE-BINDING-R2-addendum.md
 [loader-check]:
  ../inbox/20261125T002444Z-storage-engineer-P14-NEPTUNE-BINDING-R2-check-addendum.md
+[runner-interface]:
+ ../inbox/20261125T003934Z-service-engineer-P14-NEPTUNE-RUNNER-interface.md
+[runner-r2]:
+ ../inbox/20261125T010421Z-service-engineer-P14-NEPTUNE-RUNNER-R2-addendum.md
+[task-interface]:
+ ../inbox/20261125T005105Z-infra-engineer-P14-NEPTUNE-PRIVATE-TASK-interface.md
+[task-check]: ../inbox/20261125T005105Z-infra-engineer-P14-NEPTUNE-PRIVATE-TASK.md
+[task-check-addendum]:
+ ../inbox/20261125T005830Z-infra-engineer-P14-NEPTUNE-PRIVATE-TASK-addendum.md
+[demo]: ../../../reports/demo-run-sheet.md
 [release-rehearsal]: ../phase-13/offline-release-rehearsal.md
 [p12-c14]: ../phase-12/runtime-retirement-c14-checkpoint.md
 [retirement]: ../inbox/20261124T223823Z-infra-engineer-P11-COURSE-RETIREMENT-api.md
+[automatic-retirement]: #automatic-retirement-for-one-approved-window
 [smoke]: ../../../scripts/lib/phase12_ops.py
 [phase14]: ../../spec/assignment.md#phase-14-apply-and-deploy-through-human-approval
 [phase15]:
