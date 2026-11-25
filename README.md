@@ -103,6 +103,34 @@ Manual cleanup re-review, automatic retirement and managed release evidence are 
 The final report has an [offline draft][final-report].
 Cloud results and the demo video are pending. [Review and evidence limits][p11-current].
 
+## Deliverable index
+
+Use the [requirements][deliverable-spec] for the full list of contents.
+Use the [narrated run sheet][demo-run] to record the offline fallback.
+
+| ID | Repository pointer | Evidence status |
+| --- | --- | --- |
+| D01 | [Private repo and submission][submit] | Human verifies access and final tag. |
+| D02 | [Constitution][claude] and [agent files][agent-files] | Source available. |
+| D03 | [Phase records][phase-records] | Remaining human gates are open. |
+| D04 | [sbt build][build] and [toolchain][tools] | Local check recorded. |
+| D05 | [Dataset package][data-package] | Manifest, schemas and samples. |
+| D06 | [Hadoop jobs][hadoop-jobs] | Bounded local proof. |
+| D07 | [Identity module][entity] and [gold evaluation][gold] | Local cohort. |
+| D08 | [Spark exports][spark-exports] | Bounded local proof. |
+| D09 | [Storage package][storage] | Native AWS readback pending. |
+| D10 | [Runtime collaboration][rag] | Local claim verification. |
+| D11 | [REST services and API][services] | Packaged loopback proof. |
+| D12 | [Terraform][tf] and [review][p12] | Live plan and security scan open. |
+| D13 | [Operator scripts][scripts] and [rehearsal][offline-release] | Partial. |
+| D14 | [Verified local release][demo-preflight] | Deployed and rollback proof open. |
+| D15 | [Experiment plans][experiments] | Load drivers, metrics and plots open. |
+| D16 | [Gold evaluation][gold] and [benchmark][benchmark] | Cloud evaluation open. |
+| D17 | [Architecture and report][final-report], [handoff][aws] | Offline drafts. |
+| D18 | [Final report][final-report] | Offline draft, cloud results open. |
+| D19 | [Narrated run sheet][demo-run] | Human records and uploads the video. |
+| D20 | [Retirement evidence plan][retirement] | Cloud inventory open. |
+
 [agents]: AGENTS.md
 [status]: STATUS.md
 [tools]: toolchain/LEDGER.md
@@ -123,3 +151,23 @@ Cloud results and the demo video are pending. [Review and evidence limits][p11-c
 [offline-release]: docs/agent-runs/phase-13/offline-release-rehearsal.md
 [aws]: docs/agent-runs/phase-14/offline-handoff.md
 [final-report]: reports/final-report.md
+[deliverable-spec]: docs/spec/assignment.md#required-deliverables
+[submit]: docs/spec/assignment.md#submission-logistics
+[claude]: CLAUDE.md
+[agent-files]: .claude/agents/
+[phase-records]: docs/agent-runs/
+[build]: build.sbt
+[data-package]: datasets/README.md
+[hadoop-jobs]: modules/hadoop/JOBS.md
+[entity]: modules/entity-resolution/MODULE.md
+[gold]: modules/entity-resolution/evaluation/p05-b5-reviewed-evaluation.md
+[spark-exports]: modules/spark/EXPORT.md
+[storage]: modules/storage/MODULE.md
+[rag]: modules/rag/MODULE.md
+[services]: modules/services/MODULE.md#public-api
+[scripts]: scripts/
+[demo-preflight]: reports/demo-run-sheet.md#preflight
+[demo-run]: reports/demo-run-sheet.md
+[experiments]: experiments/phase15-course/README.md
+[benchmark]: modules/rag/evaluation/README.md
+[retirement]: docs/agent-runs/phase-14/offline-handoff.md#teardown-and-cost-stop

@@ -59,7 +59,8 @@ aws --profile "$SC_PREFLIGHT_PROFILE" --region us-east-2 neptune \
   describe-orderable-db-instance-options --engine neptune \
   --engine-version 1.4.7.1 --db-instance-class db.serverless
 aws --profile "$SC_PREFLIGHT_PROFILE" --region us-east-2 s3vectors \
-  list-vector-buckets --max-results 1 --no-paginate --query 'length(vectorBuckets)'
+  list-vector-buckets --no-paginate --cli-input-json '{"maxResults":1}' \
+  --query 'length(vectorBuckets)' --output json
 aws --profile "$SC_PREFLIGHT_PROFILE" --region us-east-2 bedrock \
   get-foundation-model-availability --model-id amazon.titan-embed-text-v2:0
 aws --profile "$SC_PREFLIGHT_PROFILE" --region us-east-2 bedrock \
@@ -73,6 +74,9 @@ Budget four more Spot vCPUs per optional extra task node.
 The quota outputs alone do not measure available headroom.
 Confirm headroom and release-specific EMR 8.2.0 orderability before authorizing runs.
 For Neptune, require at least one orderable option.
+The S3 Vectors check requests one page with at most one bucket and prints its count.
+The CLI input was validated against a local skeleton with no service request.
+[AWS CLI list-vector-buckets reference][vector-list].
 A successful empty S3 Vectors response confirms the endpoint and list permission.
 Treat access denied as inconclusive about regional service availability.
 
@@ -464,3 +468,5 @@ An offline package test and public prices cannot close them.
   https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html
 [s3]: https://aws.amazon.com/s3/pricing/
 [cloudwatch]: https://aws.amazon.com/cloudwatch/pricing/
+[vector-list]:
+ https://docs.aws.amazon.com/cli/latest/reference/s3vectors/list-vector-buckets.html
