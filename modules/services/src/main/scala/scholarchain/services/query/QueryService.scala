@@ -16,6 +16,8 @@ import scholarchain.services.http.{
   ApiError,
   ApiSuccess,
   DependencyCircuit,
+  Metric,
+  MetricSink,
   QueryRoutes,
   QuerySubmission,
   RequestContext
@@ -30,15 +32,17 @@ final class QueryService private[query] (
     store: DynamoStore,
     settings: QuerySettings,
     clock: Clock,
-    workers: QueryWorkers
+    workers: QueryWorkers,
+    metrics: MetricSink
 ) extends QueryRoutes,
       AutoCloseable:
   def this(
       execution: QueryExecution,
       store: DynamoStore,
       settings: QuerySettings = QuerySettings(),
-      clock: Clock = Clock.systemUTC()
-  ) = this(execution, store, settings, clock, new QueryWorkers(settings))
+      clock: Clock = Clock.systemUTC(),
+      metrics: MetricSink = MetricSink.Noop
+  ) = this(execution, store, settings, clock, new QueryWorkers(settings), metrics)
 
   import QuerySessions.scope
   private val sessions = new QuerySessions(store)
@@ -75,7 +79,7 @@ final class QueryService private[query] (
       digest = intent.digest
       existing <- control.call(control.limit(deadline))(lookup(queryId, owner, Some(digest)))
       response <- existing match
-        case Some(row) => replay(row.session)
+        case Some(row) => replay(row.session, context, stored = true)
         case None      =>
           intent.resolve(settings.requestLimits).flatMap { query =>
             val input = QueryExecutionInput(queryId, query, context, now.plusMillis(timeoutMs))
@@ -155,7 +159,12 @@ final class QueryService private[query] (
           lease.release()
           watch.close()
         }
-        replay(saved.session)
+        // Our own rejected admission is a new failure; another request's row is a replay.
+        replay(
+          saved.session,
+          input.context,
+          stored = saved.session.submissionToken != initial.submissionToken
+        )
       case Left(error) =>
         // Keep reconciling a possible durable admission even after giving up the worker slot.
         admission.foreach(_._1.release())
@@ -165,7 +174,11 @@ final class QueryService private[query] (
     findJob(id, context).map(row => QueryResponses.status(row.session))
 
   override def result(id: String, context: RequestContext): Either[ApiError, ujson.Obj] =
-    findJob(id, context).flatMap(row => completed(row.session))
+    findJob(id, context).flatMap { row =>
+      val outcome = completed(row.session)
+      if row.session.state == JobState.FAILED then context.storedFailure.set(true)
+      outcome
+    }
 
   /** Ownership check for evidence and explain routes using the same durable query identity. */
   def authorizeQuery(queryId: String, context: RequestContext): Either[ApiError, Unit] =
@@ -211,7 +224,7 @@ final class QueryService private[query] (
         Right(ApiSuccess.Accepted(QueryResponses.accepted(initial.session)))
       case Right(task) =>
         await(task, deadline) match
-          case Right(row)                    => replay(row.session)
+          case Right(row)                    => replay(row.session, input.context, stored = false)
           case Left(_) if publication.stop() =>
             // RUNNING was acknowledged before the result write began. Only storage can
             // decide whether that write or deadline expiration will win the revision.
@@ -321,7 +334,9 @@ final class QueryService private[query] (
         then
           val terminal = terminalSession(session, Left(ApiError.Timeout))
           sessions.replace(row, terminal).flatMap {
-            case true => Right(Some(SessionRow(terminal, row.revision + 1L)))
+            case true =>
+              recordAsynchronous(terminal)
+              Right(Some(SessionRow(terminal, row.revision + 1L)))
             case false if attemptsRemaining > 1 =>
               lookup(
                 queryId,
@@ -342,7 +357,9 @@ final class QueryService private[query] (
   ): Either[ApiError, SessionRow] =
     val terminal = terminalSession(row.session, result)
     sessions.replace(row, terminal).flatMap {
-      case true  => Right(SessionRow(terminal, row.revision + 1L))
+      case true =>
+        recordAsynchronous(terminal)
+        Right(SessionRow(terminal, row.revision + 1L))
       case false => requireRow(lookup(row.session.queryId, row.session.scope))
     }
 
@@ -372,8 +389,28 @@ final class QueryService private[query] (
     case JobState.FAILED                    => Left(row.error)
     case JobState.QUEUED | JobState.RUNNING => Left(ApiError.IncompatibleState)
 
-  private def replay(row: QuerySession): Either[ApiError, ApiSuccess] =
-    if row.admissionRejected then Left(row.error)
-    else if row.mode == QueryMode.Asynchronous || row.state.pending then
-      Right(ApiSuccess.Accepted(QueryResponses.accepted(row)))
-    else completed(row).map(ApiSuccess.Ok(_))
+  /** A failure the caller reads from a stored row is flagged, so the dispatcher counts it once, in
+    * the request that caused it, and never again for a replay of the same idempotency key.
+    */
+  private def replay(
+      row: QuerySession,
+      context: RequestContext,
+      stored: Boolean
+  ): Either[ApiError, ApiSuccess] =
+    val outcome =
+      if row.admissionRejected then Left(row.error)
+      else if row.mode == QueryMode.Asynchronous || row.state.pending then
+        Right(ApiSuccess.Accepted(QueryResponses.accepted(row)))
+      else completed(row).map(ApiSuccess.Ok(_))
+    if stored && outcome.isLeft then context.storedFailure.set(true)
+    outcome
+
+  /** An asynchronous failure reaches no response, so it is counted when its terminal row is
+    * written. A synchronous failure is counted by the dispatcher in the response that carries it.
+    */
+  private def recordAsynchronous(row: QuerySession): Unit =
+    if row.mode == QueryMode.Asynchronous && row.state == JobState.FAILED &&
+      row.error.status >= 500
+    then
+      try metrics.record(Vector(Metric(MetricSink.Names.ApiErrors, 1, "Count")))
+      catch case NonFatal(_) => ()

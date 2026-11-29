@@ -3,6 +3,7 @@ package scholarchain.services.http
 import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 import scala.util.control.NonFatal
 
 final class ApiDispatcher private[services] (
@@ -12,7 +13,8 @@ final class ApiDispatcher private[services] (
     explain: Option[ExplainRoutes],
     authorization: Authorization,
     operations: Operations,
-    limits: HttpLimits
+    limits: HttpLimits,
+    metrics: MetricSink = MetricSink.Noop
 ):
   def this(
       queries: QueryRoutes,
@@ -74,9 +76,12 @@ final class ApiDispatcher private[services] (
       "X-Trace-Id" -> traceId
     )
 
+    val stored = new AtomicReference[RequestContext]()
+
     def failure(error: ApiError, extra: Map[String, String] = Map.empty): HttpResponse =
       val authHeader =
         if error == ApiError.Unauthorized then Map("WWW-Authenticate" -> challenge) else Map.empty
+      if !Option(stored.get()).exists(_.storedFailure.get()) then recordError(error)
       HttpResponse(
         error.status,
         headers ++ extra ++ authHeader,
@@ -92,7 +97,7 @@ final class ApiDispatcher private[services] (
           case Some(route) if request.method != route.method =>
             failure(ApiError.MethodNotAllowed, Map("Allow" -> route.method))
           case Some(route) =>
-            run(route, request, requestId, traceId) match
+            run(route, request, requestId, traceId, stored) match
               case Left(error)    => failure(error)
               case Right(success) =>
                 HttpResponse(
@@ -103,6 +108,15 @@ final class ApiDispatcher private[services] (
     catch
       case _: TimeoutException | _: SocketTimeoutException => failure(ApiError.Timeout)
       case NonFatal(_)                                     => failure(ApiError.Internal)
+
+  /** Server-side failures feed the `ApiErrors` alarm. Client errors are not metered, so scanner
+    * traffic costs nothing. Readiness probe failures are not counted, so a load balancer probe
+    * cannot trip the alarm.
+    */
+  private def recordError(error: ApiError): Unit =
+    if error.status >= 500 && error != ApiError.NotReady then
+      try metrics.record(Vector(Metric(MetricSink.Names.ApiErrors, 1, "Count")))
+      catch case NonFatal(_) => ()
 
   private def endpoint(
       path: String,
@@ -169,7 +183,8 @@ final class ApiDispatcher private[services] (
       route: Endpoint,
       request: HttpRequest,
       requestId: String,
-      traceId: String
+      traceId: String,
+      stored: AtomicReference[RequestContext]
   ): Result =
     def suitableRequest(access: Option[RouteAccess]): Either[ApiError, Unit] =
       if request.rawQuery.exists(_.nonEmpty) && !access.contains(RouteAccess.GraphNeighbors) then
@@ -183,7 +198,9 @@ final class ApiDispatcher private[services] (
         for
           caller <- authorize(request, access)
           _ <- suitableRequest(Some(access))
-          result <- run(request, RequestContext(caller, requestId, traceId))
+          context = RequestContext(caller, requestId, traceId)
+          _ = stored.set(context)
+          result <- run(request, context)
         yield result
 
   private def authorize(request: HttpRequest, access: RouteAccess): Either[ApiError, Caller] =

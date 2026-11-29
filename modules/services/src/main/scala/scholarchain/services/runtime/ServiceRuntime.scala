@@ -32,7 +32,8 @@ final case class ServiceRuntimeSettings(
     graphWorkers: Int = 4,
     graphQueue: Int = 16,
     graphCircuitFailureThreshold: Int = 3,
-    graphCircuitResetMs: Long = 30000
+    graphCircuitResetMs: Long = 30000,
+    metrics: MetricSink = MetricSink.Noop
 ):
   require(httpWorkers >= 1 && httpWorkers <= 32, "invalid HTTP worker count")
   require(readTimeoutMs >= 1 && readTimeoutMs <= 5000, "invalid read timeout")
@@ -131,7 +132,8 @@ object ServiceRuntime:
         (id, context) => queries.artifactState(id, context)
       ),
       store,
-      settings.query
+      settings.query,
+      metrics = settings.metrics
     )
     def close(): Unit =
       queries.close()
@@ -152,7 +154,8 @@ object ServiceRuntime:
         Some(reads),
         componentAccess(authorization, settings),
         operations,
-        settings.http
+        settings.http,
+        settings.metrics
       )
       new ServiceApplication(dispatcher, () => close())
     catch
@@ -178,7 +181,8 @@ object ServiceRuntime:
           None,
           authorization,
           operations,
-          settings.http
+          settings.http,
+          settings.metrics
         ),
         () => graphReads.close()
       )
@@ -232,7 +236,8 @@ object ServiceRuntime:
         Some(reads),
         authorization,
         guardedOperations,
-        settings.http
+        settings.http,
+        settings.metrics
       )
       new ServiceApplication(dispatcher, () => executor.close())
     catch

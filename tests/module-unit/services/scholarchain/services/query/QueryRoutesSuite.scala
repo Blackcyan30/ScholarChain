@@ -56,7 +56,8 @@ class QueryRoutesSuite extends FunSuite:
       execute: QueryExecutionInput => Either[ApiError, QueryExecutionResult] = successful,
       port: MemoryDynamo = new MemoryDynamo,
       clock: Clock = Clock.systemUTC(),
-      deadlineScheduler: Option[ScheduledThreadPoolExecutor] = None
+      deadlineScheduler: Option[ScheduledThreadPoolExecutor] = None,
+      metrics: MetricSink = MetricSink.Noop
   ) extends AutoCloseable:
     val calls = new AtomicInteger()
     val completed: CountDownLatch = port.completed
@@ -68,7 +69,8 @@ class QueryRoutesSuite extends FunSuite:
       new DynamoStore(port),
       settings,
       clock,
-      deadlineScheduler.fold(new QueryWorkers(settings))(new QueryWorkers(settings, _))
+      deadlineScheduler.fold(new QueryWorkers(settings))(new QueryWorkers(settings, _)),
+      metrics
     )
     override def close(): Unit = routes.close()
 
@@ -83,21 +85,20 @@ class QueryRoutesSuite extends FunSuite:
         case _                    => Left(ApiError.Unauthorized)
 
     val dispatcher = new ApiDispatcher(
-      routes,
-      new EvidenceRoutes:
+      Some(routes),
+      Some(new EvidenceRoutes:
         def evidence(id: String, context: RequestContext) = Left(ApiError.NotFound)
-        def queryEvidence(id: String, context: RequestContext) = Left(ApiError.NotFound)
-      ,
-      new GraphRoutes:
+        def queryEvidence(id: String, context: RequestContext) = Left(ApiError.NotFound)),
+      Some(new GraphRoutes:
         def node(id: String, context: RequestContext) = Left(ApiError.NotFound)
         def neighbors(id: String, params: Map[String, Vector[String]], context: RequestContext) =
-          Left(ApiError.NotFound)
-      ,
-      new ExplainRoutes:
-        def explain(id: String, context: RequestContext) = Left(ApiError.NotFound)
-      ,
+          Left(ApiError.NotFound)),
+      Some(new ExplainRoutes:
+        def explain(id: String, context: RequestContext) = Left(ApiError.NotFound)),
       authorization,
-      Operations(() => true)
+      Operations(() => true),
+      HttpLimits(),
+      metrics
     )
 
     def post(
@@ -290,6 +291,43 @@ class QueryRoutesSuite extends FunSuite:
         assert(!new String(response.body, UTF_8).contains("private host"))
         assertError(fixture.post(), ApiError.DownstreamFailure)
         assertEquals(fixture.calls.get(), 1)
+    }
+  }
+
+  private final class CountingSink extends MetricSink:
+    val names = new java.util.concurrent.ConcurrentLinkedQueue[String]()
+    val first = new CountDownLatch(1)
+    def record(metrics: Vector[Metric]): Unit =
+      metrics.foreach(m => names.add(m.name))
+      first.countDown()
+    def count(name: String): Int =
+      names.toArray.count(_ == name)
+
+  test("a stored synchronous failure counts once however often the client retries") {
+    val sink = new CountingSink
+    Using.resource(
+      new Fixture(execute = _ => throw new IllegalStateException("private"), metrics = sink)
+    ) { fixture =>
+      (1 to 6).foreach(_ => assertError(fixture.post(), ApiError.DownstreamFailure))
+      assertEquals(fixture.calls.get(), 1)
+      assertEquals(sink.count("ApiErrors"), 1)
+    }
+  }
+
+  test("an asynchronous failure counts when it happens and never when it is fetched") {
+    val sink = new CountingSink
+    Using.resource(new Fixture(execute = _ => Left(ApiError.DownstreamFailure), metrics = sink)) {
+      fixture =>
+        val accepted = fixture.post(async)
+        assertEquals(accepted.status, 202)
+        await(fixture.completed)
+        await(sink.first)
+        val statusUrl = json(accepted)("statusUrl").str
+        assertError(fixture.get(s"$statusUrl/result"), ApiError.DownstreamFailure)
+        assertError(fixture.get(s"$statusUrl/result"), ApiError.DownstreamFailure)
+        assertEquals(json(fixture.get(statusUrl))("state").str, "FAILED")
+        assertEquals(fixture.post(async).status, 202)
+        assertEquals(sink.count("ApiErrors"), 1)
     }
   }
 
