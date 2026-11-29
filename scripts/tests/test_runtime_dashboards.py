@@ -395,10 +395,11 @@ class RuntimeDashboardsTest(unittest.TestCase):
                 self.assertIn("Bound only query, evidence, graph and worker",
                               " ".join(output.stderr.split()))
         command = ["plan", "-input=false", "-refresh=false"]
-        self.assertEqual(self.terraform(command, self.window()).returncode, 0)
+        self.assertEqual(self.terraform(command, self.window(enable_course_alarms=True)).returncode, 0)
         for counts in ({"query": 4}, {"worker": 3}, {"graph": 3}):
             with self.subTest(counts=counts):
-                output = self.terraform(command, self.window(runtime_desired_counts=counts))
+                output = self.terraform(command, self.window(
+                    enable_course_alarms=True, runtime_desired_counts=counts))
                 self.assertNotEqual(output.returncode, 0)
                 self.assertIn("within its scaling bounds", " ".join(output.stderr.split()))
         output = self.terraform(command, self.window(runtime_desired_counts={"query": 5}))
@@ -518,6 +519,28 @@ class RuntimeDashboardsTest(unittest.TestCase):
         self.assertEqual(self.render("local.runtime_wake_policies", enable_course_alarms=True,
                                      **self.window(runtime_components=["query"],
                                                    runtime_desired_counts={"query": 1})), {})
+
+    def test_an_active_worker_that_can_scale_to_zero_needs_the_wake_alarm(self):
+        command = ["plan", "-input=false", "-refresh=false"]
+        # Target tracking can drain a min-0 worker to 0 and only the wake alarm restarts it.
+        output = self.terraform(command, self.window())
+        self.assertNotEqual(output.returncode, 0)
+        self.assertIn("worker that may scale to zero needs enable_course_alarms",
+                      " ".join(output.stderr.split()))
+        for allowed in (self.window(enable_course_alarms=True),
+                        self.window(runtime_scaling_bounds={"worker": {"min_capacity": 1, "max_capacity": 2}}),
+                        self.window(runtime_desired_counts={"query": 1, "graph": 1})):
+            with self.subTest(allowed=allowed):
+                output = self.terraform(command, allowed)
+                self.assertEqual(output.returncode, 0, output.stderr)
+
+    def test_mantle_policy_needs_the_model_id_it_bounds(self):
+        mantle = self.release() | {"runtime_answer_provider": "bedrock-mantle"}
+        output = self.terraform(PLAN, mantle | {"runtime_answer_model_id": None})
+        self.assertNotEqual(output.returncode, 0)
+        self.assertIn("bedrock-mantle provider needs runtime_answer_model_id", " ".join(output.stderr.split()))
+        output = self.terraform(PLAN, mantle | {"runtime_answer_model_id": LUNA})
+        self.assertEqual(output.returncode, 0, output.stderr)
 
     def test_elasticity_dashboard_tracks_task_counts_and_backlog_per_task(self):
         dashboards = self.render("local.course_dashboards", **self.window())
