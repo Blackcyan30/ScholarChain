@@ -16,9 +16,11 @@ TERRAFORM = os.environ.get("SC_TERRAFORM") or shutil.which("terraform")
 ACCOUNT = "111122223333"
 PREFIX = "scholarchain-course"
 BUCKET = "fixture-graph"
+PLAN = ["plan", "-input=false", "-refresh=false"]
 TABLES = ["ArtifactRegistry", "EntityLinkCache", "EvidenceBundle", "QuerySession", "RunLedger"]
 SECRET = f"arn:aws:secretsmanager:us-east-2:{ACCOUNT}:secret:fixture-api-abc123"
 ANSWER = "amazon.nova-micro-v1:0"
+LUNA = "openai.gpt-5.6-luna"
 EMBEDDING = "amazon.titan-embed-text-v2:0"
 ENDPOINT = "scholarchain-course-graph.cluster-abcdef123456.us-east-2.neptune.amazonaws.com"
 CLUSTER = "cluster-ABCDEF123456ABCDEF123456AB"
@@ -75,9 +77,6 @@ def fixture_source():
     cluster = runtime_source.split('resource "aws_ecs_cluster" "runtime"', 1)[1]
     lifecycle = cluster.split("  lifecycle {", 1)[1].split("\n}\n", 1)[0]
     readiness = 'resource "terraform_data" "runtime" {\n  lifecycle {' + lifecycle + "\n}"
-    autoscale = runtime_source.split('resource "aws_appautoscaling_target" "runtime"', 1)[1]
-    limit = autoscale.split("  max_capacity       = ", 1)[1].splitlines()[0]
-    capacity = "locals { test_capacity = " + limit + " }"
     for resource, stand_in in {
         "aws_s3_bucket.lake": "local.fixture_lake",
         "aws_s3vectors_vector_bucket.semantic.vector_bucket_name": '"fixture-vectors"',
@@ -96,7 +95,7 @@ def fixture_source():
         observability = observability.replace(resource, stand_in)
         policies = policies.replace(resource, stand_in)
         readiness = readiness.replace(resource, stand_in)
-    return "\n".join([runtime, access, definitions, observability, policies, readiness, capacity,
+    return "\n".join([runtime, access, definitions, observability, policies, readiness,
                       source("runtime_variables.tf"), f"""
 variable "region" {{ default = "us-east-2" }}
 variable "environment" {{ default = "course" }}
@@ -216,6 +215,59 @@ class RuntimeDashboardsTest(unittest.TestCase):
         self.assertEqual(json.loads(env["worker"]["SCHOLARCHAIN_DYNAMO_TABLES"]),
                          {table: f"{PREFIX}-{table}" for table in TABLES})
 
+    def test_nova_stays_the_default_and_adds_no_mantle_variable(self):
+        query = self.render("local.runtime_component_env.query", **self.release())
+        self.assertEqual(query["SCHOLARCHAIN_ANSWER_MODEL"], ANSWER)
+        self.assertEqual([name for name in query if "MANTLE" in name or name.endswith("ANSWER_PROVIDER")], [])
+        self.assertEqual(self.render("local.runtime_mantle_env", **self.release()), {})
+
+    def test_luna_runs_through_mantle_with_sigv4_and_a_model_bounded_grant(self):
+        mantle = self.release() | {"runtime_answer_provider": "bedrock-mantle",
+                                   "runtime_answer_model_id": LUNA}
+        query = self.render("local.runtime_component_env.query", **mantle)
+        self.assertEqual({name: value for name, value in query.items()
+                          if name.startswith(("SCHOLARCHAIN_ANSWER", "SCHOLARCHAIN_MANTLE"))}, {
+            "SCHOLARCHAIN_ANSWER_MODEL": LUNA, "SCHOLARCHAIN_ANSWER_MODEL_VERSION": "course-v1",
+            "SCHOLARCHAIN_ANSWER_PROVIDER": "bedrock-mantle", "SCHOLARCHAIN_MANTLE_AUTH": "sigv4",
+        })
+        tuned = self.render("local.runtime_mantle_env", **mantle | {
+            "runtime_mantle_token_parameter": "max_tokens", "runtime_mantle_reasoning_effort": "low"})
+        self.assertEqual(tuned["SCHOLARCHAIN_MANTLE_TOKEN_PARAMETER"], "max_tokens")
+        self.assertEqual(tuned["SCHOLARCHAIN_MANTLE_REASONING_EFFORT"], "low")
+        for role in ("graph", "evidence", "worker"):
+            self.assertFalse([name for name in self.render(f"local.runtime_component_env.{role}", **mantle)
+                              if "MANTLE" in name or name.endswith("ANSWER_PROVIDER")], role)
+        # The Converse statement carries only the embedding model; Luna has its own statement.
+        root = "arn:aws:bedrock:us-east-2::foundation-model/"
+        self.assertEqual(self.render("local.bedrock_model_arns", **mantle),
+                         {"query": [root + EMBEDDING], "worker": [root + EMBEDDING]})
+        # A mantle release approves only versioned foundation models, never the Luna id.
+        approved = mantle | {"runtime_bedrock_model_ids": [EMBEDDING]}
+        output = self.terraform(PLAN, approved)
+        self.assertEqual(output.returncode, 0, output.stderr)
+
+    def test_luna_is_accepted_only_with_the_mantle_provider(self):
+        converse = self.release() | {"runtime_answer_model_id": LUNA}
+        output = self.terraform(PLAN, converse)
+        self.assertNotEqual(output.returncode, 0)
+        self.assertIn("only with the bedrock-mantle provider", " ".join(output.stderr.split()))
+        for settings in ({"runtime_answer_provider": "bedrock-mantle", "runtime_answer_model_id": ANSWER},
+                         {"runtime_answer_provider": "bedrock-mantle", "runtime_answer_model_id": LUNA + ":0"},
+                         {"runtime_answer_provider": "bedrock-mantle", "runtime_answer_model_id": "openai.gpt-5.6-sol"},
+                         {"runtime_answer_provider": "openai"},
+                         {"runtime_mantle_reasoning_effort": "low"},
+                         {"runtime_mantle_token_parameter": "max_tokens"},
+                         {"runtime_answer_provider": "bedrock-mantle", "runtime_mantle_reasoning_effort": "extreme"},
+                         {"runtime_answer_provider": "bedrock-mantle", "runtime_mantle_token_parameter": "tokens"},
+                         {"runtime_bedrock_model_ids": [LUNA]}):
+            with self.subTest(settings=settings):
+                output = self.terraform(PLAN, self.release() | settings)
+                self.assertNotEqual(output.returncode, 0)
+        valid = self.release() | {"runtime_answer_provider": "bedrock-mantle", "runtime_answer_model_id": LUNA,
+                                  "runtime_mantle_reasoning_effort": "minimal"}
+        output = self.terraform(PLAN, valid)
+        self.assertEqual(output.returncode, 0, output.stderr)
+
     def test_active_neptune_pin_matches_cluster_and_retirement_keeps_env_and_grants(self):
         release = self.release()
         future = datetime.now(timezone.utc) + timedelta(hours=1)
@@ -241,8 +293,10 @@ class RuntimeDashboardsTest(unittest.TestCase):
         output = self.terraform(command, active | retire_flags)
         self.assertNotEqual(output.returncode, 0)
         self.assertIn("requires every ECS task count to be zero", output.stderr)
-        self.assertEqual(self.render("local.test_capacity", **release), 1)
-        self.assertEqual(self.render("local.test_capacity", **retired), 0)
+        limits = {role: {"min_capacity": 0, "max_capacity": 0}
+                  for role in ("query", "graph", "evidence", "worker")}
+        self.assertEqual(self.render("local.runtime_scaling_limits", **release), limits)
+        self.assertEqual(self.render("local.runtime_scaling_limits", **retired), limits)
         for expression in ("local.test_containers", "local.runtime_policy",
                            "local.runtime_neptune_data_arns"):
             self.assertEqual(self.render(expression, **retired), self.render(expression, **release))
@@ -288,12 +342,225 @@ class RuntimeDashboardsTest(unittest.TestCase):
             metrics = [row for widget in dashboard["body"]["widgets"]
                        for row in widget["properties"].get("metrics", [])]
             self.assertTrue(0 < len(metrics) <= 50, purpose)
-            self.assertTrue(all(isinstance(row, list) and len(row) >= 2 and row[0] != "."
-                                and row[1] != "." for row in metrics), purpose)
+            self.assertTrue(all(isinstance(row, list) and (
+                (len(row) >= 2 and row[0] != "." and row[1] != ".")
+                or (len(row) == 1 and isinstance(row[0], dict) and "expression" in row[0])
+            ) for row in metrics), purpose)
         self.assertEqual(self.render(expression, enable_course_dashboards=True,
                                      course_cleanup_enabled=True), dashboards)
         self.assertEqual(self.render(expression, enable_course_dashboards=True,
                                      course_cleanup_enabled=True, delete_course_dashboards=True), {})
+
+    @staticmethod
+    def window(**extra):
+        stop = datetime.now(timezone.utc) + timedelta(hours=1)
+        return RuntimeDashboardsTest.release() | {
+            "enable_private_egress": True,
+            "runtime_stop_at": stop.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "runtime_desired_counts": {"query": 1, "graph": 1, "worker": 1},
+        } | extra
+
+    def test_scaling_bounds_apply_only_to_active_services_and_override_defaults(self):
+        expression = "local.runtime_scaling_limits"
+        self.assertEqual(self.render(expression, **self.window()), {
+            "query": {"min_capacity": 1, "max_capacity": 3},
+            "graph": {"min_capacity": 1, "max_capacity": 2},
+            "worker": {"min_capacity": 0, "max_capacity": 2},
+            "evidence": {"min_capacity": 0, "max_capacity": 0},
+        })
+        override = {"worker": {"min_capacity": 0, "max_capacity": 1}}
+        limits = self.render(expression, **self.window(runtime_scaling_bounds=override))
+        self.assertEqual(limits["worker"], {"min_capacity": 0, "max_capacity": 1})
+        self.assertEqual(limits["query"], {"min_capacity": 1, "max_capacity": 3})
+        # A service without an approved count never gets a range a policy could use.
+        partial = self.window(runtime_desired_counts={"worker": 1})
+        limits = self.render(expression, **partial)
+        self.assertEqual(limits["worker"], {"min_capacity": 0, "max_capacity": 2})
+        for role in ("query", "graph", "evidence"):
+            self.assertEqual(limits[role], {"min_capacity": 0, "max_capacity": 0})
+        self.assertEqual(self.render(expression, **self.window(
+            course_retire_nat=True, course_retire_neptune=True, runtime_desired_counts={},
+        )), {role: {"min_capacity": 0, "max_capacity": 0}
+             for role in ("query", "graph", "evidence", "worker")})
+
+    def test_scaling_bounds_and_desired_counts_are_validated(self):
+        for bounds in ({"query": {"min_capacity": 2, "max_capacity": 1}},
+                       {"query": {"min_capacity": 0, "max_capacity": 5}},
+                       {"query": {"min_capacity": 0.5, "max_capacity": 2}},
+                       {"unknown": {"min_capacity": 0, "max_capacity": 1}}):
+            with self.subTest(bounds=bounds):
+                output = self.console("local.runtime_scaling_limits", self.window(
+                    runtime_scaling_bounds=bounds))
+                self.assertNotEqual(output.returncode, 0)
+                self.assertIn("Bound only query, evidence, graph and worker",
+                              " ".join(output.stderr.split()))
+        command = ["plan", "-input=false", "-refresh=false"]
+        self.assertEqual(self.terraform(command, self.window(enable_course_alarms=True)).returncode, 0)
+        for counts in ({"query": 4}, {"worker": 3}, {"graph": 3}):
+            with self.subTest(counts=counts):
+                output = self.terraform(command, self.window(
+                    enable_course_alarms=True, runtime_desired_counts=counts))
+                self.assertNotEqual(output.returncode, 0)
+                self.assertIn("within its scaling bounds", " ".join(output.stderr.split()))
+        output = self.terraform(command, self.window(runtime_desired_counts={"query": 5}))
+        self.assertNotEqual(output.returncode, 0)
+        self.assertIn("whole number of tasks from zero to four", " ".join(output.stderr.split()))
+
+    def test_scheduled_stop_zeroes_every_scalable_service_and_cannot_be_relaunched(self):
+        settings = self.window()
+        stop = settings["runtime_stop_at"]
+        actions = self.render("local.runtime_stop_actions", **settings)
+        self.assertEqual(actions, {role: {
+            "name": f"{role}-course-stop", "schedule": f"at({stop.rstrip('Z')})",
+            "min_capacity": 0, "max_capacity": 0,
+        } for role in ("query", "graph", "worker")})
+        limits = self.render("local.runtime_scaling_limits", **settings)
+        self.assertTrue(all(role in actions for role, bound in limits.items()
+                            if bound["max_capacity"] > 0))
+        # Policies never write bounds and attach to the same target the stop action zeroes.
+        source = (COURSE / "runtime.tf").read_text(encoding="utf-8")
+        for name in ("runtime_cpu", "runtime_backlog", "runtime_wake"):
+            body = source.split(f'resource "aws_appautoscaling_policy" "{name}"', 1)[1]
+            body = body.split("\n}\n", 1)[0]
+            self.assertIn("aws_appautoscaling_target.runtime[each.key].resource_id", body)
+            self.assertNotIn("min_capacity", body.replace("scaling_adjustment", ""))
+            self.assertNotIn("max_capacity", body)
+        # After the window the plan fails, so no apply can raise the bounds again.
+        past = (datetime.now(timezone.utc) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        output = self.terraform(["plan", "-input=false", "-refresh=false"],
+                                settings | {"runtime_stop_at": past})
+        self.assertNotEqual(output.returncode, 0)
+        self.assertIn("stop time within eight hours", " ".join(output.stderr.split()))
+
+    def test_load_policies_render_bounded_targets_with_scale_in_cooldowns(self):
+        settings = self.window()
+        cpu = self.render("local.runtime_cpu_policies", **settings)
+        self.assertEqual(set(cpu), {"query", "graph"})
+        for role, policy in cpu.items():
+            self.assertEqual(policy, {
+                "name": f"{role}-cpu-target", "metric": "ECSServiceAverageCPUUtilization",
+                "target_value": 60, "scale_out_cooldown": 60, "scale_in_cooldown": 120,
+            })
+        backlog = self.render("local.runtime_backlog_policies", **settings)
+        self.assertEqual(backlog, {"worker": {
+            "name": "worker-backlog-target", "wake_name": "worker-wake-from-zero",
+            "target_value": 100, "scale_out_cooldown": 60, "scale_in_cooldown": 120,
+            "queue_name": "fixture-queue", "cluster_name": f"{PREFIX}-runtime",
+            "service_name": "worker", "backlog_expression": "m1 / m2",
+            "wake_expression": "IF(FILL(m2, 0) < 1, m1, 0)",
+        }})
+        tuned = self.window(runtime_cpu_target_percent=50, runtime_worker_backlog_target=250,
+                            runtime_scale_in_cooldown_seconds=300)
+        self.assertEqual(self.render("local.runtime_backlog_policies", **tuned)["worker"]
+                         ["scale_in_cooldown"], 300)
+        self.assertEqual(self.render("local.runtime_cpu_policies", **tuned)["query"]["target_value"], 50)
+        # Two workers are reachable: the default 100 messages per task is crossed by a
+        # 1,000-message backlog on one task and the worker bound allows two tasks.
+        self.assertLess(backlog["worker"]["target_value"] * 2, 1000)
+        for variable, value, local in (
+                ("runtime_scale_in_cooldown_seconds", 0, "runtime_cpu_policies"),
+                ("runtime_cpu_target_percent", 99, "runtime_cpu_policies"),
+                ("runtime_worker_backlog_target", 0, "runtime_backlog_policies")):
+            with self.subTest(variable=variable):
+                output = self.console(f"local.{local}", self.window(**{variable: value}))
+                self.assertNotEqual(output.returncode, 0)
+        evidence = self.window(runtime_components=["evidence"], runtime_desired_counts={"evidence": 1})
+        self.assertEqual(self.render("local.runtime_cpu_policies", **evidence), {})
+        self.assertEqual(self.render("local.runtime_backlog_policies", **evidence), {})
+        self.assertEqual(self.render("local.runtime_cpu_policies"), {})
+
+    def test_graph_latency_alarm_uses_the_metric_the_service_emits(self):
+        alarm = self.render('local.course_alarms["graph-retrieval-p95"]')
+        self.assertEqual(alarm, {
+            "namespace": "ScholarChain/Neptune", "metric_name": "QueryDurationMs",
+            "dimensions": {"Environment": "course"}, "statistic": None,
+            "extended_statistic": "p95", "threshold": 2000,
+            "evaluation_periods": 3, "datapoints_to_alarm": 2,
+        })
+        source = (Path(__file__).resolve().parents[2] / "modules/services/src/main/scala/"
+                  "scholarchain/services/runtime/NeptuneQueryMetrics.scala").read_text(encoding="utf-8")
+        for emitted in (alarm["namespace"], alarm["metric_name"], '"Dimensions" -> Arr(Arr("Environment")'):
+            self.assertIn(emitted, source)
+        self.assertEqual(self.render('local.course_alarms["graph-retrieval-p95"].threshold',
+                                     course_graph_p95_latency_ms=750), 750)
+        for name, entry in self.render("local.course_alarms").items():
+            with self.subTest(alarm=name):
+                self.assertEqual(entry["statistic"] is None, entry["extended_statistic"] is not None)
+
+    def test_query_error_alarm_sums_the_count_the_services_emit(self):
+        alarm = self.render('local.course_alarms["query-errors"]')
+        self.assertEqual(alarm, {
+            "namespace": "ScholarChain", "metric_name": "ApiErrors",
+            "dimensions": {"Environment": "course"}, "statistic": "Sum",
+            "extended_statistic": None, "threshold": 5,
+            "evaluation_periods": 1, "datapoints_to_alarm": 1,
+        })
+        services = Path(__file__).resolve().parents[2] / "modules/services/src/main/scala/scholarchain/services/http"
+        sink = (services / "MetricSink.scala").read_text(encoding="utf-8")
+        for emitted in (f'val ApiErrors = "{alarm["metric_name"]}"',
+                        f'val Namespace = "{alarm["namespace"]}"', '"Dimensions" -> Arr(Arr("Environment"))'):
+            self.assertIn(emitted, sink)
+
+    def test_wake_alarm_follows_the_alarm_opt_in_and_a_nonzero_worker_range(self):
+        settings = self.window()
+        self.assertEqual(self.render("local.runtime_wake_policies", **settings), {})
+        wake = self.render("local.runtime_wake_policies", enable_course_alarms=True, **settings)
+        self.assertEqual(set(wake), {"worker"})
+        self.assertEqual(wake["worker"]["wake_name"], "worker-wake-from-zero")
+        for bounds in ({"min_capacity": 0, "max_capacity": 0}, {"min_capacity": 0, "max_capacity": 1}):
+            with self.subTest(bounds=bounds):
+                tuned = settings | {"runtime_scaling_bounds": {"worker": bounds}}
+                rendered = self.render("local.runtime_wake_policies", enable_course_alarms=True, **tuned)
+                self.assertEqual(set(rendered), {"worker"} if bounds["max_capacity"] else set())
+        # A window that opens or retires must not create or delete the alarm.
+        retired = self.render("local.runtime_wake_policies", enable_course_alarms=True,
+                              **self.window(runtime_desired_counts={}, course_retire_nat=True))
+        self.assertEqual(set(retired), {"worker"})
+        self.assertEqual(self.render("local.runtime_wake_policies", enable_course_alarms=True,
+                                     **self.window(runtime_components=["query"],
+                                                   runtime_desired_counts={"query": 1})), {})
+
+    def test_an_active_worker_that_can_scale_to_zero_needs_the_wake_alarm(self):
+        command = ["plan", "-input=false", "-refresh=false"]
+        # Target tracking can drain a min-0 worker to 0 and only the wake alarm restarts it.
+        output = self.terraform(command, self.window())
+        self.assertNotEqual(output.returncode, 0)
+        self.assertIn("worker that may scale to zero needs enable_course_alarms",
+                      " ".join(output.stderr.split()))
+        for allowed in (self.window(enable_course_alarms=True),
+                        self.window(runtime_scaling_bounds={"worker": {"min_capacity": 1, "max_capacity": 2}}),
+                        self.window(runtime_desired_counts={"query": 1, "graph": 1})):
+            with self.subTest(allowed=allowed):
+                output = self.terraform(command, allowed)
+                self.assertEqual(output.returncode, 0, output.stderr)
+
+    def test_mantle_policy_needs_the_model_id_it_bounds(self):
+        mantle = self.release() | {"runtime_answer_provider": "bedrock-mantle"}
+        output = self.terraform(PLAN, mantle | {"runtime_answer_model_id": None})
+        self.assertNotEqual(output.returncode, 0)
+        self.assertIn("bedrock-mantle provider needs runtime_answer_model_id", " ".join(output.stderr.split()))
+        output = self.terraform(PLAN, mantle | {"runtime_answer_model_id": LUNA})
+        self.assertEqual(output.returncode, 0, output.stderr)
+
+    def test_elasticity_dashboard_tracks_task_counts_and_backlog_per_task(self):
+        dashboards = self.render("local.course_dashboards", **self.window())
+        widgets = {widget["properties"]["title"]: widget["properties"]
+                   for widget in dashboards["elasticity"]["body"]["widgets"] if widget["type"] == "metric"}
+        rows = widgets["ECS task status by service"]["metrics"]
+        for role in ("query", "evidence", "graph", "worker"):
+            for metric in ("DesiredTaskCount", "RunningTaskCount"):
+                self.assertIn(["ECS/ContainerInsights", metric, "ClusterName",
+                               f"{PREFIX}-runtime", "ServiceName", role], rows)
+        backlog = widgets["Worker backlog per running task"]["metrics"]
+        self.assertEqual(backlog[-1], [{"expression": "m1 / m2",
+                                        "label": "Backlog per running worker task", "id": "e1"}])
+        self.assertEqual({row[-1]["id"] for row in backlog[:-1]}, {"m1", "m2"})
+        self.assertEqual(widgets["Graph retrieval duration (p95)"]["stat"], "p95")
+        self.assertLessEqual(len(dashboards), 3)
+        for purpose, dashboard in dashboards.items():
+            count = sum(len(widget["properties"].get("metrics", []))
+                        for widget in dashboard["body"]["widgets"])
+            self.assertLessEqual(count, 50, purpose)
 
     def test_dashboard_retirement_requires_explicit_course_cleanup(self):
         output = self.console("local.course_dashboards", {

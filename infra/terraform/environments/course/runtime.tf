@@ -45,7 +45,7 @@ locals {
       SCHOLARCHAIN_ANSWER_MODEL_VERSION = var.runtime_answer_model_version == null ? "" : var.runtime_answer_model_version
       SCHOLARCHAIN_LLM_MAX_INFLIGHT     = "1"
       SCHOLARCHAIN_LLM_MAX_TOKENS       = "2048"
-    })
+    }, local.runtime_mantle_env)
     graph    = local.runtime_graph_env
     evidence = {}
     worker = merge(local.runtime_vector_env, {
@@ -53,6 +53,78 @@ locals {
       SCHOLARCHAIN_DYNAMO_TABLES   = jsonencode({ for name, table in aws_dynamodb_table.data : name => table.name })
     })
   }
+  # Nova over bedrock-converse stays the default and adds no variable. Only bedrock-mantle
+  # names its provider, its SigV4 auth (the one wired mode) and any approved request tuning.
+  runtime_mantle = var.runtime_answer_provider == "bedrock-mantle"
+  runtime_mantle_env = local.runtime_mantle ? merge({
+    SCHOLARCHAIN_ANSWER_PROVIDER = "bedrock-mantle"
+    SCHOLARCHAIN_MANTLE_AUTH     = "sigv4"
+    },
+    var.runtime_mantle_token_parameter == null ? {} : { SCHOLARCHAIN_MANTLE_TOKEN_PARAMETER = var.runtime_mantle_token_parameter },
+    var.runtime_mantle_reasoning_effort == null ? {} : { SCHOLARCHAIN_MANTLE_REASONING_EFFORT = var.runtime_mantle_reasoning_effort },
+  ) : {}
+  runtime_scaling_defaults = {
+    query    = { min_capacity = 1, max_capacity = 3 }
+    graph    = { min_capacity = 1, max_capacity = 2 }
+    worker   = { min_capacity = 0, max_capacity = 2 }
+    evidence = { min_capacity = 0, max_capacity = 1 }
+  }
+  runtime_scaling_configured = {
+    for role in var.runtime_components : role => lookup(var.runtime_scaling_bounds, role, local.runtime_scaling_defaults[role])
+  }
+  # Only services with an approved nonzero count inside the stop-timed window get a
+  # range. Every other service, and a retired course, renders 0-0, so no policy can
+  # start a task outside the window. The stop action below then lowers both bounds.
+  runtime_scaling_limits = {
+    for role in local.runtime_roles : role => {
+      min_capacity = contains(local.runtime_active, role) ? local.runtime_scaling_configured[role].min_capacity : 0
+      max_capacity = contains(local.runtime_active, role) && !local.runtime_retired ? local.runtime_scaling_configured[role].max_capacity : 0
+    }
+  }
+  runtime_stop_actions = {
+    for role in local.runtime_active : role => {
+      name         = "${role}-course-stop"
+      schedule     = "at(${trimsuffix(var.runtime_stop_at, "Z")})"
+      min_capacity = 0
+      max_capacity = 0
+    }
+  }
+  runtime_cpu_policies = {
+    for role in setintersection(local.runtime_roles, ["query", "graph"]) : role => {
+      name               = "${role}-cpu-target"
+      metric             = "ECSServiceAverageCPUUtilization"
+      target_value       = var.runtime_cpu_target_percent
+      scale_out_cooldown = var.runtime_scale_out_cooldown_seconds
+      scale_in_cooldown  = var.runtime_scale_in_cooldown_seconds
+    }
+  }
+  runtime_backlog_expression = "m1 / m2"
+  # Backlog per task divides the visible embedding messages by the running worker tasks.
+  # The wake alarm covers the empty fleet, where that division has no data and target
+  # tracking cannot add the first task; it adds one task (ChangeInCapacity +1), so a missing
+  # or late RunningTaskCount datapoint can raise a busy worker by at most one task per
+  # cooldown and can never scale it in.
+  runtime_backlog_policies = {
+    for role in setintersection(local.runtime_roles, ["worker"]) : role => {
+      name               = "${role}-backlog-target"
+      wake_name          = "${role}-wake-from-zero"
+      target_value       = var.runtime_worker_backlog_target
+      scale_out_cooldown = var.runtime_scale_out_cooldown_seconds
+      scale_in_cooldown  = var.runtime_scale_in_cooldown_seconds
+      queue_name         = aws_sqs_queue.embedding.name
+      cluster_name       = local.runtime_name
+      service_name       = role
+      backlog_expression = local.runtime_backlog_expression
+      wake_expression    = "IF(FILL(m2, 0) < 1, m1, 0)"
+    }
+  }
+  # The wake alarm is metered, so it follows the alarm opt-in, and it needs a worker range
+  # above zero. It reads the configured range, not the window-rendered one, so a window
+  # opening or retiring never creates or deletes it.
+  runtime_wake_policies = var.enable_course_alarms ? {
+    for role, policy in local.runtime_backlog_policies : role => policy
+    if local.runtime_scaling_configured[role].max_capacity > 0
+  } : {}
 }
 
 resource "aws_ecr_repository" "runtime" {
@@ -85,6 +157,21 @@ resource "aws_ecs_cluster" "runtime" {
     precondition {
       condition     = length(var.runtime_desired_counts) == 0 || var.runtime_image_digest != null
       error_message = "Set desired counts only alongside an approved runtime image."
+    }
+    precondition {
+      condition = alltrue([
+        for role in local.runtime_active :
+        var.runtime_desired_counts[role] >= local.runtime_scaling_configured[role].min_capacity &&
+        var.runtime_desired_counts[role] <= local.runtime_scaling_configured[role].max_capacity
+      ])
+      error_message = "Each active runtime desired count must lie within its scaling bounds."
+    }
+    precondition {
+      condition = alltrue([
+        for role in local.runtime_active :
+        local.runtime_scaling_configured[role].min_capacity > 0 || !contains(keys(local.runtime_backlog_policies), role) || var.enable_course_alarms
+      ])
+      error_message = "An active worker that may scale to zero needs enable_course_alarms: target tracking can drain it to zero and only the wake alarm restarts it."
     }
     precondition {
       condition     = !local.runtime_retired || length(local.runtime_active) == 0
@@ -128,7 +215,7 @@ resource "aws_ecs_cluster" "runtime" {
     }
     precondition {
       condition = length(var.runtime_bedrock_model_ids) == 0 || alltrue([
-        for id in compact([var.runtime_answer_model_id, var.runtime_embedding_model_id]) :
+        for id in compact([local.runtime_mantle ? null : var.runtime_answer_model_id, var.runtime_embedding_model_id]) :
         contains(var.runtime_bedrock_model_ids, id)
       ])
       error_message = "Configured model IDs must appear in the release model approval list if provided."
@@ -252,6 +339,7 @@ resource "aws_ecs_service" "runtime" {
     aws_iam_role_policy_attachment.runtime_data,
     aws_iam_role_policy.runtime_queue,
     aws_iam_role_policy.runtime_model,
+    aws_iam_role_policy.runtime_mantle,
     aws_iam_role_policy.runtime_evidence,
     aws_iam_role_policy.runtime_graph,
   ]
@@ -263,23 +351,183 @@ resource "aws_appautoscaling_target" "runtime" {
   service_namespace  = "ecs"
   scalable_dimension = "ecs:service:DesiredCount"
   resource_id        = "service/${aws_ecs_cluster.runtime.name}/${aws_ecs_service.runtime[each.value].name}"
-  min_capacity       = 0
-  max_capacity       = local.runtime_retired ? 0 : 1
+  min_capacity       = local.runtime_scaling_limits[each.value].min_capacity
+  max_capacity       = local.runtime_scaling_limits[each.value].max_capacity
 }
 
 resource "aws_appautoscaling_scheduled_action" "runtime_stop" {
-  for_each = local.runtime_active
+  for_each = local.runtime_stop_actions
 
-  name               = "${each.value}-course-stop"
-  service_namespace  = aws_appautoscaling_target.runtime[each.value].service_namespace
-  scalable_dimension = aws_appautoscaling_target.runtime[each.value].scalable_dimension
-  resource_id        = aws_appautoscaling_target.runtime[each.value].resource_id
-  schedule           = "at(${trimsuffix(var.runtime_stop_at, "Z")})"
+  name               = each.value.name
+  service_namespace  = aws_appautoscaling_target.runtime[each.key].service_namespace
+  scalable_dimension = aws_appautoscaling_target.runtime[each.key].scalable_dimension
+  resource_id        = aws_appautoscaling_target.runtime[each.key].resource_id
+  schedule           = each.value.schedule
   timezone           = "UTC"
 
   scalable_target_action {
-    min_capacity = 0
-    max_capacity = 0
+    min_capacity = each.value.min_capacity
+    max_capacity = each.value.max_capacity
+  }
+}
+
+# Policies can only move the count inside the target bounds above, so the scheduled
+# stop, which sets both bounds to zero, always wins over them.
+resource "aws_appautoscaling_policy" "runtime_cpu" {
+  for_each = local.runtime_cpu_policies
+
+  name               = each.value.name
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.runtime[each.key].service_namespace
+  scalable_dimension = aws_appautoscaling_target.runtime[each.key].scalable_dimension
+  resource_id        = aws_appautoscaling_target.runtime[each.key].resource_id
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = each.value.target_value
+    scale_out_cooldown = each.value.scale_out_cooldown
+    scale_in_cooldown  = each.value.scale_in_cooldown
+
+    predefined_metric_specification {
+      predefined_metric_type = each.value.metric
+    }
+  }
+}
+
+resource "aws_appautoscaling_policy" "runtime_backlog" {
+  for_each = local.runtime_backlog_policies
+
+  name               = each.value.name
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.runtime[each.key].service_namespace
+  scalable_dimension = aws_appautoscaling_target.runtime[each.key].scalable_dimension
+  resource_id        = aws_appautoscaling_target.runtime[each.key].resource_id
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = each.value.target_value
+    scale_out_cooldown = each.value.scale_out_cooldown
+    scale_in_cooldown  = each.value.scale_in_cooldown
+
+    customized_metric_specification {
+      metrics {
+        id          = "m1"
+        label       = "Visible embedding messages"
+        return_data = false
+
+        metric_stat {
+          stat = "Sum"
+
+          metric {
+            namespace   = "AWS/SQS"
+            metric_name = "ApproximateNumberOfMessagesVisible"
+
+            dimensions {
+              name  = "QueueName"
+              value = each.value.queue_name
+            }
+          }
+        }
+      }
+
+      metrics {
+        id          = "m2"
+        label       = "Running worker tasks"
+        return_data = false
+
+        metric_stat {
+          stat = "Average"
+
+          metric {
+            namespace   = "ECS/ContainerInsights"
+            metric_name = "RunningTaskCount"
+
+            dimensions {
+              name  = "ClusterName"
+              value = each.value.cluster_name
+            }
+
+            dimensions {
+              name  = "ServiceName"
+              value = each.value.service_name
+            }
+          }
+        }
+      }
+
+      metrics {
+        id          = "e1"
+        label       = "Backlog per running worker task"
+        expression  = each.value.backlog_expression
+        return_data = true
+      }
+    }
+  }
+}
+
+resource "aws_appautoscaling_policy" "runtime_wake" {
+  for_each = local.runtime_wake_policies
+
+  name               = each.value.wake_name
+  policy_type        = "StepScaling"
+  service_namespace  = aws_appautoscaling_target.runtime[each.key].service_namespace
+  scalable_dimension = aws_appautoscaling_target.runtime[each.key].scalable_dimension
+  resource_id        = aws_appautoscaling_target.runtime[each.key].resource_id
+
+  step_scaling_policy_configuration {
+    adjustment_type         = "ChangeInCapacity"
+    cooldown                = each.value.scale_out_cooldown
+    metric_aggregation_type = "Maximum"
+
+    step_adjustment {
+      metric_interval_lower_bound = 0
+      scaling_adjustment          = 1
+    }
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "runtime_wake" {
+  for_each = local.runtime_wake_policies
+
+  alarm_name          = "${local.name_prefix}-${each.value.wake_name}"
+  alarm_description   = "Messages wait while no worker task runs; adds one worker task within the target bounds."
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_appautoscaling_policy.runtime_wake[each.key].arn]
+
+  metric_query {
+    id          = "m1"
+    label       = "Visible embedding messages"
+    return_data = false
+
+    metric {
+      namespace   = "AWS/SQS"
+      metric_name = "ApproximateNumberOfMessagesVisible"
+      period      = 60
+      stat        = "Sum"
+      dimensions  = { QueueName = each.value.queue_name }
+    }
+  }
+
+  metric_query {
+    id          = "m2"
+    label       = "Running worker tasks"
+    return_data = false
+
+    metric {
+      namespace   = "ECS/ContainerInsights"
+      metric_name = "RunningTaskCount"
+      period      = 60
+      stat        = "Average"
+      dimensions  = { ClusterName = each.value.cluster_name, ServiceName = each.value.service_name }
+    }
+  }
+
+  metric_query {
+    id          = "e1"
+    label       = "Backlog while no worker runs"
+    expression  = each.value.wake_expression
+    return_data = true
   }
 }
 

@@ -17,6 +17,17 @@ variable "course_alarm_topic_arn" {
   }
 }
 
+variable "course_graph_p95_latency_ms" {
+  description = "Alarm threshold for the p95 of graph retrieval duration (ScholarChain/Neptune QueryDurationMs)."
+  type        = number
+  default     = 2000
+
+  validation {
+    condition     = var.course_graph_p95_latency_ms >= 100 && var.course_graph_p95_latency_ms <= 60000
+    error_message = "Use a graph retrieval p95 threshold from 100 to 60000 milliseconds."
+  }
+}
+
 variable "enable_course_dashboards" {
   description = "Keep the three course dashboards enabled. Use the explicit delete setting after final evidence capture."
   type        = bool
@@ -59,28 +70,58 @@ locals {
   alarm_targets = var.course_alarm_topic_arn == null ? [] : [var.course_alarm_topic_arn]
   course_alarms = {
     worker-dlq = {
-      namespace   = "AWS/SQS"
-      metric_name = "ApproximateNumberOfMessagesVisible"
-      dimensions  = { QueueName = aws_sqs_queue.embedding_dead_letter.name }
-      threshold   = 1
+      namespace           = "AWS/SQS"
+      metric_name         = "ApproximateNumberOfMessagesVisible"
+      dimensions          = { QueueName = aws_sqs_queue.embedding_dead_letter.name }
+      statistic           = "Maximum"
+      extended_statistic  = null
+      threshold           = 1
+      evaluation_periods  = 1
+      datapoints_to_alarm = 1
     }
     worker-age = {
-      namespace   = "AWS/SQS"
-      metric_name = "ApproximateAgeOfOldestMessage"
-      dimensions  = { QueueName = aws_sqs_queue.embedding.name }
-      threshold   = 300
+      namespace           = "AWS/SQS"
+      metric_name         = "ApproximateAgeOfOldestMessage"
+      dimensions          = { QueueName = aws_sqs_queue.embedding.name }
+      statistic           = "Maximum"
+      extended_statistic  = null
+      threshold           = 300
+      evaluation_periods  = 1
+      datapoints_to_alarm = 1
     }
     pipeline-failed = {
-      namespace   = "AWS/States"
-      metric_name = "ExecutionsFailed"
-      dimensions  = { StateMachineArn = aws_sfn_state_machine.bounded.arn }
-      threshold   = 1
+      namespace           = "AWS/States"
+      metric_name         = "ExecutionsFailed"
+      dimensions          = { StateMachineArn = aws_sfn_state_machine.bounded.arn }
+      statistic           = "Maximum"
+      extended_statistic  = null
+      threshold           = 1
+      evaluation_periods  = 1
+      datapoints_to_alarm = 1
     }
+    # The services emit one ApiErrors count of 1 per server-side failure, so five failures
+    # in a one-minute period are a Sum of 5; a Maximum could never exceed 1.
     query-errors = {
-      namespace   = "ScholarChain"
-      metric_name = "ApiErrors"
-      dimensions  = { Environment = var.environment }
-      threshold   = 5
+      namespace           = "ScholarChain"
+      metric_name         = "ApiErrors"
+      dimensions          = { Environment = var.environment }
+      statistic           = "Sum"
+      extended_statistic  = null
+      threshold           = 5
+      evaluation_periods  = 1
+      datapoints_to_alarm = 1
+    }
+    # The query and graph roles emit this duration per Neptune call from the same
+    # service code; two of three one-minute periods must breach the p95.
+    graph-retrieval-p95 = {
+      namespace           = "ScholarChain/Neptune"
+      metric_name         = "QueryDurationMs"
+      dimensions          = { Environment = var.environment }
+      statistic           = null
+      extended_statistic  = "p95"
+      threshold           = var.course_graph_p95_latency_ms
+      evaluation_periods  = 3
+      datapoints_to_alarm = 2
     }
   }
 
@@ -204,6 +245,19 @@ locals {
           metrics = [for pair in setproduct(local.dashboard_runtime_roles, ["CPUUtilization", "MemoryUtilization"]) :
             ["AWS/ECS", pair[1], "ClusterName", local.runtime_name, "ServiceName", pair[0]]
           ]
+          }, {
+          title = "Worker backlog per running task"
+          metrics = [
+            ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", aws_sqs_queue.embedding.name, { id = "m1", stat = "Sum", visible = false }],
+            ["ECS/ContainerInsights", "RunningTaskCount", "ClusterName", local.runtime_name, "ServiceName", "worker", { id = "m2", stat = "Average", visible = false }],
+            [{ expression = local.runtime_backlog_expression, label = "Backlog per running worker task", id = "e1" }],
+          ]
+          }, {
+          title = "Graph retrieval duration (p95)"
+          stat  = "p95"
+          metrics = [
+            ["ScholarChain/Neptune", "QueryDurationMs", "Environment", var.environment],
+          ]
         },
         local.dashboard_queue_widget,
       ]
@@ -244,12 +298,14 @@ resource "aws_cloudwatch_metric_alarm" "course" {
 
   alarm_name          = "${local.name_prefix}-${each.key}"
   comparison_operator = "GreaterThanOrEqualToThreshold"
-  evaluation_periods  = 1
+  evaluation_periods  = each.value.evaluation_periods
+  datapoints_to_alarm = each.value.datapoints_to_alarm
   metric_name         = each.value.metric_name
   namespace           = each.value.namespace
   dimensions          = each.value.dimensions
   period              = 60
-  statistic           = "Maximum"
+  statistic           = each.value.statistic
+  extended_statistic  = each.value.extended_statistic
   threshold           = each.value.threshold
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.alarm_targets

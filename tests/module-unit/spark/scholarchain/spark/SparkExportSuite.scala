@@ -1092,16 +1092,150 @@ final class SparkExportSuite extends FunSuite:
       "invalid J09 part path"
     )
     reject(
-      Vector.fill(256)(ujson.Obj("path" -> "works/part-12345", "sha256" -> ("0" * 64))),
+      Vector.fill(8192)(ujson.Obj("path" -> "works/part-12345", "sha256" -> ("0" * 64))),
       "too many cloud input objects"
     )
   }
 
-  test("cloud publication rejects a source file that grows beyond the staging byte cap") {
-    val input = fixture("cloud-oversized", Vector(work("conf/test/Oversized", 2011, "A")))
+  test("cloud publication refuses an object count over the run's stated bound") {
+    val input = fixture("cloud-bounded-objects", Vector(work("conf/test/Bounded", 2011, "A")))
     val spec = cloudSpec(input)
+    val listed = ujson.read(Files.readString(Path.of(URI.create(spec.inputInventory.get))))
+    val count = listed("j09").arr.size
+    val published = root.resolve("cloud-bounded-objects-output")
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(
+        spec.copy(maxInputObjects = count - 1),
+        root.resolve("cloud-bounded-objects-stage"),
+        published
+      )
+    }
+    assert(error.getMessage.contains("too many cloud input objects"))
+    assert(!Files.exists(published))
+  }
+
+  test("the staging bounds are validated, defaulted and bound into the run manifest") {
+    val input = fixture("cloud-bound-params", Vector(work("conf/test/BoundParams", 2011, "A")))
+    val spec = cloudSpec(input)
+    assertEquals(spec.maxInputBytes, 2L * 1024L * 1024L * 1024L)
+    assertEquals(spec.maxInputObjects, 8192)
+    Vector[() => Any](
+      () => spec.copy(maxInputBytes = 0L),
+      () => spec.copy(maxInputBytes = 2L * 1024L * 1024L * 1024L + 1L),
+      () => spec.copy(maxInputObjects = 0),
+      () => spec.copy(maxInputObjects = 8193)
+    ).foreach { bad =>
+      val error = intercept[IllegalArgumentException](bad())
+      assert(error.getMessage.contains("cloud input"))
+    }
+    val bounded = spec.copy(maxInputBytes = 4L * 1024L * 1024L, maxInputObjects = 64)
+    val result = cloudRun(
+      bounded,
+      root.resolve("cloud-bound-params-stage"),
+      root.resolve("cloud-bound-params-output")
+    )
+    assertEquals(result.runManifest.parameters("maxInputBytes"), "4194304")
+    assertEquals(result.runManifest.parameters("maxInputObjects"), "64")
+  }
+
+  private def cliArgs(extra: String*): Array[String] =
+    (Vector(
+      "--j09",
+      "file:///j09",
+      "--output-root",
+      "hdfs:///cloud-staging",
+      "--bucket",
+      "fixture",
+      "--start-year",
+      "2000",
+      "--end-year",
+      "2010",
+      "--partitions",
+      "2",
+      "--code-version",
+      "t",
+      "--publish-root",
+      "s3://fixture/pipeline-work/cli-test/spark/",
+      "--j09-manifest-sha256",
+      "0" * 64,
+      "--input-inventory",
+      "s3://fixture/pipeline-work/cli-test/inventory.json",
+      "--input-inventory-sha256",
+      "1" * 64
+    ) ++ extra).toArray
+
+  test("the CLI parses the staging bounds and defaults them to the ceilings") {
+    val (plain, _) = SparkExportMain.parse(cliArgs())
+    assertEquals(plain.maxInputBytes, 2L * 1024L * 1024L * 1024L)
+    assertEquals(plain.maxInputObjects, 8192)
+    val (bounded, _) =
+      SparkExportMain.parse(cliArgs("--max-input-bytes", "4194304", "--max-input-objects", "64"))
+    assertEquals(bounded.maxInputBytes, 4194304L)
+    assertEquals(bounded.maxInputObjects, 64)
+  }
+
+  test("a malformed or out-of-range staging bound is a clear usage error") {
+    Vector(
+      Seq("--max-input-bytes", "2GiB") -> "--max-input-bytes must be a whole number of bytes",
+      Seq("--max-input-bytes", "") -> "--max-input-bytes must be a whole number of bytes",
+      Seq("--max-input-bytes", "1.5") -> "--max-input-bytes must be a whole number of bytes",
+      Seq("--max-input-objects", "many") -> "--max-input-objects must be a whole number",
+      Seq("--max-input-objects", "99999999999") -> "--max-input-objects must be a whole number",
+      Seq("--max-input-bytes", "0") -> "cloud input byte bound must be",
+      Seq("--max-input-bytes", "2147483649") -> "cloud input byte bound must be",
+      Seq("--max-input-objects", "0") -> "cloud input object bound must be",
+      Seq("--max-input-objects", "8193") -> "cloud input object bound must be"
+    ).foreach { (extra, expected) =>
+      val error = intercept[IllegalArgumentException](SparkExportMain.parse(cliArgs(extra*)))
+      assert(error.getMessage.contains(expected), s"$extra: ${error.getMessage}")
+      assert(!error.isInstanceOf[NumberFormatException], s"$extra")
+    }
+  }
+
+  test("local runs reject the staging bounds, which apply to cloud publication only") {
+    val local = Array(
+      "--j09",
+      "file:///j09",
+      "--output-root",
+      "file:///out",
+      "--bucket",
+      "fixture",
+      "--start-year",
+      "2000",
+      "--end-year",
+      "2010",
+      "--partitions",
+      "2",
+      "--code-version",
+      "t"
+    )
+    SparkExportMain.parse(local)
+    Vector(
+      Seq("--max-input-bytes", "4194304"),
+      Seq("--max-input-objects", "64"),
+      Seq("--max-input-bytes", "2147483648")
+    ).foreach { extra =>
+      val error = intercept[IllegalArgumentException](SparkExportMain.parse(local ++ extra))
+      assert(error.getMessage.contains("apply only to cloud publication"), error.getMessage)
+    }
+    val input = fixture("local-bounds", Vector(work("conf/test/LocalBounds", 2011, "A")))
+    val spec = SparkExportMain.Spec(
+      input.toUri.toASCIIString,
+      root.resolve("local-bounds-out").toString,
+      "fixture",
+      window,
+      2,
+      "test"
+    )
+    val error = intercept[IllegalArgumentException](spec.copy(maxInputObjects = 64))
+    assert(error.getMessage.contains("apply only to cloud publication"), error.getMessage)
+  }
+
+  test("cloud publication rejects a source file that grows beyond the stated byte bound") {
+    val input = fixture("cloud-oversized", Vector(work("conf/test/Oversized", 2011, "A")))
+    val spec = cloudSpec(input).copy(maxInputBytes = 1024L * 1024L)
     Using.resource(new RandomAccessFile(input.resolve("works/part-00000").toFile, "rw")) {
-      _.setLength(64L * 1024L * 1024L + 1L)
+      _.setLength(1024L * 1024L + 1L)
     }
     val published = root.resolve("cloud-oversized-output")
     val error = intercept[IllegalArgumentException] {

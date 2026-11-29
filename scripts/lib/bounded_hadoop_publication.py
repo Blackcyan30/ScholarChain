@@ -72,8 +72,14 @@ BRIDGE = "j09/_input-inventory.json"
 INDEX = "_publication-index.json"
 SEAL = "_PUBLICATION_SUCCESS"
 STAGE_METADATA = {MANIFEST, COUNTERS, SUCCESS}
-MAX_OBJECTS = 256
-MAX_BYTES = 64 * 1024 * 1024
+# The sample keeps its original bounds. A larger input takes the signed handoff bounds,
+# which Spark's staging reader shares (2 GiB and 8192 objects). One S3 listing page holds
+# at most 1000 keys, so the publisher's own object count stays within a single page.
+SAMPLE_MAX_OBJECTS = 256
+SAMPLE_MAX_BYTES = 64 * 1024 * 1024
+HANDOFF_MAX_OBJECTS = 8192
+HANDOFF_MAX_BYTES = 2 * 1024 * 1024 * 1024
+LISTING_MAX_OBJECTS = 1000
 METADATA_BYTES = 1024 * 1024
 ROW_BYTES = 64 * 1024
 PART = re.compile(r"([a-z-]+)/part-[mr]-[0-9]+[.]gz")
@@ -112,6 +118,10 @@ class Scope:
     run_id: str
     label: str
     revision: str
+    source_sha: str = SAMPLE_SHA
+    max_objects: int = HANDOFF_MAX_OBJECTS
+    max_bytes: int = HANDOFF_MAX_BYTES
+    min_works: int = 0
 
     def __post_init__(self):
         require(matches(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", self.bucket),
@@ -121,6 +131,23 @@ class Scope:
         require(matches(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", self.label),
                 "invalid snapshot label")
         require(matches(HEX_COMMIT, self.revision), "expected a full Git commit SHA")
+        require(matches(HEX_SHA, self.source_sha), "invalid source SHA-256")
+        require(all(type(value) is int for value in (self.max_objects, self.max_bytes, self.min_works))
+                and 1 <= self.max_objects <= HANDOFF_MAX_OBJECTS
+                and 1 <= self.max_bytes <= HANDOFF_MAX_BYTES and 0 <= self.min_works <= 10**12,
+                "invalid signed handoff bounds")
+
+    @property
+    def sample(self):
+        return self.source_sha == SAMPLE_SHA
+
+    @property
+    def object_limit(self):
+        return min(self.max_objects, SAMPLE_MAX_OBJECTS if self.sample else LISTING_MAX_OBJECTS)
+
+    @property
+    def byte_limit(self):
+        return min(self.max_bytes, SAMPLE_MAX_BYTES) if self.sample else self.max_bytes
 
     @property
     def prefix(self):
@@ -155,7 +182,7 @@ class S3:
         )
         require(data.get("IsTruncated") is False, "truncated Hadoop publication key listing")
         keys = [row.get("Key") for row in data.get("Contents", [])]
-        require(len(keys) == len(set(keys)) == data.get("KeyCount") and len(keys) <= MAX_OBJECTS
+        require(len(keys) == len(set(keys)) == data.get("KeyCount") and len(keys) <= self.scope.object_limit
                 and all(key and key.startswith(self.scope.prefix) for key in keys),
                 "invalid bounded Hadoop publication key listing")
         return {key[len(self.scope.prefix):] for key in keys}
@@ -210,7 +237,7 @@ def driver_stages(result_file, scope):
         "version", "sourceSha256", "codeVersion", "j09ManifestSha256", "stages",
     })
     require(type(result["version"]) is int and result["version"] == 1
-            and result["sourceSha256"] == SAMPLE_SHA and result["codeVersion"] == scope.revision,
+            and result["sourceSha256"] == scope.source_sha and result["codeVersion"] == scope.revision,
             "driver result differs from approved sample or code revision")
     stages = result["stages"]
     require(isinstance(stages, list) and len(stages) == len(JOBS), "expected four Hadoop stages")
@@ -239,13 +266,13 @@ def driver_stages(result_file, scope):
     return stages
 
 
-def stage_inventory(receipt_file, stage, stage_number):
+def stage_inventory(receipt_file, stage, stage_number, scope):
     receipt = read_json(receipt_file.read_bytes(), RECEIPT, fields={"version", "stage", "artifacts"})
     expected_stage = "/".join(stage["path"].split("/")[-3:])
     require(type(receipt["version"]) is int and receipt["version"] == 1
             and receipt["stage"] == expected_stage, "stage receipt belongs to a different stage")
     artifacts = receipt["artifacts"]
-    require(isinstance(artifacts, dict) and len(artifacts) <= MAX_OBJECTS
+    require(isinstance(artifacts, dict) and len(artifacts) <= scope.object_limit
             and STAGE_METADATA <= artifacts.keys(), "invalid stage receipt artifact count or metadata")
     parts = {}
     partitions = STAGE_PARTITIONS[stage_number]
@@ -263,7 +290,46 @@ def stage_inventory(receipt_file, stage, stage_number):
     return parts
 
 
-def verify_stage(files, number, stage, scope):
+def stage_counters(number, counters, history, scope):
+    """Check one stage's counters; the sample is pinned exactly, other inputs by lineage."""
+    require(all(type(value) is int and value >= 0 for value in counters.values()),
+            f"invalid counters for {JOBS[number]}")
+    if scope.sample:
+        require(all(counters.get(key) == value for key, value in STAGE_COUNTERS[number].items()),
+                f"unexpected sample counters for {JOBS[number]}")
+        return
+    names = tuple(STAGE_COUNTERS[number])
+    require(all(name in counters for name in names), f"missing counters for {JOBS[number]}")
+    require(counters["ACCEPTED_RECORDS"] + counters["REJECTED_RECORDS"] == counters["INPUT_RECORDS"],
+            f"inconsistent record counters for {JOBS[number]}")
+    if number == 0:
+        # Hadoop's own invariant (JobSupport.reconcile): every rejected record and every
+        # dropped field writes one reject row. A missing FIELD_DROPS means none were dropped.
+        require(counters["WORKS_WRITTEN"] == counters["ACCEPTED_RECORDS"]
+                and counters["DETAILS_WRITTEN"] == counters["WORKS_WRITTEN"]
+                and counters["REJECTS_WRITTEN"] == counters["REJECTED_RECORDS"]
+                + counters.get("FIELD_DROPS", 0),
+                "J01 counters differ from the signed input")
+        # The floor is on accepted works; INPUT_RECORDS also counts every other record type.
+        require(counters["ACCEPTED_RECORDS"] >= scope.min_works,
+                "J01 accepted works are below the signed input floor")
+    elif number == 1:
+        require(counters["INPUT_RECORDS"] == history[0]["ACCEPTED_RECORDS"],
+                "J07 input differs from J01 accepted records")
+    elif number == 2:
+        require(counters["INPUT_RECORDS"] == history[1]["TEAMS_WRITTEN"],
+                "J08 input differs from J07 teams")
+
+
+def expected_j09_rows(history):
+    j01, j07, j08 = history[:3]
+    counts = {"works": j01["WORKS_WRITTEN"], "mentions": j01["MENTIONS_WRITTEN"],
+              "authorship": j07["AUTHORSHIP_WRITTEN"], "teams": j07["TEAMS_WRITTEN"],
+              "pairs": j08["EMITTED_PAIRS"]}
+    return {name: (J09_TYPES[name][0], J09_TYPES[name][1], counts[name]) for name in J09_TYPES}
+
+
+def verify_stage(files, number, stage, scope, history):
     manifest = read_json(files[MANIFEST].read_bytes(), MANIFEST)
     expected = {
         "recordType": "RunManifest", "schemaVersion": 1, "runId": stage["runId"],
@@ -274,22 +340,22 @@ def verify_stage(files, number, stage, scope):
             and all(manifest.get(key) == value for key, value in expected.items()),
             f"unexpected manifest identity or lineage for {stage['jobName']}")
     counters = read_json(files[COUNTERS].read_bytes(), COUNTERS)
-    require(all(type(value) is int and value >= 0 for value in counters.values()) and
-            all(counters.get(key) == value for key, value in STAGE_COUNTERS[number].items()),
-            f"unexpected sample counters for {stage['jobName']}")
+    stage_counters(number, counters, history, scope)
+    history.append(counters)
     require(files[SUCCESS].stat().st_size == 0, "expected an empty Hadoop completion marker")
     if number == 0:
         verify_typed_rows(
             {name: path for name, path in files.items() if name.startswith("rejects/")},
-            {"rejects": ("RejectRecord", 1, 1)}, "J01 rejects",
+            {"rejects": ("RejectRecord", 1, 1 if scope.sample else counters["REJECTS_WRITTEN"])},
+            "J01 rejects",
         )
     if number == len(JOBS) - 1:
         params = manifest.get("parameters")
         require(isinstance(params, dict) and params.get("policyVersion") == "graph-export-v2"
-                and params.get("sourceInputSha256") == SAMPLE_SHA
+                and params.get("sourceInputSha256") == scope.source_sha
                 and params.get("outputSnapshotId") == scope.snapshot,
-                "J09 v2 manifest does not bind the sample and snapshot")
-        verify_typed_rows(files, J09_TYPES, "J09")
+                "J09 v2 manifest does not bind the signed input and snapshot")
+        verify_typed_rows(files, J09_TYPES if scope.sample else expected_j09_rows(history), "J09")
 
 
 def verify_typed_rows(files, partitions, label):
@@ -318,11 +384,12 @@ def verify_typed_rows(files, partitions, label):
 def materialize(scope, directory, fetch, *, remote):
     """Reconstruct the expected publication from the receipt and its stage bytes."""
     objects = {}
-    remaining = MAX_BYTES
+    history = []
+    remaining = scope.byte_limit
 
     def save(name, *, source=None, expected=None, limit=METADATA_BYTES):
         nonlocal remaining
-        require(len(objects) < MAX_OBJECTS - 2, "too many Hadoop publication objects")
+        require(len(objects) < scope.object_limit - 2, "too many Hadoop publication objects")
         local = directory / name
         local.parent.mkdir(parents=True, exist_ok=True)
         permitted = min(limit, remaining)
@@ -343,15 +410,15 @@ def materialize(scope, directory, fetch, *, remote):
         source = stage["path"]
         receipt = save(prefix + RECEIPT, source=f"{source}/{RECEIPT}",
                        expected=stage["receiptSha256"])
-        inventory = stage_inventory(receipt, stage, number)
+        inventory = stage_inventory(receipt, stage, number, scope)
         require(inventory[MANIFEST] == stage["manifestSha256"],
                 "stage manifest SHA-256 differs from driver result")
         parts = {
             name: save(prefix + name, source=f"{source}/{name}", expected=digest,
-                       limit=MAX_BYTES if PART.fullmatch(name) else METADATA_BYTES)
+                       limit=scope.byte_limit if PART.fullmatch(name) else METADATA_BYTES)
             for name, digest in sorted(inventory.items())
         }
-        verify_stage(parts, number, stage, scope)
+        verify_stage(parts, number, stage, scope, history)
         if number == len(JOBS) - 1:
             j09_inventory = inventory
 
@@ -366,18 +433,18 @@ def materialize(scope, directory, fetch, *, remote):
     if remote:
         require(save(BRIDGE).read_bytes() == bridge, "Spark input inventory differs from J09 bytes")
     else:
-        require(len(objects) < MAX_OBJECTS - 2 and len(bridge) <= remaining,
+        require(len(objects) < scope.object_limit - 2 and len(bridge) <= remaining,
                 "Spark input inventory exceeds publication bounds")
         artifact = directory / BRIDGE
         artifact.write_bytes(bridge)
         objects[BRIDGE] = {"path": BRIDGE, "size": len(bridge), "sha256": sha256(artifact)}
-    return stages, objects
+    return stages, objects, history
 
 
 def index_bytes(scope, objects):
     return json_bytes({
         "schemaVersion": 1, "runId": scope.run_id, "codeVersion": scope.revision,
-        "datasetSnapshot": scope.label, "sourceSha256": SAMPLE_SHA,
+        "datasetSnapshot": scope.label, "sourceSha256": scope.source_sha,
         "artifacts": sorted(objects.values(), key=lambda row: row["path"]),
     })
 
@@ -392,7 +459,7 @@ def verify(scope, s3, directory):
     def download(name, target, limit, _source):
         s3.download(name, target, limit)
 
-    stages, objects = materialize(scope, directory, download, remote=True)
+    stages, objects, history = materialize(scope, directory, download, remote=True)
     require(index.read_bytes() == index_bytes(scope, objects),
             "Hadoop publication inventory differs from readback bytes")
     require(s3.keys() == objects.keys() | {INDEX, SEAL}, "unexpected Hadoop publication keys")
@@ -406,7 +473,13 @@ def verify(scope, s3, directory):
         "j09ManifestSha256": stages[-1]["manifestSha256"],
         "inputInventoryS3Uri": scope.uri(BRIDGE), "inputInventorySha256": objects[BRIDGE]["sha256"],
         "stageRunIds": [stage["runId"] for stage in stages],
-        "acceptedRecords": 264, "rejectedRecords": 0, "pairRecords": 107,
+        "sourceSha256": scope.source_sha,
+        # J09 totals plus the J01 counters a post-Hadoop gate reads from the receipt.
+        "acceptedRecords": history[3]["ACCEPTED_RECORDS"],
+        "rejectedRecords": history[3]["REJECTED_RECORDS"],
+        "pairRecords": history[2]["EMITTED_PAIRS"],
+        "hadoopAcceptedRecords": history[0]["ACCEPTED_RECORDS"],
+        "hadoopInputRecords": history[0]["INPUT_RECORDS"],
     }
 
 
@@ -419,7 +492,7 @@ def publish(scope, s3, directory, result_file):
                     "missing or oversized local Hadoop driver result")
             shutil.copyfile(result_file, target)
 
-    _, objects = materialize(scope, directory, download, remote=False)
+    _, objects, _ = materialize(scope, directory, download, remote=False)
     index, seal = directory / INDEX, directory / SEAL
     index.write_bytes(index_bytes(scope, objects))
     seal.write_bytes(f"sha256:{sha256(index)}\n".encode())
@@ -451,12 +524,17 @@ def main(argv=None):
         cli.add_argument("--run-id", required=True)
         cli.add_argument("--snapshot-label", required=True)
         cli.add_argument("--code-version", required=True)
+        cli.add_argument("--source-sha256", default=SAMPLE_SHA)
+        cli.add_argument("--max-objects", type=int, default=HANDOFF_MAX_OBJECTS)
+        cli.add_argument("--max-bytes", type=int, default=HANDOFF_MAX_BYTES)
+        cli.add_argument("--min-accepted-works", type=int, default=0)
         if action == "publish":
             cli.add_argument("--result-file", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
         scope = Scope(args.bucket, args.expected_bucket_owner, args.run_id,
-                      args.snapshot_label, args.code_version)
+                      args.snapshot_label, args.code_version, args.source_sha256,
+                      args.max_objects, args.max_bytes, args.min_accepted_works)
         with TemporaryDirectory(prefix="scholarchain-hadoop-") as scratch:
             root = Path(scratch)
             s3 = S3(scope)

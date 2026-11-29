@@ -48,7 +48,14 @@ enum RouteAccess:
   case Query, Job, JobResult, Evidence, QueryEvidence, GraphNode, GraphNeighbors, Explain, Metrics
 
 final case class Caller(subject: String, tenant: String)
-final case class RequestContext(caller: Caller, requestId: String, traceId: String)
+
+/** `storedFailure` is set by a route that answers with a failure already stored by an earlier
+  * request, so the dispatcher does not count the same failure again for each replay. It is a body
+  * field, so it takes no part in equality.
+  */
+final case class RequestContext(caller: Caller, requestId: String, traceId: String):
+  val storedFailure: java.util.concurrent.atomic.AtomicBoolean =
+    new java.util.concurrent.atomic.AtomicBoolean(false)
 
 /** Verify credentials and permissions for the named operation. Application ports can use Caller for
   * resource-level authorization.

@@ -975,6 +975,91 @@ class Phase12OpsTests(unittest.TestCase):
         self.assertIn("fixture-curated", checked)
         self.assertIn(ACCOUNT, checked)
 
+    def test_larger_hadoop_readback_signs_input_bounds_and_exposes_accepted_records(self):
+        run_id = "bounded-large"
+        prefix = f"s3://fixture-curated/pipeline-work/{run_id}/hadoop/"
+        larger = "ab" * 32
+        binding = GRAPH_BINDING | {
+            "sourceSha256": larger, "minAcceptedWorks": 100000,
+            "maxInputBytes": 1 << 30, "maxInputObjects": 4096, "executionSeconds": 7200,
+        }
+        self.assertEqual(ops.pipeline_binding(binding, COMMIT), binding)
+        report = {
+            "runId": run_id, "clusterId": "j-FIXTURE", "mode": "hadoop-j09",
+            "evidencePrefix": prefix, "manifestS3Uri": prefix + "j09/_run-manifest.json",
+            "publicationSealS3Uri": prefix + "_PUBLICATION_SUCCESS",
+            "datasetSnapshot": "sample", "codeVersion": COMMIT, "releaseLabel": "emr-7.14.0",
+            "logUri": "s3://fixture-logs/emr/j-FIXTURE/",
+        }
+        readback = {key: report[key] for key in (
+            "runId", "mode", "evidencePrefix", "manifestS3Uri", "publicationSealS3Uri",
+            "datasetSnapshot", "codeVersion")} | {
+            "schemaVersion": 1, "sourceSha256": larger, "acceptedRecords": 2640000,
+            "rejectedRecords": 0, "pairRecords": 1070000, "hadoopAcceptedRecords": 100100,
+            "hadoopInputRecords": 100123,
+            "j09S3Uri": prefix + "j09/", "inputInventoryS3Uri": prefix + "j09/_input-inventory.json",
+            "publicationIndexS3Uri": prefix + "_publication-index.json",
+            "j09ManifestSha256": "a" * 64, "inputInventorySha256": "b" * 64,
+            "publicationIndexSha256": "c" * 64,
+            "stageRunIds": [f"run:{n:032x}" for n in range(1, 5)],
+        }
+        for changed, accepted in ((None, True), ({"hadoopAcceptedRecords": 99999}, False),
+                                  ({"sourceSha256": ops.HADOOP_SOURCE_SHA}, False),
+                                  ({"acceptedRecords": 0}, False)):
+            evidence = {"output": report, "stateMachineArn": MACHINE}
+            with (patch.object(ops, "verify_pipeline_cluster"),
+                  patch.object(ops, "command", return_value=json.dumps(readback | (changed or {})))
+                  as command):
+                if accepted:
+                    ops.verify_hadoop_execution(operator(), binding, evidence, ops.time.monotonic() + 60)
+                    self.assertEqual(evidence["hadoopReadback"]["hadoopAcceptedRecords"], 100100)
+                else:
+                    with self.assertRaisesRegex(ops.OperationError, "readback differs"):
+                        ops.verify_hadoop_execution(operator(), binding, evidence,
+                                                    ops.time.monotonic() + 60)
+            flags = command.call_args.args[0]
+            self.assertEqual(flags[flags.index("--source-sha256") + 1], larger)
+            self.assertEqual(flags[flags.index("--min-accepted-works") + 1], "100000")
+            self.assertEqual(flags[flags.index("--max-bytes") + 1], str(1 << 30))
+            self.assertEqual(flags[flags.index("--max-objects") + 1], "4096")
+
+    def test_the_operator_wait_covers_the_signed_run_window_and_no_more(self):
+        sample = ops.pipeline_binding(GRAPH_BINDING, COMMIT)
+        self.assertEqual(ops.pipeline_wait_limit(sample), 3900)
+        self.assertEqual(ops.pipeline_wait_limit(None), 1800)
+        signed = SPARK_BINDING | {"maxInputBytes": 1 << 30, "maxInputObjects": 4096,
+                                  "executionSeconds": 14400}
+        self.assertEqual(ops.pipeline_wait_limit(ops.pipeline_binding(signed, COMMIT)), 14880)
+        burst = ops.pipeline_binding(signed | {"executionSeconds": 18000}, COMMIT)
+        self.assertEqual(ops.pipeline_wait_limit(burst), 18480)
+        for bad in (59, 18001, 14400.5, "14400"):
+            with self.subTest(bad=bad), self.assertRaises(ops.OperationError):
+                ops.pipeline_binding(signed | {"executionSeconds": bad}, COMMIT)
+        # The window is its own optional field; an older binding without it keeps 3900.
+        alone = GRAPH_BINDING | {"executionSeconds": 7200}
+        self.assertEqual(ops.pipeline_wait_limit(ops.pipeline_binding(alone, COMMIT)), 7680)
+
+    def test_an_unsigned_run_still_cannot_wait_longer_than_the_sample_window(self):
+        target = operator()
+        args, _ = self.graph_pipeline("bounded-wait", target)
+        args.wait_seconds = 3901
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-wait", binding=GRAPH_BINDING))):
+            with self.assertRaisesRegex(ops.OperationError, "permits at most 3900"):
+                ops.pipeline(args, target)
+
+    def test_signed_bounds_in_a_pipeline_binding_are_all_or_none_and_capped(self):
+        signed = {"maxInputBytes": 1 << 30, "maxInputObjects": 4096}
+        self.assertEqual(ops.pipeline_binding(SPARK_BINDING | signed, COMMIT), SPARK_BINDING | signed)
+        for changed in ({"maxInputBytes": 1 << 30}, signed | {"maxInputBytes": (2 << 30) + 1},
+                        signed | {"maxInputObjects": 0}, signed | {"maxInputObjects": 8193},
+                        signed | {"maxInputBytes": "1"}, signed | {"sourceSha256": "a" * 64}):
+            with self.subTest(changed=changed), self.assertRaises(ops.OperationError):
+                ops.pipeline_binding(SPARK_BINDING | changed, COMMIT)
+        partial = GRAPH_BINDING | signed | {"sourceSha256": "a" * 64}
+        with self.assertRaises(ops.OperationError):
+            ops.pipeline_binding(partial, COMMIT)
+
     def test_spark_pipeline_binding_requires_pinned_hadoop_digests(self):
         self.assertEqual(ops.pipeline_binding(SPARK_BINDING, COMMIT), SPARK_BINDING)
         for changed in ({"hadoopRunId": "../other"}, {"startYear": 1989.5},
@@ -1210,10 +1295,35 @@ class Phase12OpsTests(unittest.TestCase):
             seal()
 
         load_metrics()
-        ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        requested = []
+        real_verify = ops.verify_spark_publication
+
+        def spy(read, prefix_uri, binding):
+            return real_verify(lambda name, limit: (requested.append(limit), read(name, limit))[1],
+                               prefix_uri, binding)
+
+        with patch.object(ops, "verify_spark_publication", spy):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        # Without a signed bound the reader keeps the sample's 64 MiB budget, never 2 GiB.
+        self.assertEqual(max(requested), 64 * 1024 * 1024)
         self.assertEqual(evidence["sparkReadback"]["coauthorEdges"], 1)
         self.assertEqual(evidence["sparkReadback"]["runtimeMetricShards"], 1)
         self.assertEqual(evidence["clusterTermination"]["state"], "TERMINATED")
+        # Signed handoff bounds must appear in the manifest and cap the readback budget.
+        signed = SPARK_BINDING | {"maxInputBytes": 1 << 30, "maxInputObjects": 4096}
+        with self.assertRaisesRegex(ops.OperationError, "Spark manifest does not match"):
+            ops.verify_spark_execution(target, signed, evidence, ops.time.monotonic() + 30)
+        plain_manifest = objects["_run-manifest.json"]
+        bounded = json.loads(plain_manifest)
+        bounded["parameters"] |= {"maxInputBytes": str(1 << 30), "maxInputObjects": "4096"}
+        objects["_run-manifest.json"] = json.dumps(bounded).encode()
+        seal()
+        ops.verify_spark_execution(target, signed, evidence, ops.time.monotonic() + 30)
+        with self.assertRaisesRegex(ops.OperationError, "oversized|budget|exceeds|Spark"):
+            ops.verify_spark_execution(target, signed | {"maxInputBytes": 50}, evidence,
+                                       ops.time.monotonic() + 30)
+        objects["_run-manifest.json"] = plain_manifest
+        seal()
         original = objects[edge_file]
         objects[edge_file] = b"changed content"
         with self.assertRaisesRegex(ops.OperationError, "Spark publication checksum mismatch"):

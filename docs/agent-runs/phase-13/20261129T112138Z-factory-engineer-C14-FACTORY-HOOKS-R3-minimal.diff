@@ -1,0 +1,248 @@
+diff --git a/.claude/hooks/guard-dangerous.sh b/.claude/hooks/guard-dangerous.sh
+index 8b2a50a..b3feb6a 100755
+--- a/.claude/hooks/guard-dangerous.sh
++++ b/.claude/hooks/guard-dangerous.sh
+@@ -8,8 +8,9 @@
+ # never run from an agent context, however the model was prompted, and shell reads of
+ # secret files (Codex has no per-file read deny rule).
+ # Owner: factory-engineer. Floor invariant: patterns may be added, never removed.
+-# Known false positive: patterns also match prose inside heredocs; reword the prose,
+-# never weaken the list. Fails open if the payload cannot be parsed.
++# Known false positive: patterns also match prose inside heredocs; report the false alarm
++# in one park line, then continue with other work, never weaken the list. Fails open if
++# the payload cannot be parsed.
+ set -uo pipefail
+ 
+ payload=$(cat)
+diff --git a/.claude/hooks/test_guard_ownership.py b/.claude/hooks/test_guard_ownership.py
+index ac71e43..16d714c 100644
+--- a/.claude/hooks/test_guard_ownership.py
++++ b/.claude/hooks/test_guard_ownership.py
+@@ -186,6 +186,28 @@ class GuardOwnershipShellTest(unittest.TestCase):
+         self.assertEqual(0, allowed.returncode, allowed.stderr)
+         self.assertEqual(2, denied.returncode, denied.stderr)
+ 
++    def test_each_role_owns_its_own_target_scratch(self):
++        """C14: target/<role>/ is that role's scratch; the orchestrator keeps target/**."""
++        mine = "target/spark-engineer/probe.txt"
++        for agent, expected in (("spark-engineer", 0), ("", 0), ("infra-engineer", 2),
++                                ("code-reviewer", 2), ("factory-engineer", 2)):
++            with self.subTest(agent=agent):
++                self.check([f"printf x > {mine}"], expected, agent=agent)
++                result = self.hook({"file_path": mine}, agent=agent, tool="Write")
++                self.assertEqual(expected, result.returncode, result.stderr)
++        for role in ("factory-engineer", "build-engineer", "documentation-engineer",
++                     "incident-responder", "deploy-engineer"):
++            with self.subTest(role=role):
++                own = self.hook({"file_path": f"target/{role}/x.txt"}, agent=role, tool="Write")
++                self.assertEqual(0, own.returncode, own.stderr)
++                other = self.hook({"file_path": "target/spark-engineer/x.txt"},
++                                  agent=role, tool="Write")
++                self.assertEqual(2, other.returncode, other.stderr)
++        self.check(["printf x > target/hook-gate/receipt.txt"], 2, agent="spark-engineer")
++        result = self.hook({"file_path": "target/code-reviewer/x.txt"},
++                           agent="code-reviewer", tool="Write")
++        self.assertEqual(2, result.returncode, result.stderr)
++
+     def test_scratch_shell_exception_is_documented(self):
+         matrix = (REPO / "docs/agents.md").read_text()
+         scope_note = "Explicit shell writes to root `target/` scratch follow its territory"
+diff --git a/.claude/hooks/validate-agent-files.sh b/.claude/hooks/validate-agent-files.sh
+index 876bdeb..6c3c14a 100755
+--- a/.claude/hooks/validate-agent-files.sh
++++ b/.claude/hooks/validate-agent-files.sh
+@@ -276,6 +276,12 @@ for rel in sorted(set(files) | set(samples)):
+     if len(w) != 1: err(f"one-writer check: {rel} has writers {sorted(w) or 'none'}")
+ for rel, owner in expect.items():
+     if writers(rel) != {owner}: err(f"owner check: {rel} must be written by {owner} only")
++# Root target/ is ignored and untracked, so it is outside the one-writer rule (C14): the
++# orchestrator may write all of it, each role (never code-reviewer) only target/<role>/.
++for n in roles:
++    got = writers(f"target/{n}/scratch.txt")
++    exp = {"orchestrator"} if n == "code-reviewer" else {"orchestrator", n}
++    if got != exp: err(f"scratch check: target/{n}/ has writers {sorted(got)}, expected {sorted(exp)}")
+ 
+ # No unresolved template placeholders in control files (list A and its generated
+ # adapters; never docs/agent-runs/phase-*, which is evidence quoted verbatim).
+diff --git a/.claude/hooks/verify-tests-ran.sh b/.claude/hooks/verify-tests-ran.sh
+index 0a00a91..6b097d4 100755
+--- a/.claude/hooks/verify-tests-ran.sh
++++ b/.claude/hooks/verify-tests-ran.sh
+@@ -6,15 +6,24 @@
+ # If source files changed (staged, unstaged or untracked) and the test marker written by
+ # 'sbt check' (markTestRun) is older than the newest change, block the stop once and tell
+ # the agent to run the check. The stop_hook_active check prevents an endless loop.
++# code-reviewer and documentation-engineer (payload agent_type) are skipped: they write no
++# source and a changed tree is not theirs to test.
+ # Owner: factory-engineer. Floor invariant: never remove the stop_hook_active check.
+ set -euo pipefail
+ 
+ payload=$(cat)
+-already=$(printf '%s' "$payload" | python3 -c '
++# Line 1: stop_hook_active; line 2: agent_type. A missing or unparsable field reads as
++# False and empty, which keeps the gate.
++parsed=$(printf '%s' "$payload" | python3 -c '
+ import json, sys
+-print(json.load(sys.stdin).get("stop_hook_active", False))
+-' 2>/dev/null || echo False)
++d = json.load(sys.stdin)
++print(d.get("stop_hook_active", False))
++print(d.get("agent_type") or "")
++' 2>/dev/null || printf 'False\n\n')
++already=$(printf '%s\n' "$parsed" | sed -n 1p)
++agent=$(printf '%s\n' "$parsed" | sed -n 2p)
+ [ "$already" = "True" ] && exit 0
++case "$agent" in code-reviewer|documentation-engineer) exit 0 ;; esac
+ 
+ root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+ cd "$root"
+diff --git a/docs/agents.md b/docs/agents.md
+index f082444..fd5d16a 100644
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -23,7 +23,8 @@ every hop stays visible in reports and phase records.
+ | `.scalafmt.conf` | build-engineer | - | sbt check |
+ | `.gitignore`, compose files, `docker/**` | build-engineer | - | sbt check |
+ | `toolchain/**` | toolchain-engineer | - | ledger check |
+-| Root `target/**` agent scratch | orchestrator | - | ignored, one writer |
++| Root `target/**` agent scratch | orchestrator | - | ignored, untracked |
++| `target/<role>/**` scratch of one role | that role (and the orchestrator) | - | ignored, untracked |
+ | `modules/core/**` | domain-engineer | - | contract tests |
+ | `datasets/**` | dataset-engineer | - | manifest checks |
+ | `modules/hadoop/**` | hadoop-engineer | - | sample run |
+@@ -93,6 +94,10 @@ Machine tool versions live only in `toolchain/`.
+ 
+ Unowned by design: the test marker `.claude/.last-test-run` (git-ignored, touched only
+ by `sbt check`) and the per-machine `.claude/settings.local.json` (human, git-ignored).
++The Stop and SubagentStop hook `verify-tests-ran.sh` requires a current marker after
++source changes, except for code-reviewer and documentation-engineer (payload
++`agent_type`): they write no source, so a changed tree is not theirs to test.
++Its `stop_hook_active` check stays.
+ 
+ The entity-resolution prompt lives in `modules/entity-resolution/src/main/resources/`,
+ not in `prompts/`.
+@@ -111,8 +116,9 @@ Modes: `allow` grants writes, `except` removes paths from that actor's own `allo
+ Actors `human`, `generated` and `none` are never an agent: their paths are blocked for
+ every agent tool call.
+ 
+-Root `target/` stays ignored.
+-The orchestrator owns explicit writes to scratch there.
++Root `target/` stays ignored and untracked, so the one-writer rule never applies to it.
++The orchestrator owns explicit writes to scratch there, and every role except
++code-reviewer also owns its own `target/<role>/` as scratch (C14 amendment).
+ Build tools and their generated outputs follow the ordinary build contract.
+ 
+ ```territory
+@@ -140,6 +146,24 @@ human                       allow    docs/agent-runs/**/human-gate.md
+ orchestrator                allow    docs/agent-runs/*/prompt.md
+ orchestrator                allow    docs/agent-runs/*/handoff.md
+ orchestrator                allow    target/**
++factory-engineer            allow    target/factory-engineer/**
++build-engineer              allow    target/build-engineer/**
++dependency-updater          allow    target/dependency-updater/**
++toolchain-engineer          allow    target/toolchain-engineer/**
++domain-engineer             allow    target/domain-engineer/**
++dataset-engineer            allow    target/dataset-engineer/**
++hadoop-engineer             allow    target/hadoop-engineer/**
++entity-resolution-engineer  allow    target/entity-resolution-engineer/**
++spark-engineer              allow    target/spark-engineer/**
++storage-engineer            allow    target/storage-engineer/**
++rag-engineer                allow    target/rag-engineer/**
++service-engineer            allow    target/service-engineer/**
++test-engineer               allow    target/test-engineer/**
++infra-engineer              allow    target/infra-engineer/**
++deploy-engineer             allow    target/deploy-engineer/**
++experiment-engineer         allow    target/experiment-engineer/**
++documentation-engineer      allow    target/documentation-engineer/**
++incident-responder          allow    target/incident-responder/**
+ factory-engineer            append   docs/agent-runs/inbox/*Z-factory-engineer-*
+ build-engineer              append   docs/agent-runs/inbox/*Z-build-engineer-*
+ dependency-updater          append   docs/agent-runs/inbox/*Z-dependency-updater-*
+@@ -244,7 +268,8 @@ territory, which blocks implementation writes.
+ Shell commands pass through this hook too (denied-action amendment, section 4): it
+ blocks shell writes to any path the Write or Edit deny rules of `.claude/settings.json`
+ protect, under both harnesses (Bash matcher).
+-Explicit shell writes to root `target/` scratch follow its territory row.
++Explicit shell writes to root `target/` scratch follow its territory rows (`target/**` for
++the orchestrator, `target/<role>/**` for each role).
+ Other shell writes rely on the role instructions, the pre-commit gate and the
+ code-reviewer ownership axis alongside the deny and append-only rules.
+ 
+@@ -276,7 +301,7 @@ code-reviewer ownership axis alongside the deny and append-only rules.
+ | Phase records, `docs/agent-runs/` | documentation-engineer | at each milestone |
+ | Handoff note in `STATUS.md` | documentation-engineer | `/handoff`; before a cut-off |
+ | Incidents | incident-responder | alarms, failed smoke test, `/incident` |
+-| Cleanup | human | `scripts/cleanup.sh` |
++| Cleanup | human | `scripts/cleanup.sh`; the dispatcher refuses agent sessions itself |
+ | Ratify, approve, commit on `main`, merge | human | every gate |
+ | Track-branch commits | track orchestrator | two-track mode; each COMPLETE task |
+ 
+@@ -518,6 +543,8 @@ Two-track amendment (human decision of 2026-11-22, in force on ratification):
+   data; the pre-commit gate runs on every commit; `.claude/settings.json` allows
+   `git add`, `git commit`, `git merge` and `source toolchain/env.sh && sbt` so an
+   unattended Claude Code run is not stopped by a prompt.
++  The course-cleanup dispatcher (`scripts/lib/course_cleanup_cli.py`) refuses agent
++  sessions in its own code, so no hook-side block for it is added.
+ - Instruction-only: git run by a script or program (a script file, python, sbt, make);
+   git environment or configuration set before the session (the hook trusts the
+   repository config the human keeps); tag, notes and stash refs (never a branch);
+diff --git a/.claude/hooks/test_verify_tests_ran.py b/.claude/hooks/test_verify_tests_ran.py
+new file mode 100644
+index 0000000..784755d
+--- /dev/null
++++ b/.claude/hooks/test_verify_tests_ran.py
+@@ -0,0 +1,54 @@
++"""Run verify-tests-ran.sh in a throwaway git repository holding one untested source file."""
++
++import json
++from pathlib import Path
++import shutil
++import subprocess
++import tempfile
++import unittest
++
++
++HOOK = Path(__file__).with_name("verify-tests-ran.sh")
++
++
++class VerifyTestsRanTest(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = tempfile.mkdtemp(prefix="verify-tests-ran-")
++        subprocess.run(["git", "init", "-q", cls.tmp], check=True)
++        # Untracked source with no .claude/.last-test-run marker: the gate must fire.
++        (Path(cls.tmp) / "A.scala").write_text("object A\n")
++
++    @classmethod
++    def tearDownClass(cls):
++        shutil.rmtree(cls.tmp)
++
++    def run_hook(self, payload):
++        text = payload if isinstance(payload, str) else json.dumps(payload)
++        return subprocess.run([HOOK], input=text, capture_output=True, text=True,
++                              check=False, cwd=self.tmp)
++
++    def test_gate_blocks_roles_that_write_source(self):
++        for payload in ({}, {"agent_type": "spark-engineer"}, {"agent_type": ""},
++                        {"agent_type": None}, {"agent_type": "default"}, "not json"):
++            with self.subTest(payload=payload):
++                result = self.run_hook(payload)
++                self.assertEqual(result.returncode, 2, result.stderr)
++                self.assertIn("sbt check", result.stderr)
++
++    def test_review_and_notes_roles_are_skipped(self):
++        for role in ("code-reviewer", "documentation-engineer"):
++            with self.subTest(role=role):
++                result = self.run_hook({"agent_type": role})
++                self.assertEqual(result.returncode, 0, result.stderr)
++                self.assertEqual(result.stdout, "")
++
++    def test_stop_hook_active_floor_invariant(self):
++        result = self.run_hook({"stop_hook_active": True, "agent_type": "spark-engineer"})
++        self.assertEqual(result.returncode, 0, result.stderr)
++        result = self.run_hook({"stop_hook_active": True})
++        self.assertEqual(result.returncode, 0, result.stderr)
++
++
++if __name__ == "__main__":
++    unittest.main()

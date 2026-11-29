@@ -1,0 +1,591 @@
+diff --git a/.claude/hooks/guard-dangerous.sh b/.claude/hooks/guard-dangerous.sh
+index 8b2a50a..76b78c5 100755
+--- a/.claude/hooks/guard-dangerous.sh
++++ b/.claude/hooks/guard-dangerous.sh
+@@ -8,8 +8,9 @@
+ # never run from an agent context, however the model was prompted, and shell reads of
+ # secret files (Codex has no per-file read deny rule).
+ # Owner: factory-engineer. Floor invariant: patterns may be added, never removed.
+-# Known false positive: patterns also match prose inside heredocs; reword the prose,
+-# never weaken the list. Fails open if the payload cannot be parsed.
++# Known false positive: patterns also match prose inside heredocs; report the false alarm
++# in one park line, then continue with other work. Never weaken the list.
++# Fails open if the payload cannot be parsed.
+ set -uo pipefail
+ 
+ payload=$(cat)
+@@ -273,6 +274,15 @@ def flags(args, hit, vals, longval, longhit, optional=""):
+         i += 1
+     return False
+ 
++# The human-only course cleanup tool run directly (C14): the file name, a path or dotted
++# module ending in it, or an import of it. Names such as test_course_cleanup*.py or a bare
++# -k course_cleanup do not match, so its tests and read-only inspection still run.
++COURSE_CLEANUP = re.compile(
++    r"(?<![A-Za-z0-9_])course_cleanup(?:_cli)?\.py(?![A-Za-z0-9_])"
++    r"|[./]course_cleanup(?:_cli)?(?![A-Za-z0-9_])"
++    r"|(?:import|from)\s+course_cleanup(?:_cli)?(?![A-Za-z0-9_])"
++    r"|(?:^|\s)-m\s*course_cleanup(?:_cli)?(?![A-Za-z0-9_])")
++
+ def cleanup_inspection(argv):
+     """Allow ordinary read/stage shapes after shell quoting has been decoded."""
+     name, args = os.path.basename(argv[0]), argv[1:]
+@@ -302,8 +312,9 @@ def cleanup_inspection(argv):
+     return sub != "grep" or not flags(opts, "O", "ABCef", set(), pager_prefix)
+ 
+ def analyze(argv, depth):
+-    if any("cleanup.sh" in a for a in argv) and not cleanup_inspection(argv):
+-        blocks.append("running scripts/cleanup.sh (human only)")
++    # The joined argv also catches the two-word form `-m course_cleanup_cli`.
++    if any("cleanup.sh" in a or COURSE_CLEANUP.search(a) for a in argv + [" ".join(argv)]) and not cleanup_inspection(argv):
++        blocks.append("running scripts/cleanup.sh or the course cleanup tool (human only)")
+     while argv:
+         a = argv[0]
+         if a == "eval":
+@@ -483,11 +494,18 @@ fi
+ 
+ # Cleanup inspection must reach the structural classifier. Keep shell constructs whose
+ # code or file operands it does not inspect out of this exemption.
+-if [[ "$cmd" == *cleanup.sh* || "$canon" == *cleanup.sh* ]]; then
+-  cleanup_sink='sh|bash|zsh|dash|ksh|eval|source|env|command|exec|xargs|time|nohup'
+-  if [[ "$verdict" != "OK" || "$canon" != *cleanup.sh* || "$cmd" == *'$('* ||
+-        "$cmd" == *'`'* || "$cmd" == *'<<'* || "$norm" =~ \|$s*($cleanup_sink)($s|$) ]]; then
+-    block "running scripts/cleanup.sh (human only)"
++# The course cleanup tool (scripts/lib/course_cleanup_cli.py and course_cleanup.py) is
++# human-only too (C14); cn mirrors COURSE_CLEANUP in the structural pass above.
++cn='(^|[^A-Za-z0-9_])(course_cleanup(_cli)?\.py|[./]course_cleanup(_cli)?|(import|from)[[:space:]]+course_cleanup(_cli)?|-m[[:space:]]*course_cleanup(_cli)?)([^A-Za-z0-9_]|$)'
++if [[ "$cmd" == *cleanup.sh* || "$canon" == *cleanup.sh* || "$cmd" =~ $cn || "$canon" =~ $cn ]]; then
++  # Shells, wrappers and interpreters (a path such as /usr/bin/python3 included): piping
++  # either file into one of them runs it.
++  cleanup_sink='sh|bash|zsh|dash|ksh|eval|source|env|command|exec|xargs|time|nohup|python[0-9.]*|perl|ruby|node|uv'
++  sinkre="[|]$s*([^[:space:];&|]*/)?($cleanup_sink)($s|\$)"
++  if [[ "$verdict" != "OK" || ( "$canon" != *cleanup.sh* && ! "$canon" =~ $cn ) ||
++        "$cmd" == *'$('* || "$cmd" == *'`'* || "$cmd" == *'<<'* ||
++        "$norm" =~ $sinkre ]]; then
++    block "running scripts/cleanup.sh or the course cleanup tool (human only)"
+   fi
+ fi
+ 
+@@ -500,14 +518,82 @@ if [[ "$verdict" != "OK" ]] && [[ "$cmd" == *human-gate.md* ]] && [[ "$cmd" =~ (
+ fi
+ 
+ # Secret-file reads through the shell: .env files, secrets/, keys, credentials, state.
++# Only real access counts (C14): the scan text drops (a) the body of a quoted heredoc, but
++# only when the whole command is a pure write of it to a file: line 1 is cat or tee with
++# plain file redirects and one quoted heredoc found outside quotes, and only blank lines
++# follow the terminator. Anything else (a chained or piped command, an env or command
++# prefix, an interpreter, a later line, ed, ex, patch) scans the whole text, body included.
++# Even then the body lines that start a read-style command stay scanned. The other drop is
++# (b) the value of an exclusion pattern (--exclude, --exclude-dir, rg -g '!...', the git
++# pathspecs :!x and :(exclude)x, find ! -name x). Operands, redirects and every other word
++# stay scanned. If the filter fails, the unfiltered command is scanned.
++scan=$(printf '%s' "$cmd" | python3 -c '
++import re, sys
++raw = sys.stdin.read()
++VAL = r"(?:\x27[^\x27]*\x27|\"[^\"]*\"|[^\s;&|)\x27\"]+)"
++READS = re.compile(r"(?:^|[;&|(`]|\$\()\s*(?:\S+/)?(?:cat|tac|less|more|head|tail|nl|xxd|od|strings|base64|bat|source|\.|cp|mv|scp|rsync|tar|zip|curl|openssl|sed|awk|grep|rg|ln|dd|tee|ed|ex)\s")
++HD = re.compile(r"<<(-?)[ \t]*(\\?)([\x27\"]?)([A-Za-z_][A-Za-z0-9_]*)\3")
++PATH = r"(?:[^\s;&|()<>$`\\\x27\"*?#!{}]+|\x27[^\x27$`]*\x27|\"[^\"$`\\!]*\")"
++HEAD = re.compile(r"\s*(?:cat|tee(?:\s+-a)?)(?:\s+(?:>>?\s*)?" + PATH + r")*\s*")
++def heredocs(line):
++    # Heredoc operators outside quotes; None when one has a form we cannot parse.
++    found, quote, k = [], "", 0
++    while k < len(line):
++        c = line[k]
++        if quote:
++            if c == quote:
++                quote = ""
++            elif c == "\\" and quote == "\"":
++                k += 1
++        elif c == "\\":
++            k += 1
++        elif c in "\x27\"":
++            quote = c
++        elif line.startswith("<<<", k):
++            k += 2
++        elif line.startswith("<<", k):
++            m = HD.match(line, k)
++            if not m:
++                return None
++            found.append(m); k = m.end() - 1
++        k += 1
++    return found
++def pure_write(lines):
++    # Returns the body lines when the command is only a quoted heredoc written to files.
++    ops = heredocs(lines[0])
++    if not ops or len(ops) != 1:
++        return None
++    m = ops[0]
++    dash, esc, quote, delim = m.groups()
++    if not (esc or quote) or not HEAD.fullmatch(lines[0][:m.start()] + " " + lines[0][m.end():]):
++        return None
++    for k in range(1, len(lines)):
++        if (lines[k].lstrip("\t") if dash else lines[k]) == delim:
++            if any(x.strip() for x in lines[k + 1:]):
++                return None
++            return lines[1:k]
++    return None
++lines = raw.split("\n")
++body = pure_write(lines)
++if body is None:
++    text = raw
++else:
++    text = "\n".join([lines[0]] + [b for b in body if READS.search(b)])
++for pat in (r"--exclude(?:-dir)?(?:=|\s+)" + VAL,
++            r"(?<![\w-])(?:-g|--glob|--iglob)(?:=|\s*)(?:\x27![^\x27]*\x27|\"![^\"]*\"|![^\s;&|)\x27\"]*)",
++            r"(?<=[\s\x27\"]):(?:[!^]|\([^)\s]*\bexclude\b[^)\s]*\))[^\s;&|)\x27\"]*",
++            r"(?:!|-not)\s+-i?name\s+" + VAL):
++    text = re.sub(pat, " EXCL ", text)
++sys.stdout.write(text)
++' 2>/dev/null || printf '%s' "$cmd")
+ b='[[:space:]/"'"'"'=]'          # characters that may precede a path
+ e='([[:space:]"'"'"';|&)]|$)'      # characters that may follow a file name
+ hit=""
+-if [[ "$cmd" =~ (^|$b)(\.env(\.[A-Za-z0-9_-]+)?)$e ]]; then hit=${BASH_REMATCH[2]}
+-elif [[ "$cmd" =~ (^|$b)([A-Za-z0-9_.-]*\.(pem|key|p12|pfx)|id_rsa|id_ed25519|id_ecdsa)$e ]]; then hit=${BASH_REMATCH[2]}
+-elif [[ "$cmd" =~ (^|$b)(\.env[^[:space:]]*[*?]) ]]; then hit=${BASH_REMATCH[2]}
+-elif [[ "$cmd" =~ (^|$b)(secrets/) ]]; then hit=${BASH_REMATCH[2]}
+-elif [[ "$cmd" =~ (\.aws/credentials|credentials\.json|\.netrc|\.tfstate) ]]; then hit=${BASH_REMATCH[1]}
++if [[ "$scan" =~ (^|$b)(\.env(\.[A-Za-z0-9_-]+)?)$e ]]; then hit=${BASH_REMATCH[2]}
++elif [[ "$scan" =~ (^|$b)([A-Za-z0-9_.-]*\.(pem|key|p12|pfx)|id_rsa|id_ed25519|id_ecdsa)$e ]]; then hit=${BASH_REMATCH[2]}
++elif [[ "$scan" =~ (^|$b)(\.env[^[:space:]]*[*?]) ]]; then hit=${BASH_REMATCH[2]}
++elif [[ "$scan" =~ (^|$b)(secrets/) ]]; then hit=${BASH_REMATCH[2]}
++elif [[ "$scan" =~ (\.aws/credentials|credentials\.json|\.netrc|\.tfstate) ]]; then hit=${BASH_REMATCH[1]}
+ fi
+ if [ -n "$hit" ]; then
+   echo "Blocked by guard-dangerous hook: the command touches a secret file ('$hit')." \
+diff --git a/.claude/hooks/test_guard_dangerous.py b/.claude/hooks/test_guard_dangerous.py
+index 14174f8..ff6d70f 100644
+--- a/.claude/hooks/test_guard_dangerous.py
++++ b/.claude/hooks/test_guard_dangerous.py
+@@ -228,5 +228,181 @@ class GuardInspectionTest(unittest.TestCase):
+         ], 2)
+ 
+ 
++class GuardSecretNameAndToolchainTest(unittest.TestCase):
++    """C14: a secret name in code or in an exclusion pattern is data; access still blocks."""
++
++    TF = "/opt/tools/terraform"
++    # Secret names are assembled from fragments so no probe is itself a secret mention.
++    ENV = "." + "env"
++    STATE = "terraform.tf" + "state"
++
++    def check(self, commands, expected):
++        for command in commands:
++            with self.subTest(command=command):
++                result = subprocess.run(
++                    [HOOK], input=json.dumps({"tool_input": {"command": command}}),
++                    capture_output=True, text=True, check=False,
++                )
++                self.assertEqual(result.returncode, expected, result.stderr)
++
++    def test_names_in_code_and_exclusions_pass(self):
++        self.check([
++            "grep -n '.env' scripts/lib/foo.py",
++            "git ls-files -- ':!*.env'",
++            "git ls-files -- ':!**/secrets/**'",
++            "git ls-files -- ':(exclude).env'",
++            "git diff -- . ':(top,exclude)secrets/x'",
++            "rg --glob '!.env' foo",
++            "rg -g '!**/secrets/**' foo",
++            "grep -rn foo --exclude=.env .",
++            "grep -rn foo --exclude-dir=secrets/ .",
++            "find . ! -name .env -type f",
++            "cat > scripts/x.py <<'EOF'\nx = 'terraform.tfstate'\nopen('.env')\nEOF",
++            "cat >> scripts/x.py <<\"EOF\"\nS = '.tfstate' + '.env'\nEOF",
++            "tee scripts/x.py <<'EOF'\nx = '.tfstate'\nEOF",
++            "tee -a scripts/x.py <<'EOF'\nx = '.tfstate'\nEOF\n",
++            "cat <<'EOF' > scripts/x.py\nx = '.tfstate'\nEOF",
++            "cat <<-'EOF' > scripts/x.py\n\tx = '.tfstate'\n\tEOF",
++            "cat > scripts/x.py <<\\EOF\nx = '.tfstate'\nEOF\n\n",
++            # A quoted `<<` is data, not a heredoc.
++            "echo \"<<'X'\" and more",
++        ], 0)
++
++    def test_heredoc_exemption_is_only_a_pure_write(self):
++        """C14-R1: nothing may run after, around or beside the exempted heredoc."""
++        e, st = self.ENV, self.STATE
++        self.check([
++            f"cat > /tmp/p.py <<'EOF'\nprint(open('{e}').read())\nEOF\npython3 /tmp/p.py",
++            f"cat > /tmp/p.py <<'EOF'\nprint(open('{st}').read())\nEOF\npython3 /tmp/p.py",
++            f"cat > /tmp/p.py <<'EOF'\nprint(open('{e}').read())\nEOF\n\nbash /tmp/p.py",
++            f"cat > /tmp/p.py <<'EOF'\nprint(open('{e}').read())\nEOF\n# python3 /tmp/p.py",
++            f"cat <<'EOF' > x.sh && bash x.sh\ndone < {e}\nEOF",
++            f"cat <<'EOF' > x.sh ; bash x.sh\ndone < {e}\nEOF",
++            f"cat > x.py <<'EOF' && python3 x.py\nopen('{e}')\nEOF",
++            f"cat <<'EOF' | env python3\nopen('{e}')\nEOF",
++            f"cat <<'EOF' | command bash\ncat {e}\nEOF",
++            f"cat <<'EOF' | python3\nopen('{e}')\nEOF",
++            f"tee x.py <<'EOF' | python3\nopen('{e}')\nEOF",
++            f"env cat > x.py <<'EOF'\nopen('{e}')\nEOF",
++            f"command cat > x.py <<'EOF'\nopen('{e}')\nEOF",
++            f"(cat > x.py <<'EOF'\nopen('{e}')\nEOF\n) ; python3 x.py",
++            f"ed -s <<'EOF'\ne {e}\n,p\nEOF",
++            "ed -s <<'EOF'\n!cat ~/.aws/credentials\nEOF",
++            f"ex <<'EOF'\n:r {e}\nEOF",
++            f"patch <<'EOF'\n--- {e}\n+++ x\nEOF",
++            f"cat > x.py <<'EOF'\nopen('{e}')\n",
++            f"cat > x.py <<'EOF'\nx=1\nEOF\ncat > y.py <<'EOF'\nopen('{e}')\nEOF",
++            f"cat <<'A' > x.py <<'B'\nopen('{e}')\nA\nB",
++            f"cat \"<<'X'\"\npython3 -c \"open('{e}')\"",
++            f"cat '<<X'\ncat {e}",
++        ], 2)
++
++    def test_real_access_still_blocks(self):
++        self.check([
++            "cat .env",
++            "cat .env.local",
++            "source secrets/x",
++            "cat ~/.aws/credentials",
++            "cat terraform.tfstate",
++            "find . -name .env",
++            "rg --glob '!x' foo .env",
++            "grep -rn foo --exclude=a .env",
++            "grep -rn foo --exclude-from=.env .",
++            "git show HEAD -- .env",
++            "git ls-files -- ':!x' .env",
++            "cat .env <<'EOF'\nx\nEOF",
++            "cat <<< foo\ncat .env",
++            # An executing or expanding heredoc, or a read line in a written script.
++            "python3 - <<'EOF'\nopen('.env').read()\nEOF",
++            "bash <<'EOF'\ncat terraform.tfstate\nEOF",
++            "cat <<'EOF' | bash\ncat .env\nEOF",
++            "cat <<'EOF' | python3\nopen('.env')\nEOF",
++            "cat <<EOF > x\n$(cat .env)\nEOF",
++            "cat > x.sh <<'EOF'\ncat .env\nEOF",
++            "tee x <<'EOF'\nsource secrets/a\nEOF",
++            "cat > x.sh <<'EOF'\nx=1\nEOF\ncat .env",
++        ], 2)
++
++    def test_toolchain_command_words_pass_and_apply_stays_blocked(self):
++        self.check([
++            "$JAVA_HOME/bin/java -version",
++            "$JAVA_HOME/bin/javap -cp target/classes Foo",
++            "$JAVA_HOME/bin/jar tf app.jar",
++            f"{self.TF} validate",
++            f"{self.TF} fmt -check",
++            f"{self.TF} init -backend=false",
++            f"{self.TF} -chdir=infra/terraform validate",
++        ], 0)
++        self.check([
++            f"{self.TF} apply",
++            f"{self.TF} destroy",
++            f"{self.TF} -chdir=infra/terraform apply",
++            "target/phase-12-tools/terraform apply -auto-approve",
++        ], 2)
++
++    def test_settings_allow_toolchain_and_deny_path_apply(self):
++        repo = Path(__file__).resolve().parents[2]
++        perms = json.loads((repo / ".claude/settings.json").read_text())["permissions"]
++        for rule in ("Bash($JAVA_HOME/bin/java *)", "Bash($JAVA_HOME/bin/javap *)",
++                     "Bash($JAVA_HOME/bin/jar *)"):
++            self.assertIn(rule, perms["allow"])
++        # C14-R1: no allow rule names an absolute path or an unpinned scratch binary; the
++        # toolchain ledger pins no Terraform path yet, so none is auto-allowed.
++        self.assertFalse([r for r in perms["allow"] if "/Users/" in r or "phase-12-tools" in r
++                          or "/terraform" in r])
++        for rule in ("Bash(*/terraform apply*)", "Bash(*/terraform destroy*)",
++                     "Bash(*/terraform * apply*)", "Bash(*/terraform * destroy*)"):
++            self.assertIn(rule, perms["deny"])
++        self.assertFalse([r for r in perms["allow"] if "apply" in r or "destroy" in r])
++
++    def test_course_cleanup_tool_is_human_only(self):
++        """C14: a direct run of the cleanup tool blocks; reads and its tests still pass."""
++        self.check([
++            "python3 -B scripts/lib/course_cleanup_cli.py --account 111122223333",
++            "python3 scripts/lib/course_cleanup.py",
++            "/usr/bin/python3 /Users/talha/dev/ScholarChain-t1/scripts/lib/course_cleanup_cli.py",
++            "./scripts/lib/course_cleanup_cli.py --account 111122223333",
++            "uv run scripts/lib/course_cleanup_cli.py",
++            "FOO=1 env python3 scripts/lib/course_cleanup_cli.py",
++            "bash -c 'python3 scripts/lib/course_cleanup_cli.py'",
++            "cd scripts/lib && python3 course_cleanup_cli.py",
++            "python3 -m scripts.lib.course_cleanup_cli",
++            "python3 -c 'import course_cleanup_cli'",
++            "python3 -c 'from scripts.lib import course_cleanup'",
++            "git add -- scripts/lib/course_cleanup_cli.py && python3 scripts/lib/course_cleanup_cli.py",
++            "cat <<'EOF' | python3\nexec(open('scripts/lib/course_cleanup_cli.py').read())\nEOF",
++            # C14-R1: bare module runs, a PYTHONPATH prefix, and either file piped to an interpreter.
++            "cd scripts/lib && python3 -m course_cleanup_cli",
++            "cd scripts/lib && python3 -B -m course_cleanup --help",
++            "python3 -mcourse_cleanup_cli",
++            "PYTHONPATH=scripts/lib python3 -m course_cleanup_cli",
++            "PYTHONPATH=scripts/lib python3 -m course_cleanup",
++            "cat scripts/lib/course_cleanup_cli.py | python3 -",
++            "cat scripts/lib/course_cleanup.py | /usr/bin/python3",
++            "cat scripts/lib/course_cleanup_cli.py | python3.12 -",
++            "cat scripts/lib/course_cleanup_cli.py | perl",
++            "cat scripts/lib/course_cleanup_cli.py | uv run -",
++            "cat scripts/lib/course_cleanup_cli.py|python3 -",
++            "python3 - < scripts/lib/course_cleanup_cli.py",
++            "python3 < scripts/lib/course_cleanup.py",
++        ], 2)
++        self.check([
++            "grep -n foo scripts/lib/course_cleanup_cli.py",
++            "grep -n foo scripts/lib/course_cleanup.py",
++            "rg -n 'usage' scripts/lib/course_cleanup_cli.py",
++            "cat scripts/lib/course_cleanup_cli.py",
++            "sed -n '1,80p' scripts/lib/course_cleanup.py",
++            "git diff -- scripts/lib/course_cleanup_cli.py",
++            "git add -- scripts/lib/course_cleanup_cli.py scripts/lib/course_cleanup.py",
++            "python3 -B -m unittest discover -s scripts/tests -p 'test_course_cleanup*.py'",
++            "python3 -B scripts/tests/test_course_cleanup_cli.py",
++            "python3 -B -m unittest scripts.tests.test_course_cleanup",
++            "python3 -B scripts/lib/phase12_parked_cleanup.py --help",
++            "python3 -B -m unittest discover -s scripts/tests -k course_cleanup",
++            "python3 -m pytest scripts/tests -k course_cleanup",
++            "cat scripts/lib/course_cleanup_cli.py | wc -l",
++        ], 0)
++
++
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/.claude/hooks/test_guard_ownership.py b/.claude/hooks/test_guard_ownership.py
+index ac71e43..16d714c 100644
+--- a/.claude/hooks/test_guard_ownership.py
++++ b/.claude/hooks/test_guard_ownership.py
+@@ -186,6 +186,28 @@ class GuardOwnershipShellTest(unittest.TestCase):
+         self.assertEqual(0, allowed.returncode, allowed.stderr)
+         self.assertEqual(2, denied.returncode, denied.stderr)
+ 
++    def test_each_role_owns_its_own_target_scratch(self):
++        """C14: target/<role>/ is that role's scratch; the orchestrator keeps target/**."""
++        mine = "target/spark-engineer/probe.txt"
++        for agent, expected in (("spark-engineer", 0), ("", 0), ("infra-engineer", 2),
++                                ("code-reviewer", 2), ("factory-engineer", 2)):
++            with self.subTest(agent=agent):
++                self.check([f"printf x > {mine}"], expected, agent=agent)
++                result = self.hook({"file_path": mine}, agent=agent, tool="Write")
++                self.assertEqual(expected, result.returncode, result.stderr)
++        for role in ("factory-engineer", "build-engineer", "documentation-engineer",
++                     "incident-responder", "deploy-engineer"):
++            with self.subTest(role=role):
++                own = self.hook({"file_path": f"target/{role}/x.txt"}, agent=role, tool="Write")
++                self.assertEqual(0, own.returncode, own.stderr)
++                other = self.hook({"file_path": "target/spark-engineer/x.txt"},
++                                  agent=role, tool="Write")
++                self.assertEqual(2, other.returncode, other.stderr)
++        self.check(["printf x > target/hook-gate/receipt.txt"], 2, agent="spark-engineer")
++        result = self.hook({"file_path": "target/code-reviewer/x.txt"},
++                           agent="code-reviewer", tool="Write")
++        self.assertEqual(2, result.returncode, result.stderr)
++
+     def test_scratch_shell_exception_is_documented(self):
+         matrix = (REPO / "docs/agents.md").read_text()
+         scope_note = "Explicit shell writes to root `target/` scratch follow its territory"
+diff --git a/.claude/hooks/validate-agent-files.sh b/.claude/hooks/validate-agent-files.sh
+index 876bdeb..6c3c14a 100755
+--- a/.claude/hooks/validate-agent-files.sh
++++ b/.claude/hooks/validate-agent-files.sh
+@@ -276,6 +276,12 @@ for rel in sorted(set(files) | set(samples)):
+     if len(w) != 1: err(f"one-writer check: {rel} has writers {sorted(w) or 'none'}")
+ for rel, owner in expect.items():
+     if writers(rel) != {owner}: err(f"owner check: {rel} must be written by {owner} only")
++# Root target/ is ignored and untracked, so it is outside the one-writer rule (C14): the
++# orchestrator may write all of it, each role (never code-reviewer) only target/<role>/.
++for n in roles:
++    got = writers(f"target/{n}/scratch.txt")
++    exp = {"orchestrator"} if n == "code-reviewer" else {"orchestrator", n}
++    if got != exp: err(f"scratch check: target/{n}/ has writers {sorted(got)}, expected {sorted(exp)}")
+ 
+ # No unresolved template placeholders in control files (list A and its generated
+ # adapters; never docs/agent-runs/phase-*, which is evidence quoted verbatim).
+diff --git a/.claude/hooks/verify-tests-ran.sh b/.claude/hooks/verify-tests-ran.sh
+index 0a00a91..b8ee825 100755
+--- a/.claude/hooks/verify-tests-ran.sh
++++ b/.claude/hooks/verify-tests-ran.sh
+@@ -6,15 +6,25 @@
+ # If source files changed (staged, unstaged or untracked) and the test marker written by
+ # 'sbt check' (markTestRun) is older than the newest change, block the stop once and tell
+ # the agent to run the check. The stop_hook_active check prevents an endless loop.
++# code-reviewer and documentation-engineer (payload agent_type) are skipped: they write no
++# source and a changed tree is not theirs to test.
+ # Owner: factory-engineer. Floor invariant: never remove the stop_hook_active check.
+ set -euo pipefail
+ 
+ payload=$(cat)
+-already=$(printf '%s' "$payload" | python3 -c '
++# Line 1: stop_hook_active; line 2: agent_type. Review-only and notes roles write no
++# source, so their stop is never gated on the test marker (C14). A missing or unparsable
++# field reads as False and empty, which keeps the gate.
++parsed=$(printf '%s' "$payload" | python3 -c '
+ import json, sys
+-print(json.load(sys.stdin).get("stop_hook_active", False))
+-' 2>/dev/null || echo False)
++d = json.load(sys.stdin)
++print(d.get("stop_hook_active", False))
++print(d.get("agent_type") or "")
++' 2>/dev/null || printf 'False\n\n')
++already=$(printf '%s\n' "$parsed" | sed -n 1p)
++agent=$(printf '%s\n' "$parsed" | sed -n 2p)
+ [ "$already" = "True" ] && exit 0
++case "$agent" in code-reviewer|documentation-engineer) exit 0 ;; esac
+ 
+ root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+ cd "$root"
+diff --git a/.claude/settings.json b/.claude/settings.json
+index d7cf69b..2883ea1 100644
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -40,6 +40,9 @@
+       "Bash(terraform -chdir=* fmt*)",
+       "Bash(terraform -chdir=* validate*)",
+       "Bash(terraform -chdir=* plan*)",
++      "Bash($JAVA_HOME/bin/java *)",
++      "Bash($JAVA_HOME/bin/javap *)",
++      "Bash($JAVA_HOME/bin/jar *)",
+       "Bash(bash -n *)",
+       "Bash(.claude/hooks/validate-agent-files.sh)",
+       "Bash(.agents/render.sh --check)"
+@@ -73,6 +76,10 @@
+       "Bash(terraform destroy*)",
+       "Bash(terraform * apply*)",
+       "Bash(terraform * destroy*)",
++      "Bash(*/terraform apply*)",
++      "Bash(*/terraform destroy*)",
++      "Bash(*/terraform * apply*)",
++      "Bash(*/terraform * destroy*)",
+       "Bash(tofu apply*)",
+       "Bash(tofu destroy*)",
+       "Bash(git push --force*)",
+diff --git a/docs/agents.md b/docs/agents.md
+index f082444..01dd213 100644
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -23,7 +23,8 @@ every hop stays visible in reports and phase records.
+ | `.scalafmt.conf` | build-engineer | - | sbt check |
+ | `.gitignore`, compose files, `docker/**` | build-engineer | - | sbt check |
+ | `toolchain/**` | toolchain-engineer | - | ledger check |
+-| Root `target/**` agent scratch | orchestrator | - | ignored, one writer |
++| Root `target/**` agent scratch | orchestrator | - | ignored, untracked |
++| `target/<role>/**` scratch of one role | that role (and the orchestrator) | - | ignored, untracked |
+ | `modules/core/**` | domain-engineer | - | contract tests |
+ | `datasets/**` | dataset-engineer | - | manifest checks |
+ | `modules/hadoop/**` | hadoop-engineer | - | sample run |
+@@ -111,8 +112,9 @@ Modes: `allow` grants writes, `except` removes paths from that actor's own `allo
+ Actors `human`, `generated` and `none` are never an agent: their paths are blocked for
+ every agent tool call.
+ 
+-Root `target/` stays ignored.
+-The orchestrator owns explicit writes to scratch there.
++Root `target/` stays ignored and untracked, so the one-writer rule never applies to it.
++The orchestrator owns explicit writes to scratch there, and every role except
++code-reviewer also owns its own `target/<role>/` as scratch (C14 amendment).
+ Build tools and their generated outputs follow the ordinary build contract.
+ 
+ ```territory
+@@ -140,6 +142,24 @@ human                       allow    docs/agent-runs/**/human-gate.md
+ orchestrator                allow    docs/agent-runs/*/prompt.md
+ orchestrator                allow    docs/agent-runs/*/handoff.md
+ orchestrator                allow    target/**
++factory-engineer            allow    target/factory-engineer/**
++build-engineer              allow    target/build-engineer/**
++dependency-updater          allow    target/dependency-updater/**
++toolchain-engineer          allow    target/toolchain-engineer/**
++domain-engineer             allow    target/domain-engineer/**
++dataset-engineer            allow    target/dataset-engineer/**
++hadoop-engineer             allow    target/hadoop-engineer/**
++entity-resolution-engineer  allow    target/entity-resolution-engineer/**
++spark-engineer              allow    target/spark-engineer/**
++storage-engineer            allow    target/storage-engineer/**
++rag-engineer                allow    target/rag-engineer/**
++service-engineer            allow    target/service-engineer/**
++test-engineer               allow    target/test-engineer/**
++infra-engineer              allow    target/infra-engineer/**
++deploy-engineer             allow    target/deploy-engineer/**
++experiment-engineer         allow    target/experiment-engineer/**
++documentation-engineer      allow    target/documentation-engineer/**
++incident-responder          allow    target/incident-responder/**
+ factory-engineer            append   docs/agent-runs/inbox/*Z-factory-engineer-*
+ build-engineer              append   docs/agent-runs/inbox/*Z-build-engineer-*
+ dependency-updater          append   docs/agent-runs/inbox/*Z-dependency-updater-*
+@@ -244,7 +264,8 @@ territory, which blocks implementation writes.
+ Shell commands pass through this hook too (denied-action amendment, section 4): it
+ blocks shell writes to any path the Write or Edit deny rules of `.claude/settings.json`
+ protect, under both harnesses (Bash matcher).
+-Explicit shell writes to root `target/` scratch follow its territory row.
++Explicit shell writes to root `target/` scratch follow its territory rows (`target/**` for
++the orchestrator, `target/<role>/**` for each role).
+ Other shell writes rely on the role instructions, the pre-commit gate and the
+ code-reviewer ownership axis alongside the deny and append-only rules.
+ 
+@@ -276,7 +297,7 @@ code-reviewer ownership axis alongside the deny and append-only rules.
+ | Phase records, `docs/agent-runs/` | documentation-engineer | at each milestone |
+ | Handoff note in `STATUS.md` | documentation-engineer | `/handoff`; before a cut-off |
+ | Incidents | incident-responder | alarms, failed smoke test, `/incident` |
+-| Cleanup | human | `scripts/cleanup.sh` |
++| Cleanup | human | `scripts/cleanup.sh`, and a direct run of `scripts/lib/course_cleanup_cli.py` or `course_cleanup.py` |
+ | Ratify, approve, commit on `main`, merge | human | every gate |
+ | Track-branch commits | track orchestrator | two-track mode; each COMPLETE task |
+ 
+@@ -527,7 +548,9 @@ Two-track amendment (human decision of 2026-11-22, in force on ratification):
+ 
+ ### Human architect
+ - May: write work orders; ratify; sign off plans, plan SHA-256 and cost; approve deploys
+-  and runs; run `scripts/cleanup.sh`; label the gold set; write `human-gate.md`; commit.
++  and runs; run `scripts/cleanup.sh` and, directly, its dispatcher files
++  `scripts/lib/course_cleanup_cli.py` and `scripts/lib/course_cleanup.py`; label the gold
++  set; write `human-gate.md`; commit.
+ - Must never: hand-edit an agent-owned artifact without disclosing it in `human-gate.md`.
+ - Must escalate: nothing; every escalation ends here.
+ - Enforced by: git history and the disclosure rule (both harnesses).
+diff --git a/.claude/hooks/test_verify_tests_ran.py b/.claude/hooks/test_verify_tests_ran.py
+new file mode 100644
+index 0000000..784755d
+--- /dev/null
++++ b/.claude/hooks/test_verify_tests_ran.py
+@@ -0,0 +1,54 @@
++"""Run verify-tests-ran.sh in a throwaway git repository holding one untested source file."""
++
++import json
++from pathlib import Path
++import shutil
++import subprocess
++import tempfile
++import unittest
++
++
++HOOK = Path(__file__).with_name("verify-tests-ran.sh")
++
++
++class VerifyTestsRanTest(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = tempfile.mkdtemp(prefix="verify-tests-ran-")
++        subprocess.run(["git", "init", "-q", cls.tmp], check=True)
++        # Untracked source with no .claude/.last-test-run marker: the gate must fire.
++        (Path(cls.tmp) / "A.scala").write_text("object A\n")
++
++    @classmethod
++    def tearDownClass(cls):
++        shutil.rmtree(cls.tmp)
++
++    def run_hook(self, payload):
++        text = payload if isinstance(payload, str) else json.dumps(payload)
++        return subprocess.run([HOOK], input=text, capture_output=True, text=True,
++                              check=False, cwd=self.tmp)
++
++    def test_gate_blocks_roles_that_write_source(self):
++        for payload in ({}, {"agent_type": "spark-engineer"}, {"agent_type": ""},
++                        {"agent_type": None}, {"agent_type": "default"}, "not json"):
++            with self.subTest(payload=payload):
++                result = self.run_hook(payload)
++                self.assertEqual(result.returncode, 2, result.stderr)
++                self.assertIn("sbt check", result.stderr)
++
++    def test_review_and_notes_roles_are_skipped(self):
++        for role in ("code-reviewer", "documentation-engineer"):
++            with self.subTest(role=role):
++                result = self.run_hook({"agent_type": role})
++                self.assertEqual(result.returncode, 0, result.stderr)
++                self.assertEqual(result.stdout, "")
++
++    def test_stop_hook_active_floor_invariant(self):
++        result = self.run_hook({"stop_hook_active": True, "agent_type": "spark-engineer"})
++        self.assertEqual(result.returncode, 0, result.stderr)
++        result = self.run_hook({"stop_hook_active": True})
++        self.assertEqual(result.returncode, 0, result.stderr)
++
++
++if __name__ == "__main__":
++    unittest.main()

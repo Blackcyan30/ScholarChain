@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from decimal import Decimal
 from pathlib import Path
 from sys import exit
@@ -51,16 +52,48 @@ LIMITS = {
 }
 
 
-def dblp_subset(works, **requirements):
-    return dict(source_snapshot=STARTER_DBLP, minimum_dblp_works=works,
-                maximum_dblp_works=works, **requirements)
+FLOORS = {"integrated-100k": 100000, "burst-250k": 250000}
+BOUNDS = {"integrated-100k": 102000, "burst-250k": 255000}
+
+
+def registry_counts(key):
+    """Read the `key:` block of `label: count` lines, ignoring trailing comments."""
+    lines = (REPO / REGISTRY).read_text(encoding="utf-8").splitlines()
+    for index, line in enumerate(lines):
+        if re.fullmatch(rf"\s*{key}:\s*(#.*)?", line):
+            indent = len(line) - len(line.lstrip())
+            counts = {}
+            for entry in lines[index + 1:]:
+                found = re.fullmatch(r"(\s+)([\w-]+-\d+k):\s*(\d+)\s*(#.*)?", entry)
+                if not found or len(found.group(1)) <= indent:
+                    break
+                counts[found.group(2)] = int(found.group(3))
+            require(counts, f"dataset registry has no {key} counts")
+            return counts
+    raise ValueError(f"dataset registry has no {key}")
+
+
+def manifest_bounds():
+    """Read the bounded_producer bounds from the dataset registry text."""
+    return registry_counts("bounds")
+
+
+def manifest_floors():
+    """Read the per-bound accepted_floors from the dataset registry text."""
+    return registry_counts("accepted_floors")
+
+
+def dblp_subset(label, floor, **requirements):
+    return dict(source_snapshot=STARTER_DBLP, dblp_bound_label=label,
+                accepted_works_floor=FLOORS[label], minimum_dblp_works=floor,
+                maximum_dblp_works=BOUNDS[label], **requirements)
 
 
 DATASETS = {
-    "integrated": dblp_subset(100000, minimum_distinct_text_chunks=10000,
+    "integrated": dblp_subset("integrated-100k", 100000, minimum_distinct_text_chunks=10000,
                               maximum_distinct_text_chunks=10000, enrichment=list),
-    "a-baseline": dblp_subset(100000, same_immutable_subset_as="integrated"),
-    "b-burst": dblp_subset(250000, target_graph_edges=1000000),
+    "a-baseline": dblp_subset("integrated-100k", 100000, same_immutable_subset_as="integrated"),
+    "b-burst": dblp_subset("burst-250k", 250000, target_graph_edges=1000000),
     "c-embedding-backlog": dict(
         from_integrated_text_corpus=True, exact_distinct_chunks=1000,
         same_input_on_replay={
@@ -98,7 +131,7 @@ CONFIGURATIONS = {
     "b-burst": dict(
         emr_release=EMR_RELEASE, stages=["Hadoop", "Spark"],
         scaling_policy={
-            "allowed_modes": ["emr_managed_scaling", "reviewed_instance_fleet"],
+            "allowed_modes": ["emr_managed_scaling"],
             "selected_mode": None, "proof_file": "capacity.jsonl",
             "required_events": ["scale_out", "scale_in"],
         },
@@ -305,6 +338,8 @@ def validate_suite(drafts):
 
 
 def main():
+    require(manifest_bounds() == BOUNDS, "work bounds differ from the dataset registry")
+    require(manifest_floors() == FLOORS, "accepted floors differ from the dataset registry")
     drafts = {name: read_json(HERE / f"{name}.json") for name in EXPECTED}
     for name, draft in drafts.items():
         validate_draft(name, draft, EXPECTED[name])

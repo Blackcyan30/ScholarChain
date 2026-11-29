@@ -12,12 +12,31 @@ import org.apache.hadoop.fs.Path
 private[spark] final case class StagedDecision(artifact: DecisionArtifact, path: Path)
 
 private[spark] object CloudInputStaging:
-  private val MaximumObjects = 256
-  private val MaximumBytes = 64L * 1024L * 1024L
-  private val MaximumInventoryBytes = 512 * 1024
+  private val MinimumInventoryBytes = 512 * 1024
+  private val InventoryBytesPerObject = 512L
   private val Manifest = "_run-manifest.json"
   private val Success = "_SUCCESS"
   private val Required = Set(Manifest, Success)
+
+  /** Run-configured staging bounds; the defaults are also the hard ceilings. */
+  final case class Limits(maxBytes: Long, maxObjects: Int):
+    require(
+      maxBytes >= 1L && maxBytes <= Limits.CeilingBytes,
+      s"cloud input byte bound must be 1-${Limits.CeilingBytes}, got $maxBytes"
+    )
+    require(
+      maxObjects >= 1 && maxObjects <= Limits.CeilingObjects,
+      s"cloud input object bound must be 1-${Limits.CeilingObjects}, got $maxObjects"
+    )
+
+    /** The inventory lists at most `maxObjects` rows, each a path or URI plus a digest. */
+    def maxInventoryBytes: Int =
+      math.max(MinimumInventoryBytes.toLong, maxObjects * InventoryBytesPerObject).toInt
+
+  object Limits:
+    val CeilingBytes: Long = 2L * 1024L * 1024L * 1024L
+    val CeilingObjects: Int = 8192
+    val Default: Limits = Limits(CeilingBytes, CeilingObjects)
 
   final case class Inputs(j09: Path, decisions: Vector[StagedDecision])
 
@@ -28,14 +47,16 @@ private[spark] object CloudInputStaging:
       decisionPaths: Vector[String],
       manifestSha256: String,
       inventoryUri: String,
-      inventorySha256: String
+      inventorySha256: String,
+      limits: Limits = Limits.Default
   ): Inputs =
     val source = concrete(j09, directory = true)
     val inventory = concrete(inventoryUri)
+    val inventoryLimit = limits.maxInventoryBytes
     val bytes = Using.resource(inventory.getFileSystem(conf).open(inventory)) { stream =>
-      stream.readNBytes(MaximumInventoryBytes + 1)
+      stream.readNBytes(inventoryLimit + 1)
     }
-    require(bytes.length <= MaximumInventoryBytes, "oversized cloud input inventory")
+    require(bytes.length <= inventoryLimit, "oversized cloud input inventory")
     require(
       hex(MessageDigest.getInstance("SHA-256").digest(bytes)) == inventorySha256,
       "cloud input inventory SHA-256 mismatch"
@@ -45,7 +66,11 @@ private[spark] object CloudInputStaging:
     require(document("schemaVersion").num == 1, "unknown cloud input inventory schema version")
     val j09Rows = document("j09").arr
     val decisionRows = document("decisions").arr
-    require(j09Rows.size + decisionRows.size <= MaximumObjects, "too many cloud input objects")
+    require(
+      j09Rows.size + decisionRows.size <= limits.maxObjects,
+      s"too many cloud input objects: ${j09Rows.size + decisionRows.size} listed, " +
+        s"limit ${limits.maxObjects}"
+    )
     val parts = rows(j09Rows.iterator, "path")
     val decisions = rows(decisionRows.iterator, "uri")
     require(Required.subsetOf(parts.keySet), "cloud input inventory lacks J09 metadata")
@@ -66,9 +91,7 @@ private[spark] object CloudInputStaging:
     require(stages.exists(_.startsWith("works/")), "cloud input inventory lacks a J09 works part")
     verifyParts(conf, source, stages)
 
-    val destinationFs = destination.getFileSystem(conf)
     val stageJ09 = new Path(destination, "j09")
-    require(destinationFs.mkdirs(new Path(stageJ09, "works")), "cannot initialize staged J09")
     val stageDecisions = new Path(destination, "decisions")
     val selected = decisions.toVector.sortBy(_._1).zipWithIndex.map { case ((uri, hash), index) =>
       val original = concrete(uri)
@@ -82,9 +105,13 @@ private[spark] object CloudInputStaging:
       inputCopies.map(_._1.toUri.normalize()).distinct.size == inputCopies.size,
       "duplicate cloud input object across J09 and decisions"
     )
-    var remaining = MaximumBytes
+    // Sum the listed sizes first so an oversized run is refused before any byte is copied.
+    checkListedSize(conf, inputCopies.map(_._1), limits.maxBytes)
+    val destinationFs = destination.getFileSystem(conf)
+    require(destinationFs.mkdirs(new Path(stageJ09, "works")), "cannot initialize staged J09")
+    var remaining = limits.maxBytes
     inputCopies.foreach { (from, to, hash) =>
-      remaining -= copyBounded(conf, from, to, hash, remaining)
+      remaining -= copyBounded(conf, from, to, hash, remaining, limits.maxBytes)
     }
     Inputs(stageJ09, selected.map(_._2))
 
@@ -135,17 +162,31 @@ private[spark] object CloudInputStaging:
     }
     require(unmatched.isEmpty, "cloud input inventory lists missing J09 parts")
 
+  /** Rejects when the listed lengths together pass the bound; the copy check stays a backstop. */
+  private def checkListedSize(conf: Configuration, sources: Vector[Path], total: Long): Unit =
+    var remaining = total
+    sources.foreach { source =>
+      val status = source.getFileSystem(conf).getFileStatus(source)
+      require(
+        status.isFile && status.getLen <= remaining,
+        s"cloud input exceeds byte limit at $source: total limit $total bytes"
+      )
+      remaining -= status.getLen
+    }
+
   private def copyBounded(
       conf: Configuration,
       source: Path,
       target: Path,
       expected: String,
-      limit: Long
+      limit: Long,
+      total: Long
   ): Long =
+    def exceeded = s"cloud input exceeds byte limit at $source: total limit $total bytes"
     val sourceFs = source.getFileSystem(conf)
     val targetFs = target.getFileSystem(conf)
     val status = sourceFs.getFileStatus(source)
-    require(status.isFile && status.getLen <= limit, s"cloud input exceeds byte limit at $source")
+    require(status.isFile && status.getLen <= limit, exceeded)
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = new Array[Byte](64 * 1024)
     var count = 0L
@@ -153,7 +194,7 @@ private[spark] object CloudInputStaging:
       def next(): Int = in.read(buffer, 0, math.min(buffer.length.toLong, limit - count + 1).toInt)
       var size = next()
       while size != -1 do
-        require(size <= limit - count, s"cloud input exceeds byte limit at $source")
+        require(size <= limit - count, exceeded)
         out.write(buffer, 0, size)
         digest.update(buffer, 0, size)
         count += size

@@ -352,7 +352,9 @@ def terminal_selection(request, source, proof_path):
     if status == "NEVER_STARTED":
         ops.require(type(proof.get("absenceObservations")) is int and proof["absenceObservations"] == 2 and
                     not set(proof).intersection({"historyEventId", "startedAt", "stoppedAt", "clusterId",
-                                                 "clusterState", "clusterEndedAt", "noClusterState"}),
+                                                 "clusterState", "clusterEndedAt", "noClusterState",
+                                                 "createAuthorizationError", "rejectedExecution", "admissionFailure",
+                                                 "versionGuardFailure"}),
                     "never-started proof does not establish the absence of a run and cluster")
         return selection
 
@@ -363,12 +365,53 @@ def terminal_selection(request, source, proof_path):
     ops.require(started <= stopped and started < timestamp(request.launch_by), "execution time order is invalid")
     selection.update(startedAt=started.isoformat(), stoppedAt=stopped.isoformat(), historyEventId=proof["historyEventId"])
     if cluster is None:
-        ops.require(status == "FAILED" and proof.get("noClusterState") in ("InvalidRequest", "InvalidInput") and
+        no_cluster = proof.get("noClusterState")
+        authorization_error = proof.get("createAuthorizationError")
+        definitive_rejection = (no_cluster == "CreationUnconfirmed" and
+                                isinstance(authorization_error, str) and
+                                authorization_error in ops.EMR_CREATE_AUTHORIZATION_ERRORS)
+        early_failure = no_cluster in ("InvalidRequest", "InvalidInput") and authorization_error is None
+        rejected = proof.get("rejectedExecution")
+        admission = proof.get("admissionFailure")
+        version_failure = proof.get("versionGuardFailure")
+        twice_empty = type(proof.get("absenceObservations")) is int and proof["absenceObservations"] == 2
+        rejected_qualifier = (isinstance(rejected, dict) and set(rejected) == {
+            "stateMachineVersionArn", "stateMachineAliasArn", "definitionSha256",
+        } and not ops.window_qualifier_matches(rejected, request.workflow_version)
+            and release.matches(ops.HEX_SHA, rejected["definitionSha256"]))
+        matching_rejection = (isinstance(version_failure, dict) and set(version_failure) == {"definitionSha256"}
+                              and release.matches(ops.HEX_SHA, version_failure.get("definitionSha256")))
+        admission_failure = (no_cluster == "WindowAdmissionUnavailable" and authorization_error is None
+                             and isinstance(admission, dict) and set(admission) == {
+                                 "state", "error", "eventId", "definitionSha256",
+                             } and admission.get("state") in ops.WINDOW_ADMISSION_LOOKUPS
+                             and release.matches(r"[A-Za-z0-9_.:-]{1,256}", admission.get("error"))
+                             and type(admission.get("eventId")) is int and 0 < admission["eventId"] < proof["historyEventId"]
+                             and release.matches(ops.HEX_SHA, admission.get("definitionSha256")) and twice_empty
+                             and (rejected is None or (rejected_qualifier and
+                                  rejected["definitionSha256"] == admission["definitionSha256"])))
+        version_rejection = (no_cluster == "UnapprovedWindowVersion" and authorization_error is None and twice_empty
+                             and ((rejected_qualifier and version_failure is None)
+                                  or (matching_rejection and rejected is None)))
+        ops.require(status == "FAILED" and
+                    (early_failure or definitive_rejection or version_rejection or admission_failure) and
+                    (rejected is None or version_rejection or admission_failure) and
+                    (admission is None or admission_failure) and (version_failure is None or version_rejection) and
                     proof.get("clusterState") is None and proof.get("clusterEndedAt") is None,
                     "terminal proof does not establish the absence of a cluster")
-        selection["noClusterState"] = proof["noClusterState"]
+        selection["noClusterState"] = no_cluster
+        if definitive_rejection:
+            selection["createAuthorizationError"] = authorization_error
+        if rejected_qualifier:
+            selection["rejectedExecution"] = rejected
+        if admission_failure:
+            selection["admissionFailure"] = admission
+        if matching_rejection:
+            selection["versionGuardFailure"] = version_failure
     else:
         ops.require(release.matches(CLUSTER, cluster) and proof.get("noClusterState") is None and
+                    proof.get("rejectedExecution") is None and proof.get("createAuthorizationError") is None and
+                    proof.get("admissionFailure") is None and proof.get("versionGuardFailure") is None and
                     proof.get("clusterState") in ("TERMINATED", "TERMINATED_WITH_ERRORS"),
                     "terminal proof lacks a verified cluster identity")
         ended = capture_period_time(request, proof.get("clusterEndedAt"), "EMR termination time")
@@ -388,17 +431,32 @@ def verify_terminal_execution(target, deadline, request, terminal):
             raise
         raise ops.OperationError("approved workflow execution exists despite the never-started proof")
 
-    bounded_target = SimpleNamespace(aws=lambda *args, **_: cloud_call(target, deadline, *args))
+    bounded_target = SimpleNamespace(account=request.account, aws=lambda *args, **_: cloud_call(target, deadline, *args))
     payload = json.dumps({"runId": request.run_id}, separators=(",", ":"))
-    observed = ops.describe_approved_execution(bounded_target, request.execution, request.machine,
-                                               request.workflow_version, request.run_id, payload)
+    rejection = terminal.get("rejectedExecution")
+    observed = ops.describe_window_execution(bounded_target, request.execution, request.machine,
+                                             request.run_id, payload)
+    ops.require(rejection is not None or ops.window_qualifier_matches(observed, request.workflow_version),
+                "actual execution immutable version differs from the approved window")
     ops.require(not observed.get("redriveCount", 0) and observed.get("status") == status and
                 ops.emr_end_time(observed.get("startDate"), "execution start time") == terminal["startedAt"] and
                 ops.emr_end_time(observed.get("stopDate"), "execution stop time") == terminal["stoppedAt"],
                 "actual workflow execution differs from terminal proof")
-    lineage = ops.drain_create_evidence(bounded_target, request.execution, status, payload)
+    if rejection is None:
+        checked_definition = None
+        if terminal.get("noClusterState") in ops.WINDOW_GUARD_FAILURES:
+            _, expected = ops.workflow_definition(bounded_target, request.workflow_version, request.machine)
+            checked_definition = (request.machine, request.workflow_version, observed, expected["definitionSha256"])
+        lineage = ops.drain_create_evidence(bounded_target, request.execution, status, payload,
+                                           allow_create_authorization_rejection=True, window_input=True,
+                                           window_definition=checked_definition)
+    else:
+        _, expected = ops.workflow_definition(bounded_target, request.workflow_version, request.machine)
+        lineage = ops.prove_window_guard_rejection(bounded_target, request.machine, request.workflow_version,
+                                                   observed, payload, expected["definitionSha256"])
     ops.require(all(lineage.get(field) == terminal.get(field) for field in (
-        "historyEventId", "clusterId", "noClusterState",
+        "historyEventId", "clusterId", "noClusterState", "createAuthorizationError", "rejectedExecution", "admissionFailure",
+        "versionGuardFailure",
     )), "actual CreateCluster execution history differs from terminal proof")
 
 

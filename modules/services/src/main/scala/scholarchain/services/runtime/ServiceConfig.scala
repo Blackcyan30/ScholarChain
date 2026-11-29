@@ -6,7 +6,13 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import scala.util.control.NonFatal
 import scholarchain.core.ids.StableIds
-import scholarchain.rag.runtime.{ApprovedGraphViews, GraphScope}
+import scholarchain.rag.runtime.{
+  AnswerProvider,
+  ApprovedGraphViews,
+  GraphScope,
+  MantleAnswerConfig,
+  MantleTokenParameter
+}
 import scholarchain.rag.semantic.YearWindow
 import scholarchain.services.http.{ApiError, Authorization, Caller, HttpJson, RouteAccess}
 import scholarchain.storage.dynamodb.Table
@@ -19,6 +25,16 @@ private[runtime] enum StartupIssue(val message: String):
   case InvalidApiConfig extends StartupIssue("Invalid SCHOLARCHAIN_API_CONFIG.")
   case InvalidGraphConfig extends StartupIssue("Invalid Neptune endpoint or graph configuration.")
   case InvalidModelConfig extends StartupIssue("Invalid answer or embedding model configuration.")
+  case UnknownAnswerProvider
+      extends StartupIssue(
+        "Unknown SCHOLARCHAIN_ANSWER_PROVIDER; use bedrock-converse or bedrock-mantle."
+      )
+  case InvalidAnswerModelForProvider
+      extends StartupIssue("SCHOLARCHAIN_ANSWER_MODEL is not in the form its provider expects.")
+  case UnsupportedMantleAuth
+      extends StartupIssue(
+        "SCHOLARCHAIN_MANTLE_AUTH supports only sigv4; api-key is not available."
+      )
   case InvalidVectorConfig extends StartupIssue("Invalid vector bucket, dimension or RAG bucket.")
   case InvalidGraphPublication
       extends StartupIssue("The approved graph publication could not be verified.")
@@ -54,6 +70,17 @@ private[runtime] final case class VectorConfig(
     dimension: Int
 )
 
+/** Settings read only when the answer provider is bedrock-mantle. Auth is SigV4 from the task role;
+  * a Bedrock API key needs a Secrets Manager client the build does not carry yet.
+  */
+private[runtime] final case class MantleSettings(
+    tokenParameter: MantleTokenParameter,
+    reasoningEffort: Option[String]
+)
+
+private[runtime] object MantleSettings:
+  val Default: MantleSettings = MantleSettings(MantleTokenParameter.MaxCompletionTokens, None)
+
 private[runtime] enum ServiceBinding:
   case Evidence(http: HttpConfig)
   case Graph(http: HttpConfig, graph: GraphConfig, cursorKey: Array[Byte])
@@ -64,7 +91,9 @@ private[runtime] enum ServiceBinding:
       model: String,
       version: String,
       maxTokens: Int,
-      maxInFlight: Int
+      maxInFlight: Int,
+      provider: AnswerProvider = AnswerProvider.Default,
+      mantle: MantleSettings = MantleSettings.Default
   )
   case Worker(queue: String, dynamoTables: Map[Table, String], vectors: VectorConfig)
 
@@ -84,6 +113,8 @@ private[runtime] object ServiceConfig:
   private val digestPattern = "[0-9a-f]{64}".r
   private val bucketPattern = "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]".r
   private val modelPattern = "[a-z0-9][a-z0-9.-]{1,158}:[0-9]+".r
+  // The bedrock-mantle model ID has no ":N" suffix, for example openai.gpt-5.6-luna.
+  private val mantleModelPattern = "[a-z0-9][a-z0-9._-]{1,127}".r
   private val bearerPattern = """(?i:Bearer) ([a-zA-Z0-9._~+/\-]{32,512}={0,2})""".r
   private val routeNames = Map(
     "query" -> RouteAccess.Query,
@@ -137,10 +168,21 @@ private[runtime] object ServiceConfig:
               InvalidGraphConfig
             )
             vectors <- vectorConfig(environment)
+            provider <- AnswerProvider
+              .parse(environment.get("SCHOLARCHAIN_ANSWER_PROVIDER").filter(_.nonEmpty))
+              .left
+              .map(_ => UnknownAnswerProvider)
             id <- environment
               .get("SCHOLARCHAIN_ANSWER_MODEL")
-              .filter(modelPattern.matches)
-              .toRight(InvalidModelConfig)
+              .filter(model =>
+                provider match
+                  case AnswerProvider.BedrockConverse => modelPattern.matches(model)
+                  case AnswerProvider.BedrockMantle   => mantleModelPattern.matches(model)
+              )
+              .toRight(InvalidAnswerModelForProvider)
+            mantle <- provider match
+              case AnswerProvider.BedrockMantle   => mantleSettings(environment)
+              case AnswerProvider.BedrockConverse => Right(MantleSettings.Default)
             version <- environment
               .get("SCHOLARCHAIN_ANSWER_MODEL_VERSION")
               .filter(value => identityPattern.matches(value) && id.length + value.length < 160)
@@ -155,7 +197,17 @@ private[runtime] object ServiceConfig:
               .toIntOption
               .filter(n => n >= 1 && n <= 4)
               .toRight(InvalidModelConfig)
-          yield ServiceBinding.Query(api, graph, vectors, id, version, maxTokens, maxInFlight)
+          yield ServiceBinding.Query(
+            api,
+            graph,
+            vectors,
+            id,
+            version,
+            maxTokens,
+            maxInFlight,
+            provider,
+            mantle
+          )
         case "worker" =>
           for
             vectors <- vectorConfig(environment)
@@ -178,6 +230,30 @@ private[runtime] object ServiceConfig:
         .getOrElse("local"),
       binding
     )
+
+  private def mantleSettings(
+      environment: Map[String, String]
+  ): Either[StartupIssue, MantleSettings] =
+    def value(key: String): Option[String] = environment.get(key).filter(_.nonEmpty)
+    for
+      _ <- Either.cond(
+        value("SCHOLARCHAIN_MANTLE_AUTH").forall(_ == "sigv4"),
+        (),
+        UnsupportedMantleAuth
+      )
+      parameter <- value("SCHOLARCHAIN_MANTLE_TOKEN_PARAMETER") match
+        case None       => Right(MantleTokenParameter.MaxCompletionTokens)
+        case Some(text) =>
+          MantleTokenParameter.values.find(_.wire == text).toRight(InvalidModelConfig)
+      effort <- value("SCHOLARCHAIN_MANTLE_REASONING_EFFORT") match
+        case None       => Right(None)
+        case Some(text) =>
+          Either.cond(
+            MantleAnswerConfig.ReasoningEfforts.contains(text),
+            Some(text),
+            InvalidModelConfig
+          )
+    yield MantleSettings(parameter, effort)
 
   private def http(
       environment: Map[String, String],

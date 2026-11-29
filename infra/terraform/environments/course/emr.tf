@@ -2,6 +2,8 @@ variable "bounded_pipeline" {
   description = "Approved EMR execution inputs. Null disables cluster creation."
   type = object({
     mode            = optional(string, "legacy")
+    run_size        = optional(string, "sample")
+    instance_type   = optional(string)
     revision        = string
     source_key      = optional(string)
     source_etag     = optional(string)
@@ -14,6 +16,19 @@ variable "bounded_pipeline" {
       jar_checksum_sha256       = string
       publisher_checksum_sha256 = string
       ops_checksum_sha256       = string
+      # Larger input: the signed producer manifest and the bound of its snapshot label.
+      input_max_bytes = optional(number)
+      input_manifest = optional(object({
+        snapshot_label = string
+        source_uri     = string
+        source_sha256  = string
+        subset_rule    = string
+        works          = number
+        records        = number
+        bytes          = number
+        sha256         = string
+        s3_key         = string
+      }))
     }))
     spark = optional(object({
       jar                      = string
@@ -26,6 +41,11 @@ variable "bounded_pipeline" {
       start_year               = number
       end_year                 = number
     }))
+    # Signed handoff bounds shared by the Hadoop publisher and the Spark staging reader.
+    handoff = optional(object({
+      max_bytes   = optional(number, 2147483648)
+      max_objects = optional(number, 8192)
+    }), {})
   })
   default = null
 
@@ -64,7 +84,10 @@ variable "bounded_pipeline" {
         false
         ) : (
         var.bounded_pipeline.spark == null &&
-        can(regex("^bounded/dblp/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+[.]xml$", var.bounded_pipeline.source_key)) &&
+        (can(regex("^bounded/dblp/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+[.]xml$", var.bounded_pipeline.source_key)) || (
+          try(var.bounded_pipeline.hadoop_graph.input_manifest, null) != null &&
+          can(regex("^dblp-subset/snapshot_date=[0-9]{4}-[0-9]{2}-[0-9]{2}/[a-z0-9-]{1,40}/[A-Za-z0-9._-]{1,120}[.]xml$", var.bounded_pipeline.source_key))
+        )) &&
         can(regex("^[a-f0-9]{32}(-[1-9][0-9]*)?$", var.bounded_pipeline.source_etag)) &&
         can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]jar$", var.bounded_pipeline.hadoop_jar))
       )
@@ -77,15 +100,54 @@ variable "bounded_pipeline" {
       contains(["legacy", "spark-j09"], var.bounded_pipeline.mode) ? var.bounded_pipeline.hadoop_graph == null :
       var.bounded_pipeline.mode == "hadoop-j09" && try(
         var.bounded_pipeline.spark == null && var.bounded_pipeline.bootstrap == null &&
-        var.bounded_pipeline.hadoop_graph.source_sha256 == local.pipeline_sample_sha256 &&
-        filesha256(local.pipeline_sample_path) == local.pipeline_sample_sha256 &&
+        (var.bounded_pipeline.hadoop_graph.input_manifest == null ? (
+          var.bounded_pipeline.hadoop_graph.source_sha256 == local.pipeline_sample_sha256 &&
+          filesha256(local.pipeline_sample_path) == local.pipeline_sample_sha256 &&
+          var.bounded_pipeline.hadoop_graph.input_max_bytes == null &&
+          var.bounded_pipeline.run_size == "sample"
+          ) : (
+          var.bounded_pipeline.run_size != "sample" &&
+          var.bounded_pipeline.snapshot_label != "sample" &&
+          var.bounded_pipeline.hadoop_graph.input_manifest.snapshot_label == var.bounded_pipeline.snapshot_label &&
+          var.bounded_pipeline.hadoop_graph.input_manifest.sha256 == var.bounded_pipeline.hadoop_graph.source_sha256 &&
+          var.bounded_pipeline.hadoop_graph.input_manifest.sha256 != local.pipeline_sample_sha256 &&
+          can(regex("^[a-f0-9]{64}$", var.bounded_pipeline.hadoop_graph.input_manifest.sha256)) &&
+          can(regex("^[a-f0-9]{64}$", var.bounded_pipeline.hadoop_graph.input_manifest.source_sha256)) &&
+          can(regex("^(https|s3)://[!-~]{1,1000}$", var.bounded_pipeline.hadoop_graph.input_manifest.source_uri)) &&
+          can(regex("^[^\\x00-\\x1f]{1,512}$", var.bounded_pipeline.hadoop_graph.input_manifest.subset_rule)) &&
+          var.bounded_pipeline.hadoop_graph.input_manifest.s3_key == var.bounded_pipeline.source_key &&
+          alltrue([for count in [var.bounded_pipeline.hadoop_graph.input_manifest.works, var.bounded_pipeline.hadoop_graph.input_manifest.records, var.bounded_pipeline.hadoop_graph.input_manifest.bytes] :
+          count == floor(count) && count >= 1]) &&
+          var.bounded_pipeline.hadoop_graph.input_manifest.records >= var.bounded_pipeline.hadoop_graph.input_manifest.works &&
+          var.bounded_pipeline.hadoop_graph.input_manifest.works >= try(local.pipeline_profiles[var.bounded_pipeline.run_size].min_accepted_works, 0) &&
+          var.bounded_pipeline.hadoop_graph.input_max_bytes != null &&
+          var.bounded_pipeline.hadoop_graph.input_max_bytes == floor(var.bounded_pipeline.hadoop_graph.input_max_bytes) &&
+          var.bounded_pipeline.hadoop_graph.input_manifest.bytes <= var.bounded_pipeline.hadoop_graph.input_max_bytes &&
+          var.bounded_pipeline.hadoop_graph.input_max_bytes <= local.pipeline_input_ceiling_bytes
+        )) &&
         can(regex("^[A-Za-z0-9+/]{43}=$", var.bounded_pipeline.hadoop_graph.jar_checksum_sha256)) &&
         var.bounded_pipeline.hadoop_graph.publisher_checksum_sha256 == filebase64sha256("${local.pipeline_script_dir}/bounded_hadoop_publication.py") &&
         var.bounded_pipeline.hadoop_graph.ops_checksum_sha256 == filebase64sha256("${local.pipeline_script_dir}/phase12_ops.py"),
         false
       )
     )
-    error_message = "Use legacy or spark-j09 mode, or pin the tracked sample, JAR and both checked-in Python files in hadoop-j09 mode."
+    error_message = "Use legacy or spark-j09 mode, or pin the tracked sample, JAR and both checked-in Python files in hadoop-j09 mode. A larger hadoop-j09 input needs a non-sample run size, a producer manifest with at least the run size's accepted-works floor and a byte bound of at most 512 MiB (Hadoop's limit)."
+  }
+
+  validation {
+    condition = var.bounded_pipeline == null ? true : (
+      contains(["sample", "baseline", "integrated", "burst"], var.bounded_pipeline.run_size) &&
+      (var.bounded_pipeline.run_size == "sample" || contains(["hadoop-j09", "spark-j09"], var.bounded_pipeline.mode)) &&
+      (var.bounded_pipeline.instance_type == null ? true : (
+        var.bounded_pipeline.run_size == "sample" ? var.bounded_pipeline.instance_type == "m5.xlarge" :
+        contains(["m6g.xlarge", "m5.xlarge"], var.bounded_pipeline.instance_type)
+      )) &&
+      var.bounded_pipeline.handoff.max_bytes == floor(var.bounded_pipeline.handoff.max_bytes) &&
+      var.bounded_pipeline.handoff.max_objects == floor(var.bounded_pipeline.handoff.max_objects) &&
+      var.bounded_pipeline.handoff.max_bytes >= 1 && var.bounded_pipeline.handoff.max_bytes <= local.pipeline_handoff_ceiling.max_bytes &&
+      var.bounded_pipeline.handoff.max_objects >= 1 && var.bounded_pipeline.handoff.max_objects <= local.pipeline_handoff_ceiling.max_objects
+    )
+    error_message = "Use run size sample, baseline, integrated or burst (larger sizes need an enriched mode and m6g.xlarge or m5.xlarge), with handoff bounds of 1 to 2 GiB and 1 to 8192 objects."
   }
 }
 
@@ -106,6 +168,89 @@ locals {
   pipeline_script_dir    = "${path.module}/../../../../scripts/lib"
   pipeline_sample_path   = "${local.pipeline_script_dir}/../../datasets/samples/dblp/dblp-sample.xml"
   pipeline_sample_sha256 = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
+  pipeline_sample_bytes  = 12587
+
+  # Larger input: bound each approved label by its signed byte bound. The ceiling is Hadoop's own
+  # --max-input-bytes maximum (512 MiB); the launcher passes the signed size to the jar.
+  pipeline_input_ceiling_bytes = 536870912
+  pipeline_handoff_ceiling     = { max_bytes = 2147483648, max_objects = 8192 }
+  pipeline_input               = try(var.bounded_pipeline.hadoop_graph.input_manifest, null)
+  pipeline_input_bytes         = try(local.pipeline_input.bytes, local.pipeline_sample_bytes)
+  pipeline_input_max_bytes     = try(var.bounded_pipeline.hadoop_graph.input_max_bytes, null) == null ? local.pipeline_sample_bytes : var.bounded_pipeline.hadoop_graph.input_max_bytes
+  # S3 reports a FULL_OBJECT SHA-256 as base64 of the raw digest; convert the signed hex.
+  pipeline_hex_digits = split("", "0123456789abcdef")
+  pipeline_b64_digits = split("", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+  pipeline_source_nibbles = local.pipeline_four_stage ? [
+    for digit in split("", var.bounded_pipeline.hadoop_graph.source_sha256) : index(local.pipeline_hex_digits, digit)
+  ] : []
+  pipeline_source_words = [
+    for group in range(length(local.pipeline_source_nibbles) == 64 ? 10 : 0) :
+    sum([for offset in range(6) : local.pipeline_source_nibbles[6 * group + offset] * pow(16, 5 - offset)])
+  ]
+  pipeline_source_tail = length(local.pipeline_source_nibbles) == 64 ? sum([
+    for offset in range(4) : local.pipeline_source_nibbles[60 + offset] * pow(16, 3 - offset)
+  ]) : 0
+  pipeline_source_b64 = length(local.pipeline_source_nibbles) == 64 ? join("", concat(
+    [for word in local.pipeline_source_words : join("", [
+      local.pipeline_b64_digits[floor(word / 262144) % 64], local.pipeline_b64_digits[floor(word / 4096) % 64],
+      local.pipeline_b64_digits[floor(word / 64) % 64], local.pipeline_b64_digits[word % 64],
+    ])],
+    [
+      local.pipeline_b64_digits[floor(local.pipeline_source_tail / 1024)],
+      local.pipeline_b64_digits[floor(local.pipeline_source_tail / 16) % 64],
+      local.pipeline_b64_digits[(local.pipeline_source_tail % 16) * 4], "=",
+    ],
+  )) : ""
+  pipeline_handoff = try(var.bounded_pipeline.handoff, { max_bytes = 2147483648, max_objects = 8192 })
+
+  # Run size selects capacity, time limits and the accepted-works floor. The Hadoop and Spark
+  # executions each run their own cluster, so each gets its own window and the two sum to the
+  # run window: baseline 3 h, integrated 4 h, burst 5 h. A window covers cluster start (24 polls),
+  # the step, the seal check and one 1440 s termination, so a step limit is its window minus 3000 s.
+  # Only the burst Spark stage adds Spot task nodes; every other size keeps the fixed On-Demand pair.
+  # min_accepted_works is the J01 ACCEPTED_RECORDS floor. It mirrors dataset-manifest.yaml
+  # bounded_producer.accepted_floors per bound (integrated-100k = 100,000, burst-250k = 250,000);
+  # baseline and integrated use the integrated-100k floor. A render test cross-checks the values.
+  pipeline_run_size = try(var.bounded_pipeline.run_size, "sample")
+  pipeline_profiles = {
+    sample = {
+      larger                   = false, spot_tasks = false, min_accepted_works = 0,
+      hadoop_execution_timeout = 3420, spark_execution_timeout = 3420,
+      hadoop_step_timeout      = 960, spark_step_timeout = 600,
+      hadoop_run_timeout       = 360, publish_timeout = 150, spark_partitions = 2,
+    }
+    baseline = {
+      larger                   = true, spot_tasks = false, min_accepted_works = 100000,
+      hadoop_execution_timeout = 6000, spark_execution_timeout = 4800,
+      hadoop_step_timeout      = 3000, spark_step_timeout = 1800,
+      hadoop_run_timeout       = 2000, publish_timeout = 600, spark_partitions = 16,
+    }
+    integrated = {
+      larger                   = true, spot_tasks = false, min_accepted_works = 100000,
+      hadoop_execution_timeout = 7200, spark_execution_timeout = 7200,
+      hadoop_step_timeout      = 4200, spark_step_timeout = 4200,
+      hadoop_run_timeout       = 3200, publish_timeout = 600, spark_partitions = 16,
+    }
+    burst = {
+      larger                   = true, spot_tasks = true, min_accepted_works = 250000,
+      hadoop_execution_timeout = 7200, spark_execution_timeout = 10800,
+      hadoop_step_timeout      = 4200, spark_step_timeout = 7800,
+      hadoop_run_timeout       = 3200, publish_timeout = 600, spark_partitions = 16,
+    }
+  }
+  pipeline_profile = local.pipeline_profiles[local.pipeline_run_size]
+  pipeline_instance_type = (
+    try(var.bounded_pipeline.instance_type, null) != null ? var.bounded_pipeline.instance_type :
+    local.pipeline_profile.larger ? "m6g.xlarge" : "m5.xlarge"
+  )
+  pipeline_scaling = {
+    min_units     = 1, max_units = 3, max_core_units = 1, max_on_demand_units = 1,
+    min_executors = 1, initial_executors = 2, max_executors = 8,
+  }
+  # Spot task nodes exist only in the burst Spark stage; Hadoop's single reducer cannot use them.
+  pipeline_spot_on = local.pipeline_on && local.pipeline_spark_stage && local.pipeline_profile.spot_tasks
+  # AWSServiceRoleForEC2Spot is a human prerequisite (see course.tfvars.example), never managed here.
+  pipeline_spot_role_arn = "arn:aws:iam::${var.aws_account_id}:role/aws-service-role/spot.amazonaws.com/AWSServiceRoleForEC2Spot"
   pipeline_hadoop_script_keys = local.pipeline_four_stage ? [
     "${local.pipeline_artifacts}/jobs/bounded_hadoop_publication.py",
     "${local.pipeline_artifacts}/jobs/phase12_ops.py",
@@ -256,4 +401,19 @@ resource "aws_emr_security_configuration" "bounded" {
     }
     InstanceMetadataServiceConfiguration = { MinimumInstanceMetadataServiceVersion = 2 }
   })
+}
+
+# EC2 launches Spot task nodes through the account's AWSServiceRoleForEC2Spot role. With the
+# customer managed EBS key of the security configuration it needs this grant, exactly as the
+# EC2 Spot guide prescribes. Applying it requires the role to exist already.
+resource "aws_kms_grant" "emr_spot" {
+  count = local.pipeline_spot_on ? 1 : 0
+
+  name              = "${local.name_prefix}-emr-spot-ebs"
+  key_id            = var.bounded_pipeline.ebs_kms_key_arn
+  grantee_principal = local.pipeline_spot_role_arn
+  operations = [
+    "Decrypt", "Encrypt", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext",
+    "CreateGrant", "DescribeKey", "ReEncryptFrom", "ReEncryptTo",
+  ]
 }

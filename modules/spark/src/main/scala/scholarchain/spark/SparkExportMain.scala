@@ -47,8 +47,11 @@ object SparkExportMain:
       publishRoot: Option[String] = None,
       j09ManifestSha256: Option[String] = None,
       inputInventory: Option[String] = None,
-      inputInventorySha256: Option[String] = None
+      inputInventorySha256: Option[String] = None,
+      maxInputBytes: Long = CloudInputStaging.Limits.CeilingBytes,
+      maxInputObjects: Int = CloudInputStaging.Limits.CeilingObjects
   ):
+    private[spark] val inputLimits = CloudInputStaging.Limits(maxInputBytes, maxInputObjects)
     require(
       j09Path.nonEmpty && outputRoot.nonEmpty && codeVersion.trim.nonEmpty,
       "input, output and code version are required"
@@ -80,6 +83,12 @@ object SparkExportMain:
         "cloud publication requires the pinned J09 manifest SHA-256"
       )
     }
+    require(
+      publishRoot.isDefined ||
+        (maxInputBytes == CloudInputStaging.Limits.CeilingBytes &&
+          maxInputObjects == CloudInputStaging.Limits.CeilingObjects),
+      CloudBoundsOnly
+    )
     require(
       decisionPaths.forall(_.nonEmpty) && decisionPaths.distinct == decisionPaths,
       "decision paths must be distinct and nonempty"
@@ -119,7 +128,20 @@ object SparkExportMain:
       if researchers == 0L then 0.0
       else counters("largest-component-size").toDouble / researchers
 
-  def main(args: Array[String]): Unit =
+  private val CloudBoundsOnly =
+    "--max-input-bytes and --max-input-objects apply only to cloud publication (--publish-root)"
+
+  /** Whole-number option value, or a usage error naming the option. */
+  private def number[A](options: Map[String, String], name: String, what: String)(
+      read: String => Option[A]
+  ): Option[A] =
+    options.get(name).map { text =>
+      read(text).getOrElse(
+        throw IllegalArgumentException(s"$name must be a whole number of $what, got '$text'")
+      )
+    }
+
+  private[spark] def parse(args: Array[String]): (Spec, Map[String, String]) =
     val required = Set(
       "--j09",
       "--output-root",
@@ -143,7 +165,9 @@ object SparkExportMain:
       "--publish-root",
       "--j09-manifest-sha256",
       "--input-inventory",
-      "--input-inventory-sha256"
+      "--input-inventory-sha256",
+      "--max-input-bytes",
+      "--max-input-objects"
     )
     require(args.length % 2 == 0, "expected --option value pairs")
     val pairs = args.grouped(2).map(pair => pair(0) -> pair(1)).toVector
@@ -152,6 +176,11 @@ object SparkExportMain:
       options.size == pairs.size && required.subsetOf(options.keySet) &&
         options.keySet.subsetOf(allowed),
       "missing, repeated or unknown export option"
+    )
+    require(
+      options.contains("--publish-root") ||
+        !(options.contains("--max-input-bytes") || options.contains("--max-input-objects")),
+      CloudBoundsOnly
     )
     val comparisonStart = options.get("--comparison-start-year")
     val comparisonEnd = options.get("--comparison-end-year")
@@ -185,8 +214,16 @@ object SparkExportMain:
       publishRoot = options.get("--publish-root"),
       j09ManifestSha256 = options.get("--j09-manifest-sha256"),
       inputInventory = options.get("--input-inventory"),
-      inputInventorySha256 = options.get("--input-inventory-sha256")
+      inputInventorySha256 = options.get("--input-inventory-sha256"),
+      maxInputBytes = number(options, "--max-input-bytes", "bytes")(_.toLongOption)
+        .getOrElse(CloudInputStaging.Limits.CeilingBytes),
+      maxInputObjects = number(options, "--max-input-objects", "objects")(_.toIntOption)
+        .getOrElse(CloudInputStaging.Limits.CeilingObjects)
     )
+    (spec, options)
+
+  def main(args: Array[String]): Unit =
+    val (spec, options) = parse(args)
     val builder = SparkSession.builder().appName(Job)
     options.get("--master").foreach(builder.master)
     options.get("--event-log-dir").foreach { directory =>
@@ -274,7 +311,8 @@ object SparkExportMain:
         spec.decisionPaths,
         spec.j09ManifestSha256.get,
         spec.inputInventory.get,
-        spec.inputInventorySha256.get
+        spec.inputInventorySha256.get,
+        spec.inputLimits
       )
       val input = SparkInputs.read(
         spark.sparkContext,
@@ -552,7 +590,13 @@ object SparkExportMain:
       spec.publishRoot.map(root => "publishRoot" -> root.stripSuffix("/")) ++
       spec.j09ManifestSha256.map("j09ManifestSha256" -> _) ++
       spec.inputInventory.map("inputInventory" -> _) ++
-      spec.inputInventorySha256.map("inputInventorySha256" -> _) ++ runtimeVersions
+      spec.inputInventorySha256.map("inputInventorySha256" -> _) ++
+      spec.publishRoot.toVector.flatMap(_ =>
+        Vector(
+          "maxInputBytes" -> spec.maxInputBytes.toString,
+          "maxInputObjects" -> spec.maxInputObjects.toString
+        )
+      ) ++ runtimeVersions
     val digest = IdHash.textHash(
       ujson.write(ujson.Obj.from(params.toVector.sorted.map((k, v) => k -> ujson.Str(v))))
     )

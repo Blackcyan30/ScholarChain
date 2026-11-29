@@ -16,6 +16,10 @@ import scholarchain.hadoop.graphoutput.BoundedDblpGraphPipeline
 class BoundedDblpGraphPipelineSuite extends munit.FunSuite:
   import HadoopTestSupport.*
 
+  // The generated 64 MiB stream runs four local Hadoop jobs.
+  override val munitTimeout: scala.concurrent.duration.Duration =
+    scala.concurrent.duration.Duration(10, "min")
+
   private val sampleSha256 = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
 
   private def sha256(bytes: Array[Byte]): String =
@@ -338,6 +342,98 @@ class BoundedDblpGraphPipelineSuite extends munit.FunSuite:
     assert(rerun.stages.forall(_.skipped))
     assertEquals(rerun.j09ManifestSha256, result.j09ManifestSha256)
     assertEquals(conf.get("mapreduce.framework.name"), "local")
+  }
+
+  test("the input bound is the signed bytes, rejected above it and capped at 512 MiB") {
+    val workspace = tempDir("bounded-dblp-bound")
+    val size = Files.size(sampleXml)
+    def spec(bound: Long) = BoundedDblpGraphPipeline.Spec(
+      new Path(sampleXml.toUri),
+      sampleSha256,
+      new Path(workspace.resolve(s"out-$bound").toUri),
+      "sample",
+      "test",
+      maxInputBytes = bound
+    )
+    val over = intercept[IllegalArgumentException] {
+      BoundedDblpGraphPipeline.run(spec(size - 1), localConf(workspace))
+    }
+    assert(over.getMessage.contains(s"exceeds the ${size - 1} byte bound"))
+    assert(!Files.exists(workspace.resolve(s"out-${size - 1}/snapshot=dblp.sample")))
+    intercept[IllegalArgumentException](spec(0))
+    intercept[IllegalArgumentException](spec(BoundedDblpGraphPipeline.MaxSourceLimit + 1))
+    assertEquals(spec(BoundedDblpGraphPipeline.MaxSourceLimit).maxInputBytes, 512L << 20)
+    val ok = BoundedDblpGraphPipeline.run(spec(size), localConf(workspace))
+    assertEquals(ok.j09.count(scholarchain.hadoop.common.JobCounter.RejectedRecords), 0L)
+  }
+
+  test("a generated DBLP stream above 64 MiB runs through the streaming splits") {
+    val workspace = tempDir("bounded-dblp-large")
+    try
+      val input = workspace.resolve("large.xml")
+      val digest = MessageDigest.getInstance("SHA-256")
+      val limit = BoundedDblpGraphPipeline.DefaultSourceLimit
+      var works = 0L
+      Using.resource(
+        new java.security.DigestOutputStream(
+          new java.io.BufferedOutputStream(Files.newOutputStream(input), 1 << 16),
+          digest
+        )
+      ) { out =>
+        def put(text: String): Unit =
+          out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+        put("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<dblp>\n")
+        var bytes = 0L
+        while bytes <= limit do
+          val i = works
+          val record =
+            s"""<article mdate="2024-01-01" key="journals/syn/W$i" publtype="informal">
+               |<author>Synthetic Author ${i % 5000}</author>
+               |<author>Synthetic Author ${(i + 1) % 5000 + 5000}</author>
+               |<title>Synthetic generated work number $i for the streaming reader test padding padding padding padding padding padding padding.</title>
+               |<pages>1-10</pages><year>2020</year><volume>1</volume><journal>Syn J</journal>
+               |<ee>https://doi.org/10.1000/syn.$i</ee><url>db/journals/syn/syn1.html#W$i</url>
+               |</article>
+               |""".stripMargin
+          put(record)
+          bytes += record.length
+          works += 1
+        put("</dblp>\n")
+      }
+      assert(Files.size(input) > limit)
+      val sha = HexFormat.of().formatHex(digest.digest())
+      val bound = Files.size(input)
+      val tooSmall = intercept[IllegalArgumentException] {
+        BoundedDblpGraphPipeline.run(
+          BoundedDblpGraphPipeline.Spec(
+            new Path(input.toUri),
+            sha,
+            new Path(workspace.resolve("rejected").toUri),
+            "large",
+            "test"
+          ),
+          localConf(workspace)
+        )
+      }
+      assert(tooSmall.getMessage.contains("byte bound"))
+      val result = BoundedDblpGraphPipeline.run(
+        BoundedDblpGraphPipeline.Spec(
+          new Path(input.toUri),
+          sha,
+          new Path(workspace.resolve("out").toUri),
+          "large",
+          "test",
+          maxInputBytes = bound
+        ),
+        localConf(workspace)
+      )
+      val j01 = result.stages.head
+      import scholarchain.hadoop.common.JobCounter.*
+      assertEquals(j01.count(AcceptedRecords), works)
+      assertEquals(j01.count(RejectedRecords), 0L)
+      assertEquals(result.j09.count(RejectedRecords), 0L)
+    finally
+      Files.walk(workspace).sorted(java.util.Comparator.reverseOrder()).forEach(Files.delete(_))
   }
 
   test("the source pin rejects a mismatched XML file before creating Hadoop job outputs") {

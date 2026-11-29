@@ -35,6 +35,14 @@ NAT_DELETIONS = {"aws_nat_gateway.private_egress[0]", "aws_eip.nat[0]"}
 HADOOP_SOURCE = "datasets/samples/dblp/dblp-sample.xml"
 HADOOP_SOURCE_KEY = "bounded/dblp/sample/dblp-sample.xml"
 HADOOP_SOURCE_SHA = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
+# Defaults for a binding that signs no handoff bounds; the Spark staging reader's ceilings.
+HANDOFF_MAX_BYTES = 2 * 1024 * 1024 * 1024
+HANDOFF_MAX_OBJECTS = 8192
+# Without a signed bound the Spark readback keeps the sample's 64 MiB budget.
+SPARK_READ_BYTES = 64 * 1024 * 1024
+# A pipeline execution may run for at most five hours; the operator wait adds readback time.
+PIPELINE_MAX_EXECUTION = 18000
+PIPELINE_READBACK_SECONDS = 480
 HADOOP_STAGE = "hadoop-j09-stage"
 HADOOP_STAGE_JAR = "hadoop-0.1.0-SNAPSHOT.jar"
 HADOOP_STAGE_OBJECTS = ("sample", "hadoopJar", "publisher", "ops")
@@ -844,7 +852,11 @@ def pipeline_binding(binding, commit):
     require(isinstance(binding, dict) and isinstance(binding.get("mode"), str),
             "invalid Terraform pipeline run binding")
     spark = binding["mode"] == "spark-j09"
-    require(binding.keys() == (base_fields | spark_fields if spark else base_fields),
+    required = base_fields | spark_fields if spark else base_fields
+    # Signed bounds are optional here so older receipts keep their sample defaults.
+    optional = {"maxInputBytes", "maxInputObjects"} | (set() if spark else {"sourceSha256", "minAcceptedWorks"})
+    require(required <= binding.keys() <= required | optional | {"executionSeconds"}
+            and (binding.keys() & optional in (set(), optional)),
             "invalid Terraform pipeline run binding")
     require(binding["mode"] in PIPELINE_RELEASES and binding["revision"] == commit,
             "pipeline run binding does not match the approved mode and revision")
@@ -855,6 +867,19 @@ def pipeline_binding(binding, commit):
     )
     require(all(isinstance(binding[key], str) and re.fullmatch(pattern, binding[key])
                 for key, pattern in fields), "invalid Terraform pipeline binding fields")
+    if "maxInputBytes" in binding:
+        require(type(binding["maxInputBytes"]) is int and 1 <= binding["maxInputBytes"] <= HANDOFF_MAX_BYTES
+                and type(binding["maxInputObjects"]) is int
+                and 1 <= binding["maxInputObjects"] <= HANDOFF_MAX_OBJECTS,
+                "invalid signed handoff bounds in Terraform pipeline binding")
+    if "executionSeconds" in binding:
+        require(type(binding["executionSeconds"]) is int
+                and 60 <= binding["executionSeconds"] <= PIPELINE_MAX_EXECUTION,
+                "invalid signed run window in Terraform pipeline binding")
+    if "sourceSha256" in binding:
+        require(isinstance(binding["sourceSha256"], str) and re.fullmatch(HEX_SHA, binding["sourceSha256"])
+                and type(binding["minAcceptedWorks"]) is int and 0 <= binding["minAcceptedWorks"] <= 10**12,
+                "invalid signed Hadoop input in Terraform pipeline binding")
     if spark:
         require(all(isinstance(binding[key], str) and re.fullmatch(pattern, binding[key])
                     for key, pattern in (("graphBucket", fields[1][1]),
@@ -981,7 +1006,74 @@ def nat_drain_observation(target, base):
     return proof
 
 
-def drain_create_evidence(target, execution_arn, status, payload):
+EMR_CREATE_AUTHORIZATION_ERRORS = frozenset({
+    "AccessDenied", "AccessDeniedException", "Emr.AccessDeniedException", "ElasticMapReduce.AccessDeniedException",
+})
+
+
+def explicit_create_rejection(events, entries, exits):
+    """Prove one failed EMR create call and its exact unconfirmed-creation catch."""
+    if len(entries) != 1 or len(exits) > 1:
+        return None
+    stage = entries[0]["id"]
+    caught = events[-2]
+    terminal = events[-1]
+    if (caught.get("type") != "FailStateEntered" or
+            caught.get("stateEnteredEventDetails", {}).get("name") != "CreationUnconfirmed" or
+            terminal.get("previousEventId") != caught["id"] or
+            terminal.get("executionFailedEventDetails", {}).get("error") != "ClusterCreationUnconfirmed"):
+        return None
+    sequence = events[stage:caught["id"] - 1]
+    kinds = [event.get("type") for event in sequence]
+    if kinds[-1:] == ["TaskStateExited"]:
+        if exits != [sequence[-1]]:
+            return None
+        kinds.pop()
+    elif exits:
+        return None
+    if kinds not in (["TaskScheduled", "TaskFailed"], ["TaskScheduled", "TaskStarted", "TaskFailed"]):
+        return None
+    if any(item.get("previousEventId") != item["id"] - 1 for item in [*sequence, caught]):
+        return None
+    scheduled, failed = sequence[0], sequence[len(kinds) - 1]
+    for item, field in ((scheduled, "taskScheduledEventDetails"), (failed, "taskFailedEventDetails")):
+        details = item.get(field, {})
+        if details.get("resource") != "createCluster" or details.get("resourceType") != "elasticmapreduce":
+            return None
+    error = failed["taskFailedEventDetails"].get("error")
+    if not isinstance(error, str) or error not in EMR_CREATE_AUTHORIZATION_ERRORS:
+        return None
+    if exits:
+        output = parse_json(exits[0]["stateExitedEventDetails"].get("output"), "CreateCluster rejection output")
+        if not isinstance(output, dict) or set(output) - {"Error", "Cause"} or output.get("Error") != error:
+            return None
+    return {"noClusterState": "CreationUnconfirmed", "historyEventId": failed["id"],
+            "createAuthorizationError": error}
+
+
+def window_input_matches(actual, expected):
+    """Compare a bounded one-field JSON input without accepting duplicate or extra keys."""
+    def run_id(raw):
+        if not isinstance(raw, str) or len(raw) > 512:
+            return None
+
+        def single_field(pairs):
+            if len(pairs) != 1:
+                raise ValueError("window input must use one field")
+            return dict(pairs)
+
+        try:
+            value = json.loads(raw, object_pairs_hook=single_field)
+        except (ValueError, RecursionError):
+            return None
+        run = value.get("runId") if isinstance(value, dict) else None
+        return run if isinstance(run, str) and re.fullmatch(RUN_ID, run) else None
+
+    observed = run_id(actual)
+    return observed is not None and observed == run_id(expected)
+
+
+def bounded_execution_history(target, execution_arn, status, payload, *, window_input=False):
     history = target.aws(
         "stepfunctions", "get-execution-history", "--execution-arn", execution_arn,
         "--include-execution-data", "--page-size", "100", "--max-items", "512",
@@ -992,10 +1084,18 @@ def drain_create_evidence(target, execution_arn, status, payload):
             or any(not isinstance(event, dict) or type(event.get("id")) is not int
                    or event["id"] != number for number, event in enumerate(events, 1))
             or events[0].get("type") != "ExecutionStarted"
-            or events[0].get("executionStartedEventDetails", {}).get("input") != payload
+            or not (window_input_matches(events[0].get("executionStartedEventDetails", {}).get("input"), payload)
+                    if window_input else events[0].get("executionStartedEventDetails", {}).get("input") == payload)
             or events[-1].get("type") != TERMINAL_EXECUTION_EVENTS[status]
             or any(event.get("type") == "ExecutionRedriven" for event in events)):
         raise NatDrainError("DRAIN_UNKNOWN", "history is incomplete, redriven or differs from the approved run")
+    return events
+
+
+def drain_create_evidence(target, execution_arn, status, payload, *, allow_create_authorization_rejection=False,
+                          window_definition=None, window_input=False):
+    events = bounded_execution_history(target, execution_arn, status, payload,
+                                       window_input=window_input or window_definition is not None)
 
     entries = [event for event in events if event.get("type") == "TaskStateEntered" and
                event.get("stateEnteredEventDetails", {}).get("name") == "CreateCluster"]
@@ -1007,6 +1107,13 @@ def drain_create_evidence(target, execution_arn, status, payload):
         if (stopped.get("type") == "FailStateEntered" and name in {"InvalidRequest", "InvalidInput"}
                 and events[-1].get("previousEventId") == stopped["id"]):
             return {"noClusterState": name, "historyEventId": stopped["id"]}
+        if window_definition is not None and name in WINDOW_GUARD_FAILURES:
+            return _prove_window_guard_failure(target, events, *window_definition)
+
+    if allow_create_authorization_rejection and status == "FAILED":
+        rejected = explicit_create_rejection(events, entries, exits)
+        if rejected is not None:
+            return rejected
 
     if len(entries) != 1 or len(exits) != 1 or exits[0]["id"] <= entries[0]["id"]:
         raise NatDrainError("DRAIN_UNKNOWN",
@@ -1026,7 +1133,7 @@ def drain_create_evidence(target, execution_arn, status, payload):
     return {"clusterId": cluster, "historyEventId": exits[0]["id"]}
 
 
-def verify_drain_run(target, run):
+def verify_drain_run(target, run, *, allow_create_authorization_rejection=False, allow_window_admission_failure=False):
     base, version = run["stateMachineArn"], run["stateMachineVersionArn"]
     execution_arn, name = run["executionArn"], run["runId"]
     version_proof = check_workflow_version(target, base, version)
@@ -1034,7 +1141,11 @@ def verify_drain_run(target, run):
         raise NatDrainError("DRAIN_UNKNOWN", "approved immutable workflow definition differs from receipt")
     payload = json.dumps({"runId": name}, separators=(",", ":"))
     try:
-        execution = describe_approved_execution(target, execution_arn, base, version, name, payload)
+        if allow_window_admission_failure:
+            execution = describe_window_execution(target, execution_arn, base, name, payload)
+            require(window_qualifier_matches(execution, version), "execution does not use the signed numeric window version")
+        else:
+            execution = describe_approved_execution(target, execution_arn, base, version, name, payload)
     except AwsCommandError as error:
         if error.code == "ExecutionDoesNotExist":
             raise NatDrainError(
@@ -1051,7 +1162,10 @@ def verify_drain_run(target, run):
     stopped_at = emr_end_time(execution.get("stopDate"), "Step Functions stop timestamp")
     if stopped_at != emr_end_time(run.get("stoppedAt"), "run receipt stop timestamp"):
         raise NatDrainError("DRAIN_UNKNOWN", "execution stop time differs from the signed receipt")
-    proof = drain_create_evidence(target, execution_arn, status, payload)
+    proof = drain_create_evidence(target, execution_arn, status, payload,
+                                  allow_create_authorization_rejection=allow_create_authorization_rejection,
+                                  window_definition=(base, version, execution, run["definitionSha256"])
+                                  if allow_window_admission_failure else None)
     cluster_id = proof.get("clusterId")
     if any(run.get(key, {}).get("clusterId") not in (None, cluster_id)
            for key in ("output", "clusterTermination")):
@@ -1110,6 +1224,134 @@ def describe_approved_execution(target, execution_arn, base, version, name, payl
     return result
 
 
+def describe_window_execution(target, execution_arn, base, name, payload, *, timeout=30):
+    """Identify the exact run even if AWS reports it was submitted with a wrong qualifier."""
+    result = target.aws("stepfunctions", "describe-execution", "--execution-arn", execution_arn,
+                        timeout=timeout)
+    version, alias = result.get("stateMachineVersionArn"), result.get("stateMachineAliasArn")
+    qualified = re.escape(base) + ":"
+    require(result.get("executionArn") == execution_arn and result.get("name") == name and
+            result.get("stateMachineArn") == base and window_input_matches(result.get("input"), payload) and
+            (version is None or (isinstance(version, str) and re.fullmatch(qualified + r"[1-9][0-9]*", version))) and
+            (alias is None or (isinstance(alias, str) and re.fullmatch(qualified + r"[A-Za-z0-9_-]{1,80}", alias))),
+            "execution identity, input or qualifier is outside the approved window")
+    return result
+
+
+def window_qualifier_matches(execution, version):
+    return execution.get("stateMachineVersionArn") == version and execution.get("stateMachineAliasArn") is None
+
+
+def _window_guard_chain(events, state, paths):
+    caught, terminal = events[-2:]
+    if (caught.get("type") != "FailStateEntered" or
+            caught.get("stateEnteredEventDetails", {}).get("name") != state or
+            terminal.get("previousEventId") != caught["id"] or
+            terminal.get("executionFailedEventDetails", {}).get("error") != state):
+        raise NatDrainError("DRAIN_UNKNOWN", f"execution did not reach the exact {state} failure")
+
+    def visit(event):
+        if isinstance(event.get("type"), str) and event["type"].endswith("StateEntered"):
+            return event.get("stateEnteredEventDetails", {}).get("name")
+        return None
+
+    visited = [name for event in events if (name := visit(event)) is not None]
+    require(visited in paths, "execution history did not stay inside the pre-cluster version guard")
+    event = caught
+    ancestry = [event]
+    while event["id"] > 1:
+        previous = event.get("previousEventId")
+        require(type(previous) is int and 0 < previous < event["id"], "version guard history chain is incomplete")
+        event = events[previous - 1]
+        ancestry.append(event)
+    ancestry.reverse()
+    require([name for step in ancestry if (name := visit(step)) is not None] == visited,
+            "failure was not linked to the complete version guard")
+    return visited, ancestry
+
+
+WINDOW_ADMISSION_LOOKUPS = {"DescribeWindowExecution": ("describeExecution", "sfn"),
+                            "ReadWindowVersion": ("getParameter", "ssm")}
+WINDOW_GUARD_FAILURES = frozenset({"UnapprovedWindowVersion", "WindowAdmissionUnavailable"})
+WINDOW_ADMISSION_EVENTS = {"TaskFailed": "taskFailedEventDetails", "TaskTimedOut": "taskTimedOutEventDetails",
+                           "TaskStartFailed": "taskStartFailedEventDetails"}
+
+
+def _admission_failure_event(events):
+    terminal = "WindowAdmissionUnavailable"
+    base = ["ValidateRequest", "DescribeWindowExecution"]
+    visited, chain = _window_guard_chain(events, terminal, (base + [terminal], base + ["ReadWindowVersion", terminal]))
+    stage = visited[-2]
+    action, service = WINDOW_ADMISSION_LOOKUPS[stage]
+    entered = next((i for i, event in enumerate(chain) if event.get("type") == "TaskStateEntered"
+                    and event.get("stateEnteredEventDetails", {}).get("name") == stage), None)
+    require(entered is not None, "admission lookup task was not entered")
+    attempts = chain[entered + 1:-1]
+    if attempts and attempts[-1].get("type") == "TaskStateExited":
+        require(attempts[-1].get("stateExitedEventDetails", {}).get("name") == stage,
+                "admission lookup failure exited a different state")
+        attempts.pop()
+    failure = attempts[-1] if attempts else {}
+    kind = failure.get("type")
+    details = failure.get(WINDOW_ADMISSION_EVENTS.get(kind), {})
+    error = details.get("error", "States.Timeout" if kind == "TaskTimedOut" else None)
+    scheduled = [event.get("taskScheduledEventDetails", {}) for event in attempts[:-1]
+                 if event.get("type") == "TaskScheduled"]
+    require(kind in WINDOW_ADMISSION_EVENTS and details.get("resource") == action
+            and details.get("resourceType") in {service, f"aws-sdk:{service}"}
+            and scheduled and all(item.get("resource") == action and
+                                  item.get("resourceType") in {service, f"aws-sdk:{service}"} for item in scheduled)
+            and isinstance(error, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", error),
+            "admission failure is not linked to the exact read-only lookup")
+    return {"state": stage, "eventId": failure["id"], "error": error}
+
+
+def _verify_execution_definition(target, base, execution, definition_sha256):
+    execution_arn = execution["executionArn"]
+    associated = target.aws("stepfunctions", "describe-state-machine-for-execution", "--execution-arn",
+                            execution_arn, "--included-data", "ALL_DATA")
+    name = base.rsplit(":", 1)[-1]
+    actual_machine = associated.get("stateMachineArn")
+    observed_arns = (base, execution.get("stateMachineVersionArn"), execution.get("stateMachineAliasArn"))
+    require(isinstance(actual_machine, str) and actual_machine in observed_arns
+            and associated.get("name") == name and associated.get("mapRunArn") is None
+            and associated.get("roleArn") == f"arn:aws:iam::{target.account}:role/{name}",
+            "rejected execution is not associated with the approved course workflow")
+    _, observed_hash = workflow_definition_digest(associated.get("definition"), "rejected execution definition")
+    require(observed_hash == definition_sha256, "rejected execution did not run the approved guarded definition")
+    return observed_hash
+
+
+def _prove_window_guard_failure(target, events, base, version, execution, definition_sha256):
+    state = events[-2].get("stateEnteredEventDetails", {}).get("name")
+    require(state in WINDOW_GUARD_FAILURES, "execution did not reach a dedicated window guard failure")
+    if state == "WindowAdmissionUnavailable":
+        failure = _admission_failure_event(events)
+    else:
+        expected = ["ValidateRequest", "DescribeWindowExecution", "ReadWindowVersion", "VerifyWindowVersion", state]
+        _window_guard_chain(events, state, (expected,))
+        failure = None
+    observed_hash = _verify_execution_definition(target, base, execution, definition_sha256)
+    proof = {"noClusterState": state, "historyEventId": events[-2]["id"]}
+    if failure is not None:
+        proof["admissionFailure"] = {**failure, "definitionSha256": observed_hash}
+    elif window_qualifier_matches(execution, version):
+        proof["versionGuardFailure"] = {"definitionSha256": observed_hash}
+    if not window_qualifier_matches(execution, version):
+        proof["rejectedExecution"] = {"stateMachineVersionArn": execution.get("stateMachineVersionArn"),
+                                      "stateMachineAliasArn": execution.get("stateMachineAliasArn"),
+                                      "definitionSha256": observed_hash}
+    return proof
+
+
+def prove_window_guard_rejection(target, base, version, execution, payload, definition_sha256):
+    """Verify the applicable pre-create guard failure for a rejected qualifier."""
+    require(not window_qualifier_matches(execution, version) and execution.get("status") == "FAILED"
+            and not execution.get("redriveCount", 0), "execution is not a terminal rejected qualifier")
+    events = bounded_execution_history(target, execution["executionArn"], "FAILED", payload, window_input=True)
+    return _prove_window_guard_failure(target, events, base, version, execution, definition_sha256)
+
+
 def emr_end_time(value, label="EMR termination timestamp"):
     try:
         if type(value) in (int, float):
@@ -1148,13 +1390,26 @@ def verify_hadoop_execution(target, binding, evidence, deadline):
         "verify", "--run-id", run_id, "--bucket", binding["curatedBucket"],
         "--expected-bucket-owner", target.account, "--snapshot-label", binding["snapshotLabel"],
         "--code-version", binding["revision"],
+        "--source-sha256", binding.get("sourceSha256", HADOOP_SOURCE_SHA),
+        "--min-accepted-works", str(binding.get("minAcceptedWorks", 0)),
+        "--max-bytes", str(binding.get("maxInputBytes", HANDOFF_MAX_BYTES)),
+        "--max-objects", str(binding.get("maxInputObjects", HANDOFF_MAX_OBJECTS)),
     ], env=target.env, timeout=min(remaining, 420))
     readback = parse_json(result, "bounded Hadoop publication verification")
+    counts = (readback.get("acceptedRecords"), readback.get("rejectedRecords"),
+              readback.get("pairRecords")) if isinstance(readback, dict) else ()
+    sample = binding.get("sourceSha256", HADOOP_SOURCE_SHA) == HADOOP_SOURCE_SHA
     fields = ("runId", "mode", "evidencePrefix", "manifestS3Uri", "publicationSealS3Uri",
               "datasetSnapshot", "codeVersion")
     require(isinstance(readback, dict) and all(readback.get(key) == report[key] for key in fields)
-            and (readback.get("acceptedRecords"), readback.get("rejectedRecords"),
-                 readback.get("pairRecords")) == (264, 0, 107),
+            and readback.get("sourceSha256", binding.get("sourceSha256", HADOOP_SOURCE_SHA))
+            == binding.get("sourceSha256", HADOOP_SOURCE_SHA)
+            and (counts == (264, 0, 107) if sample else
+                 len(counts) == 3 and all(type(value) is int and value >= 0 for value in counts)
+                 and counts[0] > 0 and type(readback.get("hadoopAcceptedRecords")) is int
+                 and type(readback.get("hadoopInputRecords")) is int
+                 and readback["hadoopAcceptedRecords"] >= binding.get("minAcceptedWorks", 0)
+                 and readback["hadoopAcceptedRecords"] <= readback["hadoopInputRecords"]),
             "independent Hadoop readback differs from the approved result")
     pointers = {
         "j09S3Uri": prefix + "j09/",
@@ -1375,6 +1630,9 @@ def verify_spark_publication(read, prefix, binding):
         "windowEndYear": str(binding["endYear"]), "exportFormatVersion": "4",
         "bucket": binding["graphBucket"],
     }
+    if "maxInputBytes" in binding:
+        params |= {"maxInputBytes": str(binding["maxInputBytes"]),
+                   "maxInputObjects": str(binding["maxInputObjects"])}
     require(isinstance(manifest, dict) and isinstance(manifest.get("parameters"), dict)
             and manifest.get("recordType") == "RunManifest" and manifest.get("schemaVersion") == 1
             and manifest.get("runId") == run_id and manifest.get("codeVersion") == binding["revision"]
@@ -1398,7 +1656,7 @@ def verify_spark_publication(read, prefix, binding):
             and all(re.fullmatch(r"replay/neptune/(vertices|edges)-part-[0-9]+[.]csv", name)
                     for name in csv_files),
             "Spark publication lacks verified graph output and counters")
-    remaining = 64 * 1024 * 1024
+    remaining = binding.get("maxInputBytes", SPARK_READ_BYTES)
 
     def artifact(name):
         nonlocal remaining
@@ -1543,11 +1801,19 @@ def verify_spark_execution(target, binding, evidence, deadline):
     evidence["sparkReadback"] = verify_spark_publication(read, prefix, binding)
 
 
+def pipeline_wait_limit(binding):
+    """Longest operator wait: the signed run window plus readback, else the sample's 3900 s."""
+    if binding is None:
+        return 1800
+    window = binding.get("executionSeconds")
+    return 3900 if window is None else window + PIPELINE_READBACK_SECONDS
+
+
 def pipeline(args, target, *, gate_commit=None, launch_trace_header=None):
     commit = clean_commit()
     require(re.fullmatch(RUN_ID, args.run_id), "invalid bounded run ID")
-    require(args.wait_seconds is None or 60 <= args.wait_seconds <= 3900,
-            "pipeline poll bound must be 60 to 3900 seconds")
+    require(args.wait_seconds is None or 60 <= args.wait_seconds <= PIPELINE_MAX_EXECUTION + PIPELINE_READBACK_SECONDS,
+            "pipeline poll bound must be at least 60 seconds and within the longest run window")
     trace_pattern = r"Root=1-[a-f0-9]{8}-[a-f0-9]{24};Parent=[a-f0-9]{16};Sampled=0"
     require(launch_trace_header is None or not args.resume and isinstance(launch_trace_header, str)
             and re.fullmatch(trace_pattern, launch_trace_header), "invalid bounded launch trace header")
@@ -1571,7 +1837,7 @@ def pipeline(args, target, *, gate_commit=None, launch_trace_header=None):
         _, current = workflow_definition(target, machine, machine)
         require(all(version_proof[key] == value for key, value in current.items()),
                 "active workflow definition differs from approval")
-    maximum_wait = 3900 if binding is not None else 1800
+    maximum_wait = pipeline_wait_limit(binding)
     wait_seconds = maximum_wait if args.wait_seconds is None else args.wait_seconds
     require(wait_seconds <= maximum_wait, f"pipeline mode permits at most {maximum_wait} seconds")
     expected_execution = machine.replace(":stateMachine:", ":execution:") + ":" + args.run_id
@@ -2014,7 +2280,7 @@ def parser(action):
         result.add_argument("--deployment-receipt", type=Path, required=True)
         result.add_argument("--resume", action="store_true", help="read an existing run without starting it")
         result.add_argument("--wait-seconds", type=int,
-                            help="poll and verify budget in seconds (legacy 1800, Hadoop J09 3900)")
+                            help="poll and verify budget in seconds (legacy 1800, sample 3900, signed window plus 480)")
     if action == "stage":
         result.prog = "bash scripts/run-bounded-pipeline.sh --stage"
         mode = result.add_mutually_exclusive_group(required=True)

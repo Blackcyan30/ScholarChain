@@ -38,7 +38,8 @@ locals {
 
   emr_spark_proof_arn = "${aws_s3_bucket.lake["graph"].arn}/${local.emr_pipeline_work_prefix}/*/spark/*"
   pipeline_immutable_objects = {
-    raw     = ["${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*"]
+    # The signed larger input and its producer manifest live under dblp-subset/ and stay create-only.
+    raw     = ["${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*", "${aws_s3_bucket.lake["raw"].arn}/dblp-subset/*"]
     curated = local.emr_hadoop_proof_arns
     graph   = [local.emr_spark_proof_arn]
     artifact = [

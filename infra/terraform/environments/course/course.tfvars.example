@@ -32,6 +32,46 @@ ingress_ipv4_cidrs    = []
 #   }
 # }
 
+# A larger Hadoop input (run_size baseline, integrated or burst) replaces the sample.
+# Copy the producer manifest fields below from its signed <key>.manifest.json. The workflow
+# and the EMR launcher check the exact staged object's length, the bound and its FULL_OBJECT
+# SHA-256 before any EMR work, and Hadoop reads only that s3_key, never the producer prefix.
+# S3 stores a FULL_OBJECT SHA-256 only for one single PutObject sent with --checksum-sha256;
+# an object uploaded in parts (aws s3 cp - or aws s3 mv) has none and is refused.
+#   run_size       = "integrated"      # "baseline" (3 h fixed), "integrated" (4 h fixed) or
+#                                      # "burst" (5 h, Spark stage adds up to 2 Spot task nodes)
+#   instance_type  = "m6g.xlarge"      # larger sizes only; fall back to "m5.xlarge"
+#   snapshot_label = "<manifest snapshot_label>"
+#   source_key     = "<manifest s3_key>"   # must end in .xml, never .manifest.json or .staging
+#   hadoop_graph = {
+#     source_sha256 = "<manifest sha256>"
+#     input_max_bytes = 104857600      # this label's own bound, at most 512 MiB (Hadoop's limit)
+#     input_manifest = {
+#       snapshot_label = "<manifest snapshot_label>"
+#       source_uri     = "<manifest source_uri>"
+#       source_sha256  = "<manifest source_sha256>"
+#       subset_rule    = "<manifest subset_rule>"
+#       works          = 102000        # at least the run size's accepted-works floor
+#       records        = 102123
+#       bytes          = 73400320
+#       sha256         = "<manifest sha256>"
+#       s3_key         = "<manifest s3_key>"
+#     }
+#     # jar and Python checksums as above
+#   }
+# The accepted-works floor is the J01 ACCEPTED_RECORDS gate of datasets/dataset-manifest.yaml
+# (bounded_producer.accepted_gate): 100,000 for baseline and integrated, 250,000 for burst.
+# A run below it fails at the Hadoop publication, before any Spark run.
+# Hadoop and Spark each get their own window; the two sum to 3 h, 4 h or 5 h.
+# The handoff bounds are shared by the Hadoop publisher and the Spark staging reader.
+#   handoff = { max_bytes = 2147483648, max_objects = 8192 }
+#
+# Burst Spark needs, once per account and by a human before the plan is applied:
+#   aws iam get-role --role-name AWSServiceRoleForEC2Spot || \
+#     aws iam create-service-linked-role --aws-service-name spot.amazonaws.com
+# The plan then adds one aws_kms_grant that lets that role use the EBS key above for encrypted
+# Spot volumes. Terraform never creates or manages the service-linked role itself.
+
 # A separately approved Spark run consumes a completed hadoop-j09 publication.
 # Set these SHA-256 values from the Hadoop execution's hadoopReadback receipt.
 # The Spark JAR needs an independently verified, create-only release upload.

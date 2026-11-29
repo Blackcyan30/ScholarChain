@@ -1,0 +1,371 @@
+diff --git a/.claude/hooks/guard-dangerous.sh b/.claude/hooks/guard-dangerous.sh
+index 0573a4d..0cd4ee9 100755
+--- a/.claude/hooks/guard-dangerous.sh
++++ b/.claude/hooks/guard-dangerous.sh
+@@ -26,12 +26,13 @@ print(" ".join(map(str, c)) if isinstance(c, list) else c)
+ # double-quoted string with no $( or backtick, is replaced by MSG before every check
+ # below. Such a value never runs, so no pattern is lost; flags outside it still match.
+ # Anything else (unquoted, concatenated, a substitution) is kept and checked as before.
+-# R3: quoted search patterns of grep, egrep, fgrep and rg (never rg --pre) are data too.
++# Literal search patterns and Git config query keys are data too.
++# Search file operands, including quoted paths and -f values, are still checked.
+ # Only a git or grep word in command position is read this way, and nothing is masked
+ # when the text could run as code (a pipe into a shell, eval or source, $( or a
+ # backtick, xargs into a shell, or a shell -c).
+ cmd=$(printf '%s' "$cmd" | python3 -c '
+-import re, sys
++import re, shlex, sys
+ raw = sys.stdin.read()
+ n, Q, STOP = len(raw), "\x27\"", " \t;&|\n()<>"
+ def words(i):
+@@ -59,6 +60,51 @@ def quoted(v):
+         return True
+     return (re.fullmatch(r"\"(?:\\.|[^\"\\])*\"", v) is not None
+             and "$(" not in v and "`" not in v)
++def literal(v):
++    # Unquoted glob patterns could expand to multiple file operands.
++    return quoted(v) or re.fullmatch(r"[\w./-]+", v) is not None
++def search_patterns(ws, rg):
++    spans, implicit, explicit, options = [], None, False, True
++    short_flags = "bFHilnopqsvwx" + ("PS" if rg else "aEGLPrR")
++    regex_opts = ("-e", "--regexp")
++    pattern_file_opts = ("-f", "--file")
++    glob_opts = ("-g", "--glob", "--iglob") if rg else ()
++    long_flags = {"--ignore-case", "--case-sensitive", "--smart-case", "--fixed-strings",
++                  "--line-number", "--word-regexp", "--line-regexp", "--invert-match",
++                  "--files-with-matches", "--files-without-match", "--only-matching",
++                  "--count", "--quiet", "--recursive", "--with-filename", "--no-filename"}
++    i = 0
++    while i < len(ws):
++        s, e = ws[i]
++        word = raw[s:e]
++        if options and word == "--":
++            options = False
++        elif options and shlex.split(word)[0].startswith("-") and word != "-":
++            # Unknown or late options can change which argument is the pattern.
++            if implicit is not None:
++                return []
++            flag, equals, _ = word.partition("=")
++            if flag in regex_opts + pattern_file_opts + glob_opts:
++                explicit = explicit or flag not in glob_opts
++                if not equals:
++                    i += 1
++                    if i == len(ws):
++                        return []
++                    s, e = ws[i]
++                else:
++                    s += len(flag) + 1
++                if flag in regex_opts and literal(raw[s:e]):
++                    spans.append((s, e))
++            elif word not in long_flags and not (
++                    re.fullmatch(r"-[A-Za-z]+", word)
++                    and all(c in short_flags for c in word[1:])):
++                return []
++        elif implicit is None:
++            implicit = (s, e)
++        i += 1
++    if not explicit and implicit and literal(raw[slice(*implicit)]):
++        spans.append(implicit)
++    return spans
+ WRAPS = ("env", "command", "exec", "time", "nohup", "nice", "timeout", "xargs")
+ def at_command(i):
+     # The word at i starts a command: after a separator or a wrapper, never after
+@@ -76,10 +122,10 @@ if re.search(r"\|\s*(?:" + SHELL + r"|eval|source|\.)(?:\s|$)|\beval\b|\$\(|`|"
+              r"\bxargs\s+(?:-\S+\s+)*" + SHELL + r"\b|"
+              r"\b" + SHELL + r"\s+(?:-\S+\s+)*-[a-zA-Z]*c\b", raw):
+     sys.stdout.write(raw); sys.exit(0)    # text may run as code: mask nothing
+-for m in re.finditer(r"(?:^|(?<=[\s;&|(]))(?:grep|egrep|fgrep|rg)(?=[ \t])", raw):
++for m in re.finditer(r"(?:^|(?<=[\s;&|(]))(grep|egrep|fgrep|rg)(?=[ \t])", raw):
+     ws = words(m.end())
+     if at_command(m.start()) and not any(raw[s:e].startswith("--pre") for s, e in ws):
+-        spans += [w for w in ws if quoted(raw[w[0]:w[1]])]   # search patterns are data
++        spans += search_patterns(ws, m.group(1) == "rg")
+ for m in re.finditer(r"(?:^|(?<=[\s;&|(]))git(?=[ \t])", raw):
+     if not at_command(m.start()):
+         continue
+@@ -89,7 +135,19 @@ for m in re.finditer(r"(?:^|(?<=[\s;&|(]))git(?=[ \t])", raw):
+     while j < len(tx) and tx[j].startswith("-"):
+         j += 2 if tx[j] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                             "--config-env") else 1
+-    if j >= len(tx) or tx[j] not in ("commit", "merge"):
++    if j >= len(tx):
++        continue
++    if tx[j] == "config":
++        scope = {"--global", "--system", "--local", "--worktree", "--show-origin",
++                 "--show-scope", "--name-only", "--null", "--includes", "--no-includes"}
++        opts = [(t, w) for t, w in zip(tx[j + 1:], ws[j + 1:]) if t not in scope]
++        values = [t.strip(Q) for t, _ in opts]
++        if values and values[-1].lower() == "core.hookspath" and values[:-1] in (
++                [], ["get"], ["--get"], ["--get-all"], ["--get-regexp"], ["get", "--all"],
++                ["get", "--regexp"]):
++            spans.append(opts[-1][1])
++        continue
++    if tx[j] not in ("commit", "merge"):
+         continue
+     k = j + 1
+     while k < len(tx):
+@@ -215,7 +273,35 @@ def flags(args, hit, vals, longval, longhit, optional=""):
+         i += 1
+     return False
+ 
++def cleanup_inspection(argv):
++    """Allow ordinary read/stage shapes after shell quoting has been decoded."""
++    name, args = os.path.basename(argv[0]), argv[1:]
++    if name in {"shellcheck", "cat", "head", "tail", "grep", "egrep", "fgrep",
++                "wc", "ls", "stat", "nl"}:
++        return True
++    if name in {"bash", "sh"}:
++        return len(args) in (2, 3) and args[:-1] in (["-n"], ["-n", "--"])
++    if name == "sed":
++        return len(args) == 3 and args[0] == "-n" and bool(
++            re.fullmatch(r"[0-9]+(,[0-9]+)?p", args[1]))
++    if name == "rg":
++        return not any(a.startswith("--pre") for a in args)
++    if name != "git":
++        return False
++    while args and args[0] in ("-C", "-P", "--no-pager"):
++        args = args[2 if args[0] == "-C" else 1:]
++    if not args or args[0] not in {"add", "stage", "diff", "log", "show", "status",
++                                   "grep", "ls-files"}:
++        return False
++    sub, rest = args[0], args[1:]
++    opts = rest[:rest.index("--")] if "--" in rest else rest
++    if any(a.startswith(("--ext-d", "--open-", "--outp", "--textc")) for a in opts):
++        return False
++    return sub != "grep" or not flags(opts, "O", "ABCef", set(), lambda _: False)
++
+ def analyze(argv, depth):
++    if any("cleanup.sh" in a for a in argv) and not cleanup_inspection(argv):
++        blocks.append("running scripts/cleanup.sh (human only)")
+     while argv:
+         a = argv[0]
+         if a == "eval":
+@@ -393,15 +479,14 @@ if [[ "$cmd" =~ (emr|ecs|application-autoscaling|autoscaling) ]]; then
+   done
+ fi
+ 
+-# scripts/cleanup.sh is human-only; agents may only inspect it.
+-if [[ "$cmd" == *cleanup.sh* ]]; then
+-  ok=1
+-  while IFS= read -r seg; do
+-    [[ "$seg" == *cleanup.sh* ]] || continue
+-    seg="${seg#"${seg%%[![:space:]]*}"}"
+-    [[ "$seg" =~ ^(bash$s+-n|sh$s+-n|shellcheck|cat|head|tail|grep|wc|ls|stat|git$s+(diff|log|show|status))$s ]] || ok=0
+-  done < <(printf '%s\n' "$cmd" | tr ';&|' '\n\n\n')
+-  [ "$ok" -eq 1 ] || block "running scripts/cleanup.sh (human only)"
++# Cleanup inspection must reach the structural classifier. Keep shell constructs whose
++# code or file operands it does not inspect out of this exemption.
++if [[ "$cmd" == *cleanup.sh* || "$canon" == *cleanup.sh* ]]; then
++  cleanup_sink='sh|bash|zsh|dash|ksh|eval|source|env|command|exec|xargs|time|nohup'
++  if [[ "$verdict" != "OK" || "$canon" != *cleanup.sh* || "$cmd" == *'$('* ||
++        "$cmd" == *'`'* || "$cmd" == *'<<'* || "$norm" =~ \|$s*($cleanup_sink)($s|$) ]]; then
++    block "running scripts/cleanup.sh (human only)"
++  fi
+ fi
+ 
+ # Shell writes to human-gate.md (human only). The structural pass above blocks real
+diff --git a/.claude/hooks/guard-ownership.sh b/.claude/hooks/guard-ownership.sh
+index 3047b00..5a5b54a 100755
+--- a/.claude/hooks/guard-ownership.sh
++++ b/.claude/hooks/guard-ownership.sh
+@@ -5,6 +5,7 @@
+ # 1. Territory: every path a file tool or an apply_patch text is about to create, change
+ #    or delete is checked against the write territories in docs/agents.md section 2 for
+ #    the calling agent; a path outside it is blocked (exit 2), naming the owner.
++#    The root target/ scratch territory also applies to explicit shell writes below.
+ # 2. Deny paths (denied-action amendment, 2026-11-21): every write target, from a file
+ #    tool or from a shell command, is checked against the Write and Edit deny rules in
+ #    .claude/settings.json, read on every call, so the list is never kept twice.
+@@ -995,6 +996,12 @@ def deny_check(full, kind, tree):
+                         f" the deny rule Edit({p}) in .claude/settings.json makes"
+                         " create-only." + ADDENDUM)
+     if rules is not None:
++        if rel == "target" or rel.startswith("target/"):
++            # The root directory follows the same row as its contents.
++            scratch = rel if rel != "target" else "target/.scratch"
++            if "allow" not in grants(agent, scratch):
++                who = ", ".join(owners_of(scratch)) or "no role"
++                return f"{agent} may not write {rel}; root target/ scratch belongs to {who}."
+         return append_check(rel, real, kind, exists, isdir, hint)
+     return None
+ 
+diff --git a/.claude/hooks/test_guard_dangerous.py b/.claude/hooks/test_guard_dangerous.py
+index 2c612b9..472b508 100644
+--- a/.claude/hooks/test_guard_dangerous.py
++++ b/.claude/hooks/test_guard_dangerous.py
+@@ -147,5 +147,80 @@ class GuardMaskNeverHidesCodeTest(unittest.TestCase):
+                 self.assertEqual(result.returncode, 2, result.stderr)
+ 
+ 
++class GuardInspectionTest(unittest.TestCase):
++    def check(self, cases, expected):
++        for command in cases:
++            with self.subTest(command=command):
++                result = subprocess.run(
++                    [HOOK], input=json.dumps({"tool_input": {"command": command}}),
++                    capture_output=True, text=True, check=False,
++                )
++                self.assertEqual(result.returncode, expected, result.stderr)
++
++    def test_cleanup_review_and_staging_pass(self):
++        self.check([
++            "git add -- scripts/cleanup.sh scripts/lib/phase12_parked_cleanup.py",
++            "git -C . --no-pager diff -- scripts/cleanup.sh",
++            "git show HEAD:scripts/cleanup.sh",
++            "git grep usage -- scripts/cleanup.sh",
++            "cat scripts/cleanup.sh",
++            "sed -n '1,80p' scripts/cleanup.sh",
++            "rg -n 'usage' scripts/cleanup.sh",
++            "nl -ba scripts/cleanup.sh",
++        ], 0)
++
++    def test_cleanup_execution_stays_blocked(self):
++        self.check([
++            "./scripts/cleanup.sh",
++            "bash ./scripts/cleanup.sh",
++            "source scripts/cleanup.sh",
++            "bash -c 'scripts/cleanup.sh'",
++            "git add -- scripts/cleanup.sh && bash scripts/cleanup.sh",
++            "rg --pre bash usage scripts/cleanup.sh",
++            "rg --pr'e' bash usage scripts/cleanup.sh",
++            "git grep --open-files-in-pager=cat usage -- scripts/cleanup.sh",
++            "git grep -Ocat usage -- scripts/cleanup.sh",
++            'rg "$(bash scripts/cleanup.sh)" docs',
++            "rg -n usage scripts/cleanup.sh | env bash",
++            "cat scripts/cleanup.sh | bash",
++            "sed -n '1,80p' scripts/cleanup.sh -e '1e bash scripts/cleanup.sh'",
++        ], 2)
++
++    def test_git_config_queries_pass_and_mutation_stays_blocked(self):
++        self.check([
++            "git config --get core.hooksPath",
++            "git -C . config --local --get-all core.hooksPath",
++            "git config get core.hooksPath",
++            "git config 'core.hooksPath'",
++        ], 0)
++        self.check([
++            "git config core.hooksPath some/path",
++            "git config --unset core.hooksPath",
++            "git config set core.hooksPath some/path",
++            "git -c core.hooksPath=some/path status",
++            "git config --get core.hooksPath && git config core.hooksPath some/path",
++        ], 2)
++
++    def test_secret_search_patterns_pass_and_file_reads_stay_blocked(self):
++        self.check([
++            "rg -n each.key infra/terraform",
++            "rg -g '*.tf' each.key infra/terraform",
++            "rg --glob='*.tf' each.key infra/terraform",
++            "grep -n -e .env docs/agents.md",
++            "rg -F -- 'credentials.json' docs",
++            "rg -n --regexp=secrets/ docs",
++        ], 0)
++        self.check([
++            "cat '.env'",
++            "rg -n needle '.env'",
++            "rg -g '*.tf' each.key '.env'",
++            "grep -e needle 'example.key'",
++            "rg --regexp=needle 'credentials.json'",
++            "rg --regexp= '.env'",
++            "grep -f '.env' docs/agents.md",
++            "rg -n needle < '.env'",
++        ], 2)
++
++
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/.claude/hooks/test_guard_ownership.py b/.claude/hooks/test_guard_ownership.py
+index 3447629..ac71e43 100644
+--- a/.claude/hooks/test_guard_ownership.py
++++ b/.claude/hooks/test_guard_ownership.py
+@@ -177,6 +177,21 @@ class GuardOwnershipShellTest(unittest.TestCase):
+                 self.assertEqual(result.returncode, expected, result.stderr)
+ 
+ 
++    def test_root_build_scratch_has_one_owner(self):
++        target = "target/hook-gate/receipt.txt"
++        self.check([f"printf x > {target}"], 0, agent="")
++        self.check([f"printf x > {target}"], 2, agent="factory-engineer")
++        allowed = self.hook({"file_path": target}, agent="", tool="Write")
++        denied = self.hook({"file_path": target}, agent="infra-engineer", tool="Write")
++        self.assertEqual(0, allowed.returncode, allowed.stderr)
++        self.assertEqual(2, denied.returncode, denied.stderr)
++
++    def test_scratch_shell_exception_is_documented(self):
++        matrix = (REPO / "docs/agents.md").read_text()
++        scope_note = "Explicit shell writes to root `target/` scratch follow its territory"
++        self.assertTrue(scope_note in matrix, "Section 2 must state the scratch exception")
++
++
+ class GuardOwnershipGitTest(unittest.TestCase):
+     """Two-track amendment: who may commit, on which branch, and what is never run."""
+ 
+@@ -443,6 +458,13 @@ class GuardOwnershipGitTest(unittest.TestCase):
+                     "git tag -f v1", "git restore notes.md", "git ls-remote origin",
+                     "git show-branch", "git init /tmp/x"], 0)
+ 
++    def test_inspection_does_not_change_git_permissions(self):
++        self.check(["git add -- scripts/cleanup.sh"], 0)
++        self.check(["git add -- scripts/cleanup.sh"], 2, agent="infra-engineer")
++        self.check(["git diff -- scripts/cleanup.sh", "git config --get core.hooksPath"],
++                   0, agent="code-reviewer")
++        self.check(["git config core.hooksPath some/path"], 2)
++
+     def test_hook_has_no_single_quote_inside_its_python(self):
+         text = HOOK.read_text()
+         start = text.index("python3 -c \x27") + len("python3 -c \x27")
+diff --git a/.claude/hooks/validate-agent-files.sh b/.claude/hooks/validate-agent-files.sh
+index 4d61163..876bdeb 100755
+--- a/.claude/hooks/validate-agent-files.sh
++++ b/.claude/hooks/validate-agent-files.sh
+@@ -257,6 +257,7 @@ for mod in ("core", "hadoop", "entity-resolution", "spark", "storage", "rag", "s
+ samples.append("modules/entity-resolution/src/main/resources/adjudication-v1.md")
+ # The phase record split (docs/agents.md section 1, list E): each path, its one writer.
+ expect = {"docs/agent-runs/README.md": "factory-engineer",
++          "target/gate/receipt.txt": "orchestrator",
+           "docs/agent-runs/phase-01/human-gate.md": "human",
+           "docs/agent-runs/phase-01/prompt.md": "orchestrator",
+           "docs/agent-runs/phase-01/handoff.md": "orchestrator",
+diff --git a/docs/agents.md b/docs/agents.md
+index 801d7a5..f082444 100644
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -23,6 +23,7 @@ every hop stays visible in reports and phase records.
+ | `.scalafmt.conf` | build-engineer | - | sbt check |
+ | `.gitignore`, compose files, `docker/**` | build-engineer | - | sbt check |
+ | `toolchain/**` | toolchain-engineer | - | ledger check |
++| Root `target/**` agent scratch | orchestrator | - | ignored, one writer |
+ | `modules/core/**` | domain-engineer | - | contract tests |
+ | `datasets/**` | dataset-engineer | - | manifest checks |
+ | `modules/hadoop/**` | hadoop-engineer | - | sample run |
+@@ -110,6 +111,10 @@ Modes: `allow` grants writes, `except` removes paths from that actor's own `allo
+ Actors `human`, `generated` and `none` are never an agent: their paths are blocked for
+ every agent tool call.
+ 
++Root `target/` stays ignored.
++The orchestrator owns explicit writes to scratch there.
++Build tools and their generated outputs follow the ordinary build contract.
++
+ ```territory
+ factory-engineer            allow    AGENTS.md
+ factory-engineer            allow    CLAUDE.md
+@@ -134,6 +139,7 @@ human                       allow    docs/spec/**
+ human                       allow    docs/agent-runs/**/human-gate.md
+ orchestrator                allow    docs/agent-runs/*/prompt.md
+ orchestrator                allow    docs/agent-runs/*/handoff.md
++orchestrator                allow    target/**
+ factory-engineer            append   docs/agent-runs/inbox/*Z-factory-engineer-*
+ build-engineer              append   docs/agent-runs/inbox/*Z-build-engineer-*
+ dependency-updater          append   docs/agent-runs/inbox/*Z-dependency-updater-*
+@@ -238,8 +244,9 @@ territory, which blocks implementation writes.
+ Shell commands pass through this hook too (denied-action amendment, section 4): it
+ blocks shell writes to any path the Write or Edit deny rules of `.claude/settings.json`
+ protect, under both harnesses (Bash matcher).
+-Territory itself is not enforced for shell writes; there the fallback is the role
+-instructions, the pre-commit gate and the code-reviewer ownership axis on every diff.
++Explicit shell writes to root `target/` scratch follow its territory row.
++Other shell writes rely on the role instructions, the pre-commit gate and the
++code-reviewer ownership axis alongside the deny and append-only rules.
+ 
+ ## 3. Lifecycle to agent routing
+ 

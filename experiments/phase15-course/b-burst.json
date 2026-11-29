@@ -19,12 +19,14 @@
   },
   "input_registry": {
     "path": "datasets/dataset-manifest.yaml",
-    "sha256": "312e95960de8755b50a11f5c357c36f7bd6a6ee8598ecfeeaac0911f7d5189a7"
+    "sha256": "b534074611a625ca29fb3537d671be3f8632ec9725a0fcf7e28a9b94f8ebf248"
   },
   "dataset_requirements": {
     "source_snapshot": "snapshot:dblp:2026-11-01",
+    "dblp_bound_label": "burst-250k",
+    "accepted_works_floor": 250000,
     "minimum_dblp_works": 250000,
-    "maximum_dblp_works": 250000,
+    "maximum_dblp_works": 255000,
     "target_graph_edges": 1000000
   },
   "configuration": {
@@ -35,8 +37,7 @@
     ],
     "scaling_policy": {
       "allowed_modes": [
-        "emr_managed_scaling",
-        "reviewed_instance_fleet"
+        "emr_managed_scaling"
       ],
       "selected_mode": null,
       "proof_file": "capacity.jsonl",

@@ -12,10 +12,17 @@ The release scripts verify that association before applying a saved plan.
 The Terraform inputs are `runtime_image_git_sha` and `runtime_image_digest`.
 Omitting both leaves all services and task definitions disabled.
 Supplying both enables the chosen `runtime_components` with zero tasks by default.
-The active release plan can request at most one ARM64 Fargate task per component.
+The active release plan requests an initial count per component within its bounds.
+Default bounds are query 1 to 3, graph 1 to 2, worker 0 to 2 and evidence 0 to 1;
+`runtime_scaling_bounds` overrides them up to four tasks.
+Bounds render only for components with a nonzero count in a stop-timed window;
+every other component renders 0 to 0, so no policy can start a task outside it.
+Query and graph track average CPU (`runtime_cpu_target_percent`).
+The worker tracks visible SQS messages per running task
+(`runtime_worker_backlog_target`) and a wake alarm adds one task from an empty fleet.
+Every policy has a scale-in cooldown (`runtime_scale_in_cooldown_seconds`).
 Scale down is scheduled at the approved UTC `runtime_stop_at`.
-The scaling target can only run zero or one task per component.
-The stop schedule sets both bounds to zero.
+The stop schedule sets both bounds to zero, which policies cannot exceed.
 Verify the stop window is still in the future before applying a saved plan.
 
 The query component owns query and jobs routes and runs retrieval, ranking,

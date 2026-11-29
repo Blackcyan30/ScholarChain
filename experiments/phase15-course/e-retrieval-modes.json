@@ -19,7 +19,7 @@
   },
   "input_registry": {
     "path": "datasets/dataset-manifest.yaml",
-    "sha256": "312e95960de8755b50a11f5c357c36f7bd6a6ee8598ecfeeaac0911f7d5189a7"
+    "sha256": "b534074611a625ca29fb3537d671be3f8632ec9725a0fcf7e28a9b94f8ebf248"
   },
   "dataset_requirements": {
     "benchmark": {

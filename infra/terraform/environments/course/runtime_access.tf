@@ -13,7 +13,8 @@ locals {
   })
   bedrock_model_arns = {
     query = [
-      for id in sort(distinct(compact([var.runtime_answer_model_id, var.runtime_embedding_model_id]))) :
+      # A mantle answer model is not a bedrock:InvokeModel resource; it has its own statement below.
+      for id in sort(distinct(compact([var.runtime_answer_provider == "bedrock-mantle" ? null : var.runtime_answer_model_id, var.runtime_embedding_model_id]))) :
       "arn:aws:bedrock:${var.region}::foundation-model/${id}"
     ]
     worker = var.runtime_embedding_model_id == null ? [] : [
@@ -163,6 +164,28 @@ resource "aws_iam_role_policy" "runtime_model" {
       Effect   = "Allow"
       Action   = "bedrock:InvokeModel"
       Resource = each.value
+    }]
+  })
+}
+
+# bedrock-mantle authorizes CreateInference on a Mantle project, and the project ARN is not
+# known to this stack, so the statement uses Resource "*" and is bounded by the exact model
+# through the bedrock-mantle:Model condition key. It never grants bearer-token calls or any
+# other bedrock-mantle action.
+# https://docs.aws.amazon.com/service-authorization/latest/reference/list_bedrock-mantle.html
+resource "aws_iam_role_policy" "runtime_mantle" {
+  count = local.runtime_mantle && var.runtime_answer_model_id != null && contains(local.runtime_roles, "query") ? 1 : 0
+
+  name = "invoke-approved-mantle-model"
+  role = aws_iam_role.runtime_component["query"].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "bedrock-mantle:CreateInference"
+      Resource  = "*"
+      Condition = { StringEquals = { "bedrock-mantle:Model" = var.runtime_answer_model_id } }
     }]
   })
 }

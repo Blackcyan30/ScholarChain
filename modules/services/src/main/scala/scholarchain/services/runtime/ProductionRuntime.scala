@@ -9,7 +9,7 @@ import scholarchain.rag.semantic.{
   SemanticRetrieval,
   TextScope
 }
-import scholarchain.services.http.Operations
+import scholarchain.services.http.{EmfMetricSink, Operations}
 import scholarchain.services.query.QuerySettings
 import scholarchain.storage.dynamodb.{AwsDynamoPort, DynamoStore, Table, TableKey}
 import scholarchain.storage.embeddings.{
@@ -36,9 +36,14 @@ import software.amazon.awssdk.services.sqs.SqsClient
   * config.
   */
 private[runtime] object ProductionRuntime:
-  private val evidenceSettings =
-    ServiceRuntimeSettings(components = Set(ServiceComponent.EvidenceAndExplain))
-  private val graphSettings = ServiceRuntimeSettings(components = Set(ServiceComponent.Graph))
+  private def evidenceSettings(config: ServiceConfig) = ServiceRuntimeSettings(
+    components = Set(ServiceComponent.EvidenceAndExplain),
+    metrics = new EmfMetricSink(config.environmentName)
+  )
+  private def graphSettings(config: ServiceConfig) = ServiceRuntimeSettings(
+    components = Set(ServiceComponent.Graph),
+    metrics = new EmfMetricSink(config.environmentName)
+  )
   private val querySettings = ServiceRuntimeSettings(
     components = Set(ServiceComponent.Queries, ServiceComponent.EvidenceAndExplain),
     query = QuerySettings(workerCount = 1)
@@ -54,23 +59,25 @@ private[runtime] object ProductionRuntime:
           val browser = graphBrowser(neptune(config, graph, resources), graph)
           val reader = new ProductionGraph(browser)
           val readiness = Operations(() => reader.ready(graph.tenants.keysIterator))
+          val settings = graphSettings(config)
           bind(
             http,
             ServiceRuntime
-              .graphApplication(reader, http.authorization, readiness, key, graphSettings),
-            graphSettings,
+              .graphApplication(reader, http.authorization, readiness, key, settings),
+            settings,
             resources
           )
         case ServiceBinding.Evidence(http) =>
           val store = dynamo(region, http.dynamoTables, resources)
+          val settings = evidenceSettings(config)
           val app = ServiceRuntime.evidenceApplication(
             store,
             http.authorization,
             dynamoReadiness(store),
-            evidenceSettings
+            settings
           )
-          bind(http, app, evidenceSettings, resources)
-        case binding: ServiceBinding.Worker => bindWorker(region, binding, resources)
+          bind(http, app, settings, resources)
+        case binding: ServiceBinding.Worker => bindWorker(config, binding, resources)
       Runtime.getRuntime.addShutdownHook(
         new Thread(() => resources.close(), "scholarchain-service-shutdown")
       )
@@ -95,18 +102,12 @@ private[runtime] object ProductionRuntime:
     )
     val graph = neptune(config, binding.graph, resources)
     val reader = new S3BoundedTextReader(s3)
-    val vectors = vectorStore(region, binding.vectors, resources)
+    val vectors = vectorStore(region, binding.vectors, config.environmentName, resources)
     val embedder = embedding(region, binding.vectors, resources)
-    val bedrock = resources.add(
-      BedrockRuntimeClient.builder().region(region).overrideConfiguration(sdkSettings(4000)).build()
-    )
-    val model = new BedrockAnswerModel(
-      bedrock,
-      BedrockAnswerConfig(
-        binding.model,
-        s"${binding.model}/${binding.version}",
-        Duration.ofSeconds(4)
-      )
+    val model = AnswerModels.create(
+      config.region,
+      binding,
+      [A <: AutoCloseable] => (resource: A) => resources.add(resource)
     )
     val assets = SynthesisAssets
       .loadPackaged(getClass.getClassLoader)
@@ -162,8 +163,10 @@ private[runtime] object ProductionRuntime:
       QueryTenant(scope, workflow(None), workflow(Some(semantic)))
     }.toMap
     val query = new ProductionQuery(tenants)
-    val settings =
-      querySettings.copy(query = querySettings.query.copy(workerCount = binding.maxInFlight))
+    val settings = querySettings.copy(
+      query = querySettings.query.copy(workerCount = binding.maxInFlight),
+      metrics = new EmfMetricSink(config.environmentName)
+    )
     val app = ServiceRuntime.queryApplication(
       query,
       store,
@@ -174,15 +177,16 @@ private[runtime] object ProductionRuntime:
     bind(binding.http, app, settings, resources)
 
   private def bindWorker(
-      region: Region,
+      config: ServiceConfig,
       binding: ServiceBinding.Worker,
       resources: Resources
   ): Unit =
+    val region = config.region
     val store = dynamo(region, binding.dynamoTables, resources)
     val s3 = resources.add(
       S3Client.builder().region(region).overrideConfiguration(sdkSettings(3000)).build()
     )
-    val vectors = vectorStore(region, binding.vectors, resources)
+    val vectors = vectorStore(region, binding.vectors, config.environmentName, resources)
     val embedder = embedding(region, binding.vectors, resources)
     val sqs = resources.add(
       SqsClient.builder().region(region).overrideConfiguration(sdkSettings(15000)).build()
@@ -273,7 +277,12 @@ private[runtime] object ProductionRuntime:
       )
     )
 
-  private def vectorStore(region: Region, config: VectorConfig, resources: Resources): VectorStore =
+  private def vectorStore(
+      region: Region,
+      config: VectorConfig,
+      environmentName: String,
+      resources: Resources
+  ): VectorStore =
     val client = resources.add(
       S3VectorsClient.builder().region(region).overrideConfiguration(sdkSettings(1500)).build()
     )
@@ -293,7 +302,7 @@ private[runtime] object ProductionRuntime:
       "endResearcherId"
     )
     new VectorStore(
-      new AwsVectorPort(client),
+      new MeteredVectorPort(new AwsVectorPort(client), new EmfMetricSink(environmentName)),
       config.bucket,
       VectorPolicy(
         batchSize = 8,
@@ -306,7 +315,7 @@ private[runtime] object ProductionRuntime:
       )
     )
 
-  private def sdkSettings(timeoutMs: Long): ClientOverrideConfiguration =
+  private[runtime] def sdkSettings(timeoutMs: Long): ClientOverrideConfiguration =
     ClientOverrideConfiguration
       .builder()
       .apiCallTimeout(Duration.ofMillis(timeoutMs))

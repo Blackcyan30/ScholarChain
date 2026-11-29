@@ -43,7 +43,7 @@ class BoundedWorkflowRenderTest(unittest.TestCase):
             return json.loads(json.loads(output.stdout))
 
     def render(self, settings, *, accepts_runs=True, emr_policy=False, window=None,
-               launch_policy=False, pointer=False, retired=False):
+               launch_policy=False, pointer=False, retired=False, timeout=False, binding=False):
         # Resolve real workflow expressions against concrete fixture resource attributes.
         workflow_source = (COURSE / "workflow.tf").read_text()
         workflow = workflow_source.split('\nresource "aws_sfn_', 1)[0]
@@ -109,7 +109,9 @@ locals {
   emr_work_object_arns = []
 }
 """
-        expression = "jsonencode(local.test_pointer)" if pointer else (
+        expression = "local.pipeline_run_binding" if binding else (
+            "jsonencode(local.pipeline_execution_timeout)") if timeout else (
+            "jsonencode(local.test_pointer)") if pointer else (
             "local.launch_policy" if launch_policy else
             "local.emr_policy" if emr_policy else "local.pipeline_states"
         )
@@ -633,6 +635,316 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
             "java.base/sun.util.calendar", "java.security.jgss/sun.security.krb5",
         )
         return [f"--add-opens={package}=ALL-UNNAMED" for package in packages]
+
+    LARGE_KEY = ("dblp-subset/snapshot_date=2026-11-01/integrated-100k/"
+                 "dblp-2026-11-01.integrated-100k.xml")
+    LARGE_SHA = hashlib.sha256(b"approved larger subset").hexdigest()
+    LARGE_BOUND = 104857600
+
+    def large_settings(self, run_size="integrated", manifest=None, label=None, **graph):
+        base = self.graph_settings()
+        if run_size == "burst":
+            manifest = {"works": 255000, "records": 255500} | (manifest or {})
+        signed = {
+            "snapshot_label": "dblp-2026-11-01-integrated-100k",
+            "source_uri": "https://dblp.org/xml/release/dblp-2026-11-01.xml.gz",
+            "source_sha256": "c" * 64, "subset_rule": "first 100000 complete works in stream order",
+            "works": 100000, "records": 100123, "bytes": 73400320, "sha256": self.LARGE_SHA,
+            "s3_key": self.LARGE_KEY,
+        } | (manifest or {})
+        return base | {
+            "run_size": run_size, "snapshot_label": label or signed["snapshot_label"],
+            "source_key": self.LARGE_KEY,
+            "hadoop_graph": base["hadoop_graph"] | {
+                "source_sha256": self.LARGE_SHA, "input_max_bytes": self.LARGE_BOUND,
+                "input_manifest": signed,
+            } | graph,
+        }
+
+    @staticmethod
+    def worst_case_seconds(states):
+        """Conservative longest path: one terminate task, 24 cluster polls, every other task."""
+        skipped = {"DescribeCluster", "TerminateSucceeded", "TerminateFailed"}
+        tasks = sum(state["TimeoutSeconds"] for name, state in states.items()
+                    if state.get("Type") == "Task" and name not in skipped)
+        polls = 24 * (states["WaitForCluster"]["Seconds"]
+                      + states["DescribeCluster"]["TimeoutSeconds"])
+        return (tasks + polls + states["DescribeCluster"]["TimeoutSeconds"]
+                + states["TerminateFailed"]["TimeoutSeconds"] + 20)
+
+    def test_sample_route_keeps_todays_fixed_capacity_and_timeouts(self):
+        graph = self.render(self.graph_settings())
+        cluster = graph["CreateCluster"]["Arguments"]
+        self.assertNotIn("ManagedScalingPolicy", cluster)
+        self.assertEqual([(g["InstanceType"], g["Market"]) for g in cluster["Instances"]["InstanceGroups"]],
+                         [("m5.xlarge", "ON_DEMAND")] * 2)
+        self.assertEqual(graph["RunBoundedHadoop"]["TimeoutSeconds"], 960)
+        self.assertEqual(self.render(self.graph_settings(), timeout=True), 3420)
+        self.assertEqual(self.render(self.spark_settings(), timeout=True), 3420)
+        self.assertEqual(self.render(self.settings(), timeout=True), 2700)
+        self.assertEqual(self.launch_limits(graph), {
+            "bytes": "12587", "max": "12587", "works": "0", "handoffBytes": "2147483648",
+            "handoffObjects": "8192", "hadoopTimeout": "360", "publishTimeout": "150",
+        })
+        condition = graph["CheckInputSize"]["Choices"][0]["Condition"]
+        self.assertNotIn("<=", condition)
+        spark = self.render(self.spark_settings())
+        argv = self.spark_command(spark)
+        self.assertIn("spark.dynamicAllocation.enabled=false", argv)
+        self.assertEqual(argv[argv.index("--num-executors") + 1], "2")
+        self.assertEqual(argv[argv.index("--partitions") + 1], "2")
+        self.assertEqual(spark["RunSpark"]["TimeoutSeconds"], 600)
+        self.assertEqual(argv[argv.index("--max-input-bytes") + 1], "2147483648")
+        self.assertEqual(argv[argv.index("--max-input-objects") + 1], "8192")
+        self.assertNotIn("ManagedScalingPolicy", spark["CreateCluster"]["Arguments"])
+
+    def launch_limits(self, states):
+        names = ("bytes", "max", "works", "handoffBytes", "handoffObjects",
+                 "hadoopTimeout", "publishTimeout")
+        return dict(zip(names, self.launcher_args(states)[-7:]))
+
+    @staticmethod
+    def launcher_args(states):
+        args = states["RunBoundedHadoop"]["Arguments"]["Step"]["HadoopJarStep"]["Args"]
+        return json.loads(args.removeprefix("{% $append(").removesuffix(", $runId) %}"))
+
+    # Run window per size: (Hadoop execution, Hadoop step, Hadoop job, Spark execution, Spark step).
+    WINDOWS = {
+        "baseline": (6000, 3000, "2000", 4800, 1800),
+        "integrated": (7200, 4200, "3200", 7200, 4200),
+        "burst": (7200, 4200, "3200", 10800, 7800),
+    }
+    TOTAL_WINDOW = {"baseline": 10800, "integrated": 14400, "burst": 18000}
+    FLOOR = {"baseline": "100000", "integrated": "100000", "burst": "250000"}
+
+    def settings_for(self, size, mode):
+        return (self.large_settings(size) if mode == "hadoop"
+                else self.spark_settings() | {"run_size": size})
+
+    def test_hadoop_and_spark_get_separate_windows_that_sum_to_the_run_window(self):
+        for size, (hadoop_exec, hadoop_step, hadoop_job, spark_exec, spark_step) in self.WINDOWS.items():
+            with self.subTest(size=size):
+                self.assertEqual(hadoop_exec + spark_exec, self.TOTAL_WINDOW[size])
+                for mode, execution, step in (("hadoop", hadoop_exec, hadoop_step),
+                                              ("spark", spark_exec, spark_step)):
+                    states = self.render(self.settings_for(size, mode))
+                    self.assert_transitions_resolve(states)
+                    step_state = states["RunBoundedHadoop" if mode == "hadoop" else "RunSpark"]
+                    self.assertEqual(step_state["TimeoutSeconds"], step)
+                    self.assertEqual(step_state["Catch"], [{"ErrorEquals": ["States.ALL"],
+                                                            "Next": "TerminateFailed"}])
+                    self.assertLess(self.worst_case_seconds(states) + 600, execution)
+                    self.assertEqual(self.render(self.settings_for(size, mode), timeout=True),
+                                     execution)
+                    cluster = states["CreateCluster"]["Arguments"]
+                    self.assertEqual(cluster["AutoTerminationPolicy"], {"IdleTimeout": 300})
+                    self.assertFalse(cluster["Instances"]["TerminationProtected"])
+                    for name in ("TerminateSucceeded", "TerminateFailed"):
+                        self.assertEqual(states[name]["Resource"],
+                                         "arn:aws:states:::elasticmapreduce:terminateCluster.sync")
+                    if mode == "hadoop":
+                        self.assertEqual(self.launch_limits(states)["hadoopTimeout"], hadoop_job)
+                        self.assertEqual(self.launch_limits(states)["publishTimeout"], "600")
+                        self.assertEqual(self.launch_limits(states)["works"], self.FLOOR[size])
+
+    def test_only_the_burst_spark_stage_scales_out_to_spot_task_nodes(self):
+        for size in self.WINDOWS:
+            for mode in ("hadoop", "spark"):
+                with self.subTest(size=size, mode=mode):
+                    states = self.render(self.settings_for(size, mode))
+                    cluster = states["CreateCluster"]["Arguments"]
+                    groups = cluster["Instances"]["InstanceGroups"]
+                    expected_groups = [("MASTER", 1, "ON_DEMAND", "m6g.xlarge"),
+                                       ("CORE", 1, "ON_DEMAND", "m6g.xlarge")]
+                    if mode == "spark" and size == "burst":
+                        # An explicit empty Spot task group: managed scaling could create one
+                        # itself (AWS scenario 4), but the explicit group makes the scale-out
+                        # target certain and auditable.
+                        expected_groups.append(("TASK", 0, "SPOT", "m6g.xlarge"))
+                    self.assertEqual([(g["InstanceRole"], g["InstanceCount"], g["Market"],
+                                       g["InstanceType"]) for g in groups], expected_groups)
+                    self.assertNotIn("EbsConfiguration", [key for g in groups for key in g])
+                    if mode == "spark" and size == "burst":
+                        self.assertEqual(cluster["ManagedScalingPolicy"]["ComputeLimits"], {
+                            "UnitType": "Instances", "MinimumCapacityUnits": 1,
+                            "MaximumCapacityUnits": 3, "MaximumCoreCapacityUnits": 1,
+                            "MaximumOnDemandCapacityUnits": 1,
+                        })
+                        argv = self.spark_command(states)
+                        self.assertIn("spark.dynamicAllocation.enabled=true", argv)
+                        self.assertIn("spark.dynamicAllocation.minExecutors=1", argv)
+                        self.assertIn("spark.dynamicAllocation.initialExecutors=2", argv)
+                        self.assertIn("spark.dynamicAllocation.maxExecutors=8", argv)
+                        self.assertNotIn("--num-executors", argv)
+                    else:
+                        self.assertNotIn("ManagedScalingPolicy", cluster)
+                    if mode == "spark":
+                        argv = self.spark_command(states)
+                        self.assertEqual(argv[argv.index("--partitions") + 1], "16")
+                        if size != "burst":
+                            self.assertIn("spark.dynamicAllocation.enabled=false", argv)
+                            self.assertEqual(argv[argv.index("--num-executors") + 1], "2")
+
+    def test_accepted_work_floors_match_the_dataset_manifest(self):
+        text = (ROOT / "datasets" / "dataset-manifest.yaml").read_text()
+        block = text.split("accepted_floors:\n", 1)[1].split("\n        script:", 1)[0]
+        floors = {k.strip(): int(v) for k, v in
+                  (line.split(":") for line in block.splitlines() if line.strip())}
+        self.assertEqual(floors, {"integrated-100k": 100000, "burst-250k": 250000})
+        self.assertEqual({size: int(self.FLOOR[size]) for size in self.FLOOR},
+                         {"baseline": floors["integrated-100k"], "integrated": floors["integrated-100k"],
+                          "burst": floors["burst-250k"]})
+
+    # Worst case is every execution running to its timeout: the billed cluster hours are the
+    # execution windows. Prices are the STATUS.md Ohio table, with Spot priced at On-Demand.
+    PAIR_PER_HOUR = 0.386 + 0.021
+    SPOT_NODE_PER_HOUR = 0.193 + 0.0105
+    NAT_PER_HOUR = 0.050
+
+    def worst_case_dollars(self, size):
+        total = 0.0
+        for mode in ("hadoop", "spark"):
+            hours = self.render(self.settings_for(size, mode), timeout=True) / 3600
+            spot = 2 * self.SPOT_NODE_PER_HOUR if (mode == "spark" and size == "burst") else 0
+            total += hours * (self.PAIR_PER_HOUR + spot + self.NAT_PER_HOUR)
+        return total
+
+    def test_worst_case_cost_of_all_planned_runs_stays_within_the_planning_limit(self):
+        worst = {size: self.worst_case_dollars(size) for size in self.WINDOWS}
+        # STATUS.md assumed EMR plus NAT of 3 h (A), 4 h with 5 h NAT (integrated), and 5 h with
+        # 4 Spot node-hours (B); the combined estimate was $15.62 against a $20 planning limit.
+        assumed = {
+            "baseline": 3 * (self.PAIR_PER_HOUR + self.NAT_PER_HOUR),
+            "integrated": 4 * self.PAIR_PER_HOUR + 5 * self.NAT_PER_HOUR,
+            "burst": 5 * self.PAIR_PER_HOUR + 4 * self.SPOT_NODE_PER_HOUR + 5 * self.NAT_PER_HOUR,
+        }
+        combined = 15.62 + sum(max(0.0, worst[size] - assumed[size]) for size in worst)
+        self.assertLessEqual(combined, 20.0)
+        # Each profile on its own stays close to what the budget table assumed.
+        self.assertLessEqual(worst["integrated"], assumed["integrated"] + 1e-9)
+        self.assertLessEqual(worst["baseline"], assumed["baseline"] + 1e-9)
+        self.assertLess(worst["burst"] - assumed["burst"], 0.5)
+
+    def test_every_accepted_works_floor_comes_from_the_run_size_not_the_manifest(self):
+        for size, floor in self.FLOOR.items():
+            with self.subTest(size=size):
+                states = self.render(self.large_settings(size))
+                self.assertEqual(self.launch_limits(states)["works"], floor)
+        # A manifest whose own work count is above 1 but below the floor can never pass the gate.
+        cases = {"integrated": 99999, "baseline": 99999, "burst": 249999}
+        for size, works in cases.items():
+            with self.subTest(refused=size), self.assertRaisesRegex(AssertionError, "pin the tracked sample"):
+                self.render(self.large_settings(size, manifest={"works": works, "records": works + 1}))
+
+    def test_the_signed_binding_carries_the_floor_and_the_run_window(self):
+        for size in self.WINDOWS:
+            for mode in ("hadoop", "spark"):
+                with self.subTest(size=size, mode=mode):
+                    rendered = self.render(self.settings_for(size, mode), binding=True)
+                    execution = self.WINDOWS[size][0 if mode == "hadoop" else 3]
+                    self.assertEqual(rendered["executionSeconds"], execution)
+                    self.assertEqual(rendered["maxInputBytes"], 2147483648)
+                    if mode == "hadoop":
+                        self.assertEqual(rendered["minAcceptedWorks"], int(self.FLOOR[size]))
+                        self.assertEqual(rendered["sourceSha256"], self.LARGE_SHA)
+                    else:
+                        self.assertNotIn("minAcceptedWorks", rendered)
+                    # The operator validator accepts exactly what Terraform signs.
+                    from scripts.lib.phase12_ops import pipeline_binding, pipeline_wait_limit
+                    signed = pipeline_binding(rendered | {"revision": REVISION}, REVISION)
+                    self.assertEqual(pipeline_wait_limit(signed), execution + 480)
+
+    def test_scaled_capacity_can_fall_back_to_m5_but_the_sample_cannot_change(self):
+        settings = self.large_settings() | {"instance_type": "m5.xlarge"}
+        groups = self.render(settings)["CreateCluster"]["Arguments"]["Instances"]["InstanceGroups"]
+        self.assertEqual({g["InstanceType"] for g in groups}, {"m5.xlarge"})
+        for rejected in (self.large_settings() | {"instance_type": "m6g.2xlarge"},
+                         self.graph_settings() | {"instance_type": "m6g.xlarge"}):
+            with self.subTest(rejected=rejected["instance_type"]), self.assertRaisesRegex(
+                AssertionError, "run size sample, baseline, integrated or burst",
+            ):
+                self.render(rejected)
+
+    def test_larger_input_is_pinned_by_signed_bytes_checksum_and_its_own_bound(self):
+        states = self.render(self.large_settings())
+        raw = base64.b64encode(bytes.fromhex(self.LARGE_SHA)).decode()
+        self.assertEqual(states["HeadBoundedInput"]["Arguments"]["Key"], self.LARGE_KEY)
+        self.assertEqual(states["CheckInputSize"]["Choices"][0]["Condition"], (
+            "{% $states.input.ContentLength = 73400320 and $states.input.ContentLength <= "
+            f"{self.LARGE_BOUND} and $states.input.ChecksumType = 'FULL_OBJECT' "
+            f"and $states.input.ChecksumSHA256 = '{raw}' %}}"
+        ))
+        launcher = self.launcher_args(states)
+        # Hadoop reads only this exact object, never the producer prefix or its manifest sibling.
+        self.assertEqual(launcher[launcher.index("fixture-raw") + 1], self.LARGE_KEY)
+        self.assertEqual(launcher[launcher.index("fixture-raw") + 2:launcher.index("fixture-raw") + 4],
+                         [self.LARGE_SHA, "dblp-2026-11-01-integrated-100k"])
+        self.assertEqual(self.launch_limits(states), {
+            "bytes": "73400320", "max": str(self.LARGE_BOUND), "works": "100000",
+            "handoffBytes": "2147483648", "handoffObjects": "8192",
+            "hadoopTimeout": "3200", "publishTimeout": "600",
+        })
+        read = [row for row in self.render(self.large_settings(), launch_policy=True)["Statement"]
+                if row["Sid"] == "ReadApprovedSampleMetadata"]
+        self.assertEqual(read[0]["Resource"], "arn:aws:s3:::fixture-raw/" + self.LARGE_KEY)
+
+    def test_only_the_final_xml_object_is_an_approved_larger_input_key(self):
+        stem = self.LARGE_KEY.removesuffix(".xml")
+        # The producer also writes a .manifest.json sibling and a .xml.staging temporary key.
+        for suffix in (".manifest.json", ".xml.staging", ".xml.gz", ".xml/", ".xml.xml.staging"):
+            key = stem + suffix
+            with self.subTest(key=key), self.assertRaisesRegex(AssertionError, "approved Hadoop inputs"):
+                self.render(self.large_settings(manifest={"s3_key": key}) | {"source_key": key})
+        for key in ("dblp-subset/snapshot_date=2026-11-01/", "dblp-subset/../x.xml",
+                    "dblp-subset/snapshot_date=2026-11-01/integrated-100k/*.xml",
+                    "dblp/snapshot_date=2026-11-01/dblp-2026-11-01.xml"):
+            with self.subTest(key=key), self.assertRaisesRegex(AssertionError, "approved Hadoop inputs"):
+                self.render(self.large_settings(manifest={"s3_key": key}) | {"source_key": key})
+
+    def test_the_whole_producer_prefix_is_create_only_and_undeletable_in_the_raw_bucket(self):
+        data = (COURSE / "data.tf").read_text()
+        raw = data.split("  pipeline_immutable_objects = {", 1)[1].split("\n    curated", 1)[0]
+        self.assertIn('${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*', raw)
+        self.assertIn('${aws_s3_bucket.lake["raw"].arn}/dblp-subset/*', raw)
+
+    def test_larger_input_is_refused_without_a_consistent_signed_manifest(self):
+        cases = {
+            "over its bound": {"manifest": {"bytes": self.LARGE_BOUND + 1}},
+            "digest differs": {"manifest": {"sha256": "d" * 64}},
+            "key differs": {"manifest": {"s3_key": self.LARGE_KEY.replace("100k", "250k")}},
+            "label differs": {"label": "other-label"},
+            "records below works": {"manifest": {"records": 99999}},
+            "zero works": {"manifest": {"works": 0}},
+            "bound over ceiling": {"input_max_bytes": 536870913},
+            "no bound": {"input_max_bytes": None},
+            "sample run size": {"run_size": "sample"},
+        }
+        for name, change in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(AssertionError, "pin the tracked sample"):
+                run_size = change.pop("run_size", "integrated")
+                self.render(self.large_settings(run_size, **change))
+        edge = self.large_settings(manifest={"bytes": 536870912}, input_max_bytes=536870912)
+        self.assertEqual(self.launch_limits(self.render(edge))["max"], "536870912")
+        with self.assertRaisesRegex(AssertionError, "pin the tracked sample"):
+            sample = self.graph_settings() | {"run_size": "integrated"}
+            self.render(sample)
+        with self.assertRaisesRegex(AssertionError, "pin the tracked sample"):
+            self.render(self.graph_settings() | {"hadoop_graph": self.graph_settings()["hadoop_graph"]
+                                                 | {"input_max_bytes": 20000}})
+
+    def test_signed_handoff_bounds_reach_spark_the_publisher_and_the_binding(self):
+        settings = self.spark_settings() | {
+            "run_size": "integrated", "handoff": {"max_bytes": 1073741824, "max_objects": 4096},
+        }
+        argv = self.spark_command(self.render(settings))
+        self.assertEqual(argv[argv.index("--max-input-bytes") + 1], "1073741824")
+        self.assertEqual(argv[argv.index("--max-input-objects") + 1], "4096")
+        graph = self.large_settings() | {"handoff": {"max_bytes": 536870912, "max_objects": 512}}
+        limits = self.launch_limits(self.render(graph))
+        self.assertEqual((limits["handoffBytes"], limits["handoffObjects"]), ("536870912", "512"))
+        for bad in ({"max_bytes": 2147483649}, {"max_objects": 8193}, {"max_objects": 0}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(AssertionError, "handoff bounds"):
+                self.render(settings | {"handoff": bad})
 
     def test_graph_mode_rejects_a_changed_publisher_digest_and_spark(self):
         config = self.graph_settings()
