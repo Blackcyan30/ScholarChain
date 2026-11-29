@@ -8,8 +8,9 @@
 # never run from an agent context, however the model was prompted, and shell reads of
 # secret files (Codex has no per-file read deny rule).
 # Owner: factory-engineer. Floor invariant: patterns may be added, never removed.
-# Known false positive: patterns also match prose inside heredocs; reword the prose,
-# never weaken the list. Fails open if the payload cannot be parsed.
+# Known false positive: patterns also match prose inside heredocs; report the false alarm
+# in one park line, then continue with other work, never weaken the list. Fails open if
+# the payload cannot be parsed.
 set -uo pipefail
 
 payload=$(cat)

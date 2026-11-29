@@ -6,15 +6,24 @@
 # If source files changed (staged, unstaged or untracked) and the test marker written by
 # 'sbt check' (markTestRun) is older than the newest change, block the stop once and tell
 # the agent to run the check. The stop_hook_active check prevents an endless loop.
+# code-reviewer and documentation-engineer (payload agent_type) are skipped: they write no
+# source and a changed tree is not theirs to test.
 # Owner: factory-engineer. Floor invariant: never remove the stop_hook_active check.
 set -euo pipefail
 
 payload=$(cat)
-already=$(printf '%s' "$payload" | python3 -c '
+# Line 1: stop_hook_active; line 2: agent_type. A missing or unparsable field reads as
+# False and empty, which keeps the gate.
+parsed=$(printf '%s' "$payload" | python3 -c '
 import json, sys
-print(json.load(sys.stdin).get("stop_hook_active", False))
-' 2>/dev/null || echo False)
+d = json.load(sys.stdin)
+print(d.get("stop_hook_active", False))
+print(d.get("agent_type") or "")
+' 2>/dev/null || printf 'False\n\n')
+already=$(printf '%s\n' "$parsed" | sed -n 1p)
+agent=$(printf '%s\n' "$parsed" | sed -n 2p)
 [ "$already" = "True" ] && exit 0
+case "$agent" in code-reviewer|documentation-engineer) exit 0 ;; esac
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 cd "$root"

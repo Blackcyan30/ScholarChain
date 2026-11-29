@@ -23,7 +23,8 @@ every hop stays visible in reports and phase records.
 | `.scalafmt.conf` | build-engineer | - | sbt check |
 | `.gitignore`, compose files, `docker/**` | build-engineer | - | sbt check |
 | `toolchain/**` | toolchain-engineer | - | ledger check |
-| Root `target/**` agent scratch | orchestrator | - | ignored, one writer |
+| Root `target/**` agent scratch | orchestrator | - | ignored, untracked |
+| `target/<role>/**` scratch of one role | that role (and the orchestrator) | - | ignored, untracked |
 | `modules/core/**` | domain-engineer | - | contract tests |
 | `datasets/**` | dataset-engineer | - | manifest checks |
 | `modules/hadoop/**` | hadoop-engineer | - | sample run |
@@ -93,6 +94,10 @@ Machine tool versions live only in `toolchain/`.
 
 Unowned by design: the test marker `.claude/.last-test-run` (git-ignored, touched only
 by `sbt check`) and the per-machine `.claude/settings.local.json` (human, git-ignored).
+The Stop and SubagentStop hook `verify-tests-ran.sh` requires a current marker after
+source changes, except for code-reviewer and documentation-engineer (payload
+`agent_type`): they write no source, so a changed tree is not theirs to test.
+Its `stop_hook_active` check stays.
 
 The entity-resolution prompt lives in `modules/entity-resolution/src/main/resources/`,
 not in `prompts/`.
@@ -111,8 +116,9 @@ Modes: `allow` grants writes, `except` removes paths from that actor's own `allo
 Actors `human`, `generated` and `none` are never an agent: their paths are blocked for
 every agent tool call.
 
-Root `target/` stays ignored.
-The orchestrator owns explicit writes to scratch there.
+Root `target/` stays ignored and untracked, so the one-writer rule never applies to it.
+The orchestrator owns explicit writes to scratch there, and every role except
+code-reviewer also owns its own `target/<role>/` as scratch (C14 amendment).
 Build tools and their generated outputs follow the ordinary build contract.
 
 ```territory
@@ -140,6 +146,24 @@ human                       allow    docs/agent-runs/**/human-gate.md
 orchestrator                allow    docs/agent-runs/*/prompt.md
 orchestrator                allow    docs/agent-runs/*/handoff.md
 orchestrator                allow    target/**
+factory-engineer            allow    target/factory-engineer/**
+build-engineer              allow    target/build-engineer/**
+dependency-updater          allow    target/dependency-updater/**
+toolchain-engineer          allow    target/toolchain-engineer/**
+domain-engineer             allow    target/domain-engineer/**
+dataset-engineer            allow    target/dataset-engineer/**
+hadoop-engineer             allow    target/hadoop-engineer/**
+entity-resolution-engineer  allow    target/entity-resolution-engineer/**
+spark-engineer              allow    target/spark-engineer/**
+storage-engineer            allow    target/storage-engineer/**
+rag-engineer                allow    target/rag-engineer/**
+service-engineer            allow    target/service-engineer/**
+test-engineer               allow    target/test-engineer/**
+infra-engineer              allow    target/infra-engineer/**
+deploy-engineer             allow    target/deploy-engineer/**
+experiment-engineer         allow    target/experiment-engineer/**
+documentation-engineer      allow    target/documentation-engineer/**
+incident-responder          allow    target/incident-responder/**
 factory-engineer            append   docs/agent-runs/inbox/*Z-factory-engineer-*
 build-engineer              append   docs/agent-runs/inbox/*Z-build-engineer-*
 dependency-updater          append   docs/agent-runs/inbox/*Z-dependency-updater-*
@@ -244,7 +268,8 @@ territory, which blocks implementation writes.
 Shell commands pass through this hook too (denied-action amendment, section 4): it
 blocks shell writes to any path the Write or Edit deny rules of `.claude/settings.json`
 protect, under both harnesses (Bash matcher).
-Explicit shell writes to root `target/` scratch follow its territory row.
+Explicit shell writes to root `target/` scratch follow its territory rows (`target/**` for
+the orchestrator, `target/<role>/**` for each role).
 Other shell writes rely on the role instructions, the pre-commit gate and the
 code-reviewer ownership axis alongside the deny and append-only rules.
 
@@ -276,7 +301,7 @@ code-reviewer ownership axis alongside the deny and append-only rules.
 | Phase records, `docs/agent-runs/` | documentation-engineer | at each milestone |
 | Handoff note in `STATUS.md` | documentation-engineer | `/handoff`; before a cut-off |
 | Incidents | incident-responder | alarms, failed smoke test, `/incident` |
-| Cleanup | human | `scripts/cleanup.sh` |
+| Cleanup | human | `scripts/cleanup.sh`; the dispatcher refuses agent sessions itself |
 | Ratify, approve, commit on `main`, merge | human | every gate |
 | Track-branch commits | track orchestrator | two-track mode; each COMPLETE task |
 
@@ -518,6 +543,8 @@ Two-track amendment (human decision of 2026-11-22, in force on ratification):
   data; the pre-commit gate runs on every commit; `.claude/settings.json` allows
   `git add`, `git commit`, `git merge` and `source toolchain/env.sh && sbt` so an
   unattended Claude Code run is not stopped by a prompt.
+  The course-cleanup dispatcher (`scripts/lib/course_cleanup_cli.py`) refuses agent
+  sessions in its own code, so no hook-side block for it is added.
 - Instruction-only: git run by a script or program (a script file, python, sbt, make);
   git environment or configuration set before the session (the hook trusts the
   repository config the human keeps); tag, notes and stash refs (never a branch);

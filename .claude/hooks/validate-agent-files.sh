@@ -276,6 +276,12 @@ for rel in sorted(set(files) | set(samples)):
     if len(w) != 1: err(f"one-writer check: {rel} has writers {sorted(w) or 'none'}")
 for rel, owner in expect.items():
     if writers(rel) != {owner}: err(f"owner check: {rel} must be written by {owner} only")
+# Root target/ is ignored and untracked, so it is outside the one-writer rule (C14): the
+# orchestrator may write all of it, each role (never code-reviewer) only target/<role>/.
+for n in roles:
+    got = writers(f"target/{n}/scratch.txt")
+    exp = {"orchestrator"} if n == "code-reviewer" else {"orchestrator", n}
+    if got != exp: err(f"scratch check: target/{n}/ has writers {sorted(got)}, expected {sorted(exp)}")
 
 # No unresolved template placeholders in control files (list A and its generated
 # adapters; never docs/agent-runs/phase-*, which is evidence quoted verbatim).

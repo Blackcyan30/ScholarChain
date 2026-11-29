@@ -186,6 +186,28 @@ class GuardOwnershipShellTest(unittest.TestCase):
         self.assertEqual(0, allowed.returncode, allowed.stderr)
         self.assertEqual(2, denied.returncode, denied.stderr)
 
+    def test_each_role_owns_its_own_target_scratch(self):
+        """C14: target/<role>/ is that role's scratch; the orchestrator keeps target/**."""
+        mine = "target/spark-engineer/probe.txt"
+        for agent, expected in (("spark-engineer", 0), ("", 0), ("infra-engineer", 2),
+                                ("code-reviewer", 2), ("factory-engineer", 2)):
+            with self.subTest(agent=agent):
+                self.check([f"printf x > {mine}"], expected, agent=agent)
+                result = self.hook({"file_path": mine}, agent=agent, tool="Write")
+                self.assertEqual(expected, result.returncode, result.stderr)
+        for role in ("factory-engineer", "build-engineer", "documentation-engineer",
+                     "incident-responder", "deploy-engineer"):
+            with self.subTest(role=role):
+                own = self.hook({"file_path": f"target/{role}/x.txt"}, agent=role, tool="Write")
+                self.assertEqual(0, own.returncode, own.stderr)
+                other = self.hook({"file_path": "target/spark-engineer/x.txt"},
+                                  agent=role, tool="Write")
+                self.assertEqual(2, other.returncode, other.stderr)
+        self.check(["printf x > target/hook-gate/receipt.txt"], 2, agent="spark-engineer")
+        result = self.hook({"file_path": "target/code-reviewer/x.txt"},
+                           agent="code-reviewer", tool="Write")
+        self.assertEqual(2, result.returncode, result.stderr)
+
     def test_scratch_shell_exception_is_documented(self):
         matrix = (REPO / "docs/agents.md").read_text()
         scope_note = "Explicit shell writes to root `target/` scratch follow its territory"
