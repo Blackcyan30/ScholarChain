@@ -238,6 +238,7 @@ final class HttpQueryLifecycleContractSuite extends FunSuite {
         assert(gate.entered.await(2, TimeUnit.SECONDS), "fixture execution did not start")
         val pending = jsonStatus(api.send(statusUrl), 200)
         assertEquals(pending("state").str, "RUNNING")
+        assert(pending("stage").str.trim.nonEmpty, pending.toString)
         assertEquals(pending("queryId"), reply("queryId"))
         typedError(api.send(resultUrl), 409, "INCOMPATIBLE_STATE", retryable = false)
         typedError(
@@ -252,6 +253,7 @@ final class HttpQueryLifecycleContractSuite extends FunSuite {
         val terminal = awaitTerminal(api, statusUrl)
         assertEquals(terminal("jobId").str, jobId)
         assertEquals(terminal("state").str, "SUCCEEDED")
+        assert(terminal.obj.contains("stage"), terminal.toString)
         assertEquals(terminal("resultUrl").str, resultUrl)
         assertEquals(terminal("error"), ujson.Null)
         assert(
@@ -271,7 +273,9 @@ final class HttpQueryLifecycleContractSuite extends FunSuite {
       val replay = jsonStatus(api.submit(asyncBody, key), 202)
       assertEquals(replay("statusUrl").str, statusUrl)
       assertEquals(replay("jobId"), reply("jobId"))
-      assertEquals(jsonStatus(api.send(statusUrl), 200)("state").str, "SUCCEEDED")
+      val status = jsonStatus(api.send(statusUrl), 200)
+      assertEquals(status("state").str, "SUCCEEDED")
+      assert(status.obj.contains("stage"), status.toString)
       assertEquals(Some(jsonStatus(api.send(s"$statusUrl/result"), 200)), firstResult)
       typedError(
         api.send(s"$statusUrl/result", credential = Some(otherTenantCredential)),

@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import hashlib
 from io import StringIO
 import json
 import os
@@ -23,12 +24,25 @@ ACCOUNT = "111122223333"
 COMMIT = "1" * 40
 DIGEST = "sha256:" + "2" * 64
 MACHINE = f"arn:aws:states:us-east-2:{ACCOUNT}:stateMachine:scholarchain-course"
+VERSION = MACHINE + ":3"
+ROLE = f"arn:aws:iam::{ACCOUNT}:role/scholarchain-course"
+PLAN_BYTES = b"reviewed bounded setup plan"
+DEFINITION = '{"StartAt":"ValidateRequest","States":{"ValidateRequest":{"Type":"Succeed"}}}'
+GRAPH_BINDING = {"mode": "hadoop-j09", "revision": COMMIT, "snapshotLabel": "sample",
+                 "curatedBucket": "fixture-curated", "logBucket": "fixture-logs"}
+SPARK_BINDING = GRAPH_BINDING | {
+    "mode": "spark-j09", "startYear": 1989, "endYear": 2026,
+    "graphBucket": "fixture-graph",
+    "hadoopJ09RunId": "run:" + "e" * 32,
+    "hadoopRunId": "prior-hadoop", "j09ManifestSha256": "a" * 64,
+    "inputInventorySha256": "b" * 64,
+}
 GATE = "docs/agent-runs/phase-14/human-gate.md"
 REGISTRY = f"{ACCOUNT}.dkr.ecr.us-east-2.amazonaws.com/scholarchain-course"
 
 
 def operator():
-    return Mock(account=ACCOUNT, environment="course", profile="approved-course")
+    return Mock(account=ACCOUNT, environment="course", profile="approved-course", env={})
 
 
 def change(kind, actions, before=None, after=None):
@@ -49,12 +63,29 @@ BUDGET-REMAINING-USD: {balance}
 """
 
 
-def pipeline_gate(run_id, *, limit="0.50"):
-    return gate_text("3" * 64) + f"""
+def deployment_receipt(binding=None):
+    return {
+        "account": ACCOUNT, "environment": "course", "region": "us-east-2",
+        "commit": COMMIT, "operation": "foundation", "status": "WORKFLOW_VERIFIED",
+        "planSha256": hashlib.sha256(PLAN_BYTES).hexdigest(),
+        "workflow": {
+            "arn": MACHINE, "versionArn": VERSION, "roleArn": ROLE,
+            "definitionSha256": hashlib.sha256(DEFINITION.encode()).hexdigest(),
+            "binding": binding,
+        },
+    }
+
+
+def pipeline_gate(run_id, *, limit="0.50", binding=None):
+    deployed = deployment_receipt(binding)
+    digest = hashlib.sha256(json.dumps(deployed).encode()).hexdigest()
+    return gate_text(deployed["planSha256"]) + f"""
 APPROVED-RUN-ID: {run_id}
 APPROVED-AWS-ACCOUNT: {ACCOUNT}
 APPROVED-AWS-PROFILE: approved-course
 APPROVED-STATE-MACHINE-ARN: {MACHINE}
+APPROVED-STATE-MACHINE-VERSION-ARN: {VERSION}
+APPROVED-DEPLOYMENT-RECEIPT-SHA256: {digest}
 APPROVED-RUN-LIMIT-USD: {limit}
 """
 
@@ -103,16 +134,379 @@ class Phase12OpsTests(unittest.TestCase):
         return path
 
     def bounded(self, run_id, target, output=None):
-        target.output.return_value = MACHINE
+        target.output.side_effect = {"pipeline_state_machine_arn": MACHINE,
+                                     "pipeline_run_binding": "null"}.__getitem__
         execution = MACHINE.replace(":stateMachine:", ":execution:") + ":" + run_id
-        target.aws.side_effect = [
+        args = SimpleNamespace(
+            run_id=run_id, wait_seconds=120, receipt=self.root / f"{run_id}.json",
+            state_machine_arn=MACHINE, human_gate=GATE, resume=False,
+            plan=self.root / f"{run_id}.tfplan",
+            deployment_receipt=self.root / f"{run_id}-deployed.json",
+        )
+        self.approval_fixture(args, target, [
             {"executionArn": execution},
             {"status": "SUCCEEDED", "output": output or json.dumps(pipeline_output(run_id))},
-        ]
-        return SimpleNamespace(
-            run_id=run_id, wait_seconds=120, receipt=self.root / f"{run_id}.json",
-            state_machine_arn=MACHINE, human_gate=GATE,
+        ])
+        return args
+
+    def approval_fixture(self, args, target, responses, *, mutate_definition=False,
+                         binding=None, existing=None):
+        args.plan.write_bytes(PLAN_BYTES)
+        args.deployment_receipt.write_text(json.dumps(deployment_receipt(binding)))
+        previous = target.output.side_effect
+        target.output.side_effect = lambda field: (
+            VERSION if field == "pipeline_state_machine_version_arn" else previous(field)
         )
+        queue = iter(responses)
+        start_called = False
+
+        def aws(service, operation, *flags, **options):
+            nonlocal start_called
+            if operation == "describe-state-machine":
+                arn = flags[-1]
+                return {"stateMachineArn": arn, "roleArn": ROLE, "status": "ACTIVE",
+                        "type": "STANDARD",
+                        "definition": DEFINITION if not mutate_definition else
+                        '{"StartAt":"Tampered","States":{}}'}
+            if operation == "start-execution":
+                start_called = True
+            if operation == "describe-execution" and not args.resume and not start_called and not existing:
+                raise ops.AwsCommandError("ExecutionDoesNotExist")
+            result = existing if operation == "describe-execution" and existing else next(queue)
+            if isinstance(result, Exception):
+                raise result
+            if operation == "describe-execution":
+                execution = MACHINE.replace(":stateMachine:", ":execution:") + ":" + args.run_id
+                return {"executionArn": execution, "name": args.run_id, "stateMachineArn": MACHINE,
+                        "stateMachineVersionArn": VERSION,
+                        "input": json.dumps({"runId": args.run_id}, separators=(",", ":")), **result}
+            return result
+
+        target.aws.side_effect = aws
+
+    def test_signed_pipeline_refuses_mutated_plan_before_start(self):
+        target = operator()
+        args = self.bounded("bounded-1", target)
+        self.approval_fixture(args, target, [])
+        args.plan.write_bytes(b"substituted")
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1"))):
+            with self.assertRaisesRegex(ops.OperationError, "plan"):
+                ops.pipeline(args, target)
+
+    def test_signed_pipeline_refuses_changed_definition_before_start(self):
+        target = operator()
+        args = self.bounded("bounded-1", target)
+        self.approval_fixture(args, target, [], mutate_definition=True)
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1"))):
+            with self.assertRaisesRegex(ops.OperationError, "definition"):
+                ops.pipeline(args, target)
+
+    def test_ambiguous_start_recovers_exact_closed_version_without_second_start(self):
+        target = operator()
+        args = self.bounded("bounded-1", target)
+        self.approval_fixture(args, target, [
+            ops.OperationError("lost StartExecution response"),
+            {"status": "SUCCEEDED", "output": json.dumps(pipeline_output("bounded-1"))},
+        ])
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1"))):
+            ops.pipeline(args, target)
+        starts = [call.args for call in target.aws.call_args_list
+                  if call.args[1] == "start-execution"]
+        self.assertEqual(len(starts), 1)
+        self.assertIn(VERSION, starts[0])
+        self.assertEqual(ops.load_receipt(args.receipt)["status"], "SUCCEEDED")
+
+    def test_ambiguous_start_retries_read_only_visibility_before_recovering(self):
+        target = operator()
+        args = self.bounded("bounded-1", target)
+        self.approval_fixture(args, target, [
+            ops.AwsCommandError("ExecutionAlreadyExists"),
+            ops.AwsCommandError("ExecutionDoesNotExist"),
+            {"status": "SUCCEEDED", "output": json.dumps(pipeline_output("bounded-1"))},
+        ])
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1")),
+              patch.object(ops.time, "sleep") as wait):
+            ops.pipeline(args, target)
+        self.assertEqual(ops.load_receipt(args.receipt)["status"], "SUCCEEDED")
+        self.assertEqual(sum(call.args[1] == "start-execution"
+                             for call in target.aws.call_args_list), 1)
+        self.assertEqual(sum(call.args[1] == "describe-execution"
+                             for call in target.aws.call_args_list), 3)
+        wait.assert_called_once()
+
+    def test_visibility_timeout_never_resubmits_and_caps_each_lookup(self):
+        target = operator()
+        args = self.bounded("bounded-1", target)
+        args.wait_seconds = 60
+        self.approval_fixture(args, target, [
+            ops.AwsCommandError("ExecutionAlreadyExists"),
+            *[ops.AwsCommandError("ExecutionDoesNotExist")] * 6,
+        ])
+        elapsed = [0]
+
+        def sleep(seconds):
+            elapsed[0] += seconds
+
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1")),
+              patch.object(ops.time, "monotonic", side_effect=lambda: elapsed[0]),
+              patch.object(ops.time, "sleep", side_effect=sleep)):
+            with self.assertRaisesRegex(ops.OperationError, "visibility deadline"):
+                ops.pipeline(args, target)
+        self.assertEqual(ops.load_receipt(args.receipt)["status"], "VISIBILITY_TIMEOUT")
+        self.assertEqual(sum(call.args[1] == "start-execution"
+                             for call in target.aws.call_args_list), 1)
+        reads = [call for call in target.aws.call_args_list if call.args[1] == "describe-execution"]
+        self.assertEqual(reads[-1].kwargs.get("timeout"), 10)
+        self.assertEqual(elapsed[0], 60)
+
+    def test_versioned_plan_fails_closed_when_workflow_definition_is_unknown(self):
+        target = operator()
+        document = {"variables": {"bounded_pipeline": {"value": {"mode": "hadoop-j09"}}},
+                    "resource_changes": [{
+                        "address": "aws_sfn_state_machine.bounded", "type": "aws_sfn_state_machine",
+                        "change": {"actions": ["create"], "after": {
+                            "name": "scholarchain-course", "type": "STANDARD", "publish": True,
+                        }, "after_unknown": {"definition": True, "role_arn": True}},
+                    }]}
+        target.tf.return_value = json.dumps(document)
+        with self.assertRaisesRegex(ops.OperationError, "inert foundation"):
+            ops.inspect_plan(target, "candidate.tfplan", "foundation", None)
+
+        document["variables"]["bounded_pipeline"] = {"value": None}
+        target.tf.return_value = json.dumps(document)
+        summary, _ = ops.inspect_plan(target, "bootstrap.tfplan", "foundation", None)
+        self.assertNotIn("pipelineVersioned", summary)
+
+        document["variables"]["bounded_pipeline"] = {"value": {"mode": "hadoop-j09"}}
+        workflow = document["resource_changes"][0]["change"]
+        workflow["after_unknown"] = {}
+        workflow["after"].update(definition=DEFINITION, role_arn=ROLE)
+        target.tf.return_value = json.dumps(document)
+        summary, _ = ops.inspect_plan(target, "enable.tfplan", "foundation", None)
+        self.assertEqual(summary["pipelineVersioned"]["definitionSha256"],
+                         hashlib.sha256(DEFINITION.encode()).hexdigest())
+
+    def test_deploy_rejects_interleaved_definition_from_another_same_commit_plan(self):
+        target = operator()
+        plan = self.file("approved.tfplan", "reviewed plan A")
+        backend = self.file("backend.hcl", "approved backend")
+        output = self.root / "deployment.json"
+        fixture = {"variables": {"bounded_pipeline": {"value": {"mode": "hadoop-j09"}}},
+                   "resource_changes": [{
+                       "address": "aws_sfn_state_machine.bounded", "type": "aws_sfn_state_machine",
+                       "change": {"actions": ["update"], "after": {
+                           "name": "scholarchain-course", "role_arn": ROLE, "type": "STANDARD",
+                           "publish": True, "definition": DEFINITION,
+                       }},
+                   }]}
+        target.tf.side_effect = lambda operation, *_args, **_kwargs: (
+            json.dumps(fixture) if operation == "show" else ""
+        )
+        target.output.side_effect = {
+            "region": "us-east-2", "environment": "course", "pipeline_state_machine_arn": MACHINE,
+            "pipeline_run_binding": json.dumps(GRAPH_BINDING),
+            "pipeline_state_machine_version_arn": VERSION,
+        }.__getitem__
+        live_plan_b = '{"StartAt":"ValidateRequest","States":{"ValidateRequest":{"Type":"Fail"}}}'
+        target.aws.side_effect = lambda _service, _operation, *_args: {
+            "stateMachineArn": _args[-1], "roleArn": ROLE, "type": "STANDARD",
+            "status": "ACTIVE", "definition": live_plan_b,
+        }
+        summary, active = ops.inspect_plan(target, plan, "foundation", None)
+        ops.sidecar(plan).write_text(json.dumps({
+            "account": ACCOUNT, "region": "us-east-2", "environment": "course", "commit": COMMIT,
+            "planSha256": ops.sha256(plan), "backendSha256": ops.sha256(backend),
+            "operation": "foundation", "estimatedCostUsd": "0.25", "activeServices": active,
+            "summary": summary, "runtimeRevision": None, "imageDigest": None,
+        }))
+        args = SimpleNamespace(plan=plan, backend_config=backend, receipt=output,
+                               human_gate=GATE, rollback=False)
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=gate_text(ops.sha256(plan)))):
+            with self.assertRaisesRegex(ops.OperationError, "approved saved plan"):
+                ops.deploy(args, target)
+        self.assertEqual(ops.load_receipt(output)["status"], "APPLIED")
+        self.assertNotIn("workflow", ops.load_receipt(output))
+
+    def test_already_closed_run_is_recovered_without_submitting_again(self):
+        target = operator()
+        args = self.bounded("bounded-1", target)
+        self.approval_fixture(args, target, [], existing={
+            "status": "SUCCEEDED", "output": json.dumps(pipeline_output("bounded-1")),
+        })
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1"))):
+            ops.pipeline(args, target)
+        self.assertFalse(any(call.args[1] == "start-execution"
+                             for call in target.aws.call_args_list))
+        self.assertEqual(ops.load_receipt(args.receipt)["status"], "SUCCEEDED")
+
+    def test_resume_refuses_closed_execution_with_another_immutable_version(self):
+        target = operator()
+        args = self.bounded("bounded-1", target)
+        args.resume = True
+        self.approval_fixture(args, target, [{"status": "SUCCEEDED",
+            "stateMachineVersionArn": MACHINE + ":99"}])
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1"))):
+            with self.assertRaisesRegex(ops.OperationError, "execution identity"):
+                ops.pipeline(args, target)
+        self.assertFalse(any(call.args[1] == "start-execution"
+                             for call in target.aws.call_args_list))
+
+    def test_nat_off_allows_only_exact_egress_removals(self):
+        removals = [
+            change("aws_nat_gateway", ["delete"]) | {"address": "aws_nat_gateway.private_egress[0]"},
+            change("aws_eip", ["delete"]) | {"address": "aws_eip.nat[0]"},
+            change("aws_route", ["delete"]) | {"address": 'aws_route.app_egress["us-east-2a"]'},
+        ]
+        document = {"resource_changes": removals, "variables": {
+            "enable_private_egress": {"value": False},
+            "enable_public_ingress": {"value": False},
+            "pipeline_accepts_new_runs": {"value": False},
+            "course_cleanup_enabled": {"value": False},
+            "bounded_pipeline": {"value": {"mode": "hadoop-j09"}},
+        }}
+        target = operator()
+        target.tf.return_value = json.dumps(document)
+        summary, active = ops.inspect_plan(target, "candidate.tfplan", "nat-off", None)
+        self.assertEqual(summary["actions"]["delete"], 3)
+        self.assertEqual(active, {})
+        for extra in (change("aws_s3_bucket", ["delete"]),
+                      change("aws_sfn_state_machine", ["update"])):
+            target.tf.return_value = json.dumps(document | {"resource_changes": removals + [extra]})
+            with self.assertRaisesRegex(ops.OperationError, "NAT-off"):
+                ops.inspect_plan(target, "candidate.tfplan", "nat-off", None)
+
+    def nat_fixtures(self):
+        run = "bounded-1"
+        execution_arn = MACHINE.replace(":stateMachine:", ":execution:") + ":" + run
+        payload = json.dumps({"runId": run}, separators=(",", ":"))
+        receipt = {"account": ACCOUNT, "environment": "course", "region": "us-east-2",
+                   "commit": COMMIT, "stateMachineArn": MACHINE, "stateMachineVersionArn": VERSION,
+                   "executionArn": execution_arn, "runId": run, "status": "FAILED",
+                   "stoppedAt": "2026-11-24T12:03:00Z",
+                   "awsStatus": "FAILED", "definitionSha256": hashlib.sha256(DEFINITION.encode()).hexdigest(),
+                   "approval": {"planSha256": "a" * 64, "deploymentReceiptSha256": "b" * 64},
+                   "clusterReconciliation": {"clusterName": "scholarchain-course-bounded-1",
+                                             "workflowTag": "scholarchain-course",
+                                             "releaseLabel": "emr-7.14.0"}}
+        execution = {"executionArn": execution_arn, "stateMachineArn": MACHINE,
+                     "stateMachineVersionArn": VERSION, "name": run, "input": payload,
+                     "status": "FAILED", "stopDate": "2026-11-24T12:03:00Z"}
+        version = {"stateMachineArn": VERSION, "roleArn": ROLE, "status": "ACTIVE",
+                   "type": "STANDARD", "definition": DEFINITION}
+        start = {"id": 1, "type": "ExecutionStarted", "previousEventId": 0,
+                 "executionStartedEventDetails": {"input": payload}}
+        precreate = {"events": [
+            start, {"id": 2, "type": "FailStateEntered", "previousEventId": 1,
+                    "stateEnteredEventDetails": {"name": "InvalidInput"}},
+            {"id": 3, "type": "ExecutionFailed", "previousEventId": 2},
+        ]}
+        created = {"events": [
+            start, {"id": 2, "type": "TaskStateEntered", "previousEventId": 1,
+                    "stateEnteredEventDetails": {"name": "CreateCluster"}},
+            {"id": 3, "type": "TaskSucceeded", "previousEventId": 2},
+            {"id": 4, "type": "TaskStateExited", "previousEventId": 3,
+             "stateExitedEventDetails": {"name": "CreateCluster", "output": '{"ClusterId":"j-FIXTURE"}'}},
+            {"id": 5, "type": "ExecutionFailed", "previousEventId": 4},
+        ]}
+        cluster = {"Cluster": {"Id": "j-FIXTURE", "Name": "scholarchain-course-bounded-1",
+                               "ReleaseLabel": "emr-7.14.0",
+                               "Tags": [{"Key": "ScholarChainWorkflow", "Value": "scholarchain-course"}],
+                               "Status": {"State": "TERMINATED",
+                                          "Timeline": {"EndDateTime": "2026-11-24T12:04:00Z"}}}}
+        return receipt, version, execution, precreate, created, cluster
+
+    def test_nat_off_requires_signed_exact_run_receipt(self):
+        target = operator()
+        plan = self.file("stop.tfplan", "NAT-off plan")
+        backend = self.file("stop-backend.hcl", "approved backend")
+        run, _, _, _, _, _ = self.nat_fixtures()
+        run_file = self.file("run.json", json.dumps(run))
+        args = SimpleNamespace(plan=plan, backend_config=backend, drain_receipt=run_file,
+                               human_gate=GATE)
+        ops.sidecar(plan).write_text(json.dumps({
+            "account": ACCOUNT, "region": "us-east-2", "environment": "course",
+            "commit": COMMIT, "planSha256": ops.sha256(plan), "backendSha256": ops.sha256(backend),
+            "operation": "nat-off", "estimatedCostUsd": "0.25",
+        }))
+        gate = gate_text(ops.sha256(plan)) + "APPROVED-OPERATION: nat-off\n"
+        signed = gate + (f"APPROVED-DRAIN-RECEIPT-SHA256: {ops.sha256(run_file)}\n"
+                         f"APPROVED-RUN-ID: {run['runId']}\n"
+                         f"APPROVED-STATE-MACHINE-VERSION-ARN: {VERSION}\n")
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=gate)):
+            with self.assertRaisesRegex(ops.OperationError, "APPROVED-DRAIN-RECEIPT-SHA256"):
+                ops.candidate(args, target, {"nat-off"})
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=signed)):
+            _, _, verified = ops.candidate(args, target, {"nat-off"})
+            self.assertEqual(verified["drainRun"]["executionArn"], run["executionArn"])
+            run_file.write_text(json.dumps(run | {"runId": "different"}))
+            with self.assertRaisesRegex(ops.OperationError, "SHA-256"):
+                ops.candidate(args, target, {"nat-off"})
+        target.aws.assert_not_called()
+
+    def test_nat_off_drains_the_base_workflow_across_versions_and_emr_clusters(self):
+        target = operator()
+        target.output.return_value = MACHINE
+        deny = {"Sid": "DenyHistoricalWorkflowClusterStarts", "Effect": "Deny",
+                "Action": "elasticmapreduce:RunJobFlow", "Resource": "*"}
+        disabled = {"stateMachineArn": MACHINE, "roleArn": ROLE, "status": "ACTIVE",
+                    "revisionId": "disable-revision",
+                    "type": "STANDARD", "definition": json.dumps({
+                        "StartAt": "PipelineDisabled",
+                        "States": {"PipelineDisabled": {"Type": "Fail"}},
+                    })}
+        simulation = {"IsTruncated": False, "EvaluationResults": [{
+            "EvalActionName": "elasticmapreduce:RunJobFlow", "EvalResourceName": "*",
+            "EvalDecision": "explicitDeny",
+        }]}
+        fence = [disabled, {"PolicyDocument": {"Statement": [deny]}}, simulation]
+        idle = fence + [{"executions": []}, {"Clusters": []}]
+        run, version, execution, early, created, cluster = self.nat_fixtures()
+        target.aws.side_effect = [version, execution, created, cluster] + idle
+        proof = ops.verify_nat_drain(target, run)
+        self.assertEqual(proof["stateMachineArn"], MACHINE)
+        self.assertEqual(proof["run"]["clusterId"], "j-FIXTURE")
+        target.aws.assert_any_call(
+            "stepfunctions", "list-executions", "--state-machine-arn", MACHINE,
+            "--status-filter", "RUNNING", "--no-paginate",
+        )
+        for executions, clusters in (
+            ([{"stateMachineVersionArn": MACHINE + ":1", "status": "RUNNING"}], []),
+            ([], [{"Name": "scholarchain-course-bounded-1", "Id": "j-STILL-BILLING"}]),
+        ):
+            target.aws.side_effect = ([version, execution, created, cluster] +
+                                      fence + [{"executions": executions}, {"Clusters": clusters}])
+            with self.assertRaisesRegex(ops.OperationError, "drain"):
+                ops.verify_nat_drain(target, run)
+        for responses, expected_status, expected_error in (
+            ([version, execution, {"events": created["events"][:2] + [{
+                "id": 3, "type": "ExecutionFailed", "previousEventId": 2,
+            }]}] + idle * 2, "DRAIN_UNKNOWN", "ambiguous"),
+            ([version, ops.AwsCommandError("ExecutionDoesNotExist")], "DRAIN_UNKNOWN", "history"),
+            ([version, execution | {"status": "RUNNING"}], "DRAIN_RETRY", "RUNNING"),
+            ([version, execution | {"stopDate": "2026-11-25T12:03:00Z"}] + idle * 2,
+             "DRAIN_UNKNOWN", "stop time"),
+            ([version, execution, created, {"Cluster": cluster["Cluster"] | {"Id": "j-OTHER"}}],
+             "DRAIN_UNKNOWN", "matching"),
+            ([version, execution, early] + fence + [{"executions": []},
+             {"Clusters": [], "Marker": "incomplete"}], "DRAIN_UNKNOWN", "inventory"),
+        ):
+            target.aws.side_effect = responses
+            with self.assertRaisesRegex(ops.OperationError, expected_error) as caught:
+                ops.verify_nat_drain(target, run)
+            self.assertEqual(caught.exception.status, expected_status)
+        target.aws.side_effect = [version, execution, early] + idle
+        proof = ops.verify_nat_drain(target, run)
+        self.assertEqual(proof["run"]["noClusterState"], "InvalidInput")
 
     def test_pipeline_requires_exact_trusted_gate_before_submission(self):
         target = operator()
@@ -499,7 +893,8 @@ class Phase12OpsTests(unittest.TestCase):
         with (patch.object(ops, "clean_commit", return_value=COMMIT),
               patch.object(ops, "git", return_value=pipeline_gate("bounded-1"))):
             ops.pipeline(args, target)
-        start = target.aws.call_args_list[0].args
+        start = next(call.args for call in target.aws.call_args_list
+                     if call.args[1] == "start-execution")
         self.assertEqual(json.loads(start[start.index("--input") + 1]), {"runId": "bounded-1"})
         receipt = ops.load_receipt(args.receipt)
         self.assertEqual(receipt["approval"]["approvedLimitUsd"], "0.50")
@@ -510,12 +905,466 @@ class Phase12OpsTests(unittest.TestCase):
     def test_wrong_pipeline_target_fails_without_submission(self):
         target = operator()
         args = self.bounded("bounded-1", target)
+        target.output.side_effect = None
         target.output.return_value = MACHINE + "-wrong"
         with (patch.object(ops, "clean_commit", return_value=COMMIT),
               patch.object(ops, "git", return_value=pipeline_gate("bounded-1"))):
             with self.assertRaisesRegex(ops.OperationError, "ARN mismatch"):
                 ops.pipeline(args, target)
         target.aws.assert_not_called()
+
+    def graph_pipeline(self, run_id, target, *, state="TERMINATED", mode="hadoop-j09",
+                       time_wire=False):
+        name = MACHINE.split(":")[-1]
+        prefix = f"s3://fixture-curated/pipeline-work/{run_id}/hadoop/"
+        report = {
+            "runId": run_id, "clusterId": "j-FIXTURE", "mode": mode,
+            "logUri": "s3://fixture-logs/emr/j-FIXTURE/", "evidencePrefix": prefix,
+            "manifestS3Uri": prefix + "j09/_run-manifest.json",
+            "publicationSealS3Uri": prefix + "_PUBLICATION_SUCCESS",
+            "datasetSnapshot": "sample", "codeVersion": COMMIT, "releaseLabel": "emr-7.14.0",
+        }
+        args = self.bounded(run_id, target, json.dumps(report))
+        target.output.side_effect = {
+            "pipeline_state_machine_arn": MACHINE, "pipeline_run_binding": json.dumps(GRAPH_BINDING),
+        }.__getitem__
+        terminal = {"Cluster": {
+            "Id": "j-FIXTURE", "Name": f"{name}-{run_id}", "ReleaseLabel": "emr-7.14.0",
+            "Applications": [{"Name": "Hadoop"}],
+            "Status": {"State": state, "Timeline": {"EndDateTime": (
+                datetime(2026, 11, 24, 12, tzinfo=timezone.utc).timestamp() if time_wire else
+                "2026-11-24T12:00:00Z"
+            )}},
+            "Tags": [{"Key": "ScholarChainWorkflow", "Value": name}],
+        }}
+        execution = MACHINE.replace(":stateMachine:", ":execution:") + ":" + run_id
+        self.approval_fixture(args, target, [
+            {"executionArn": execution}, {"status": "SUCCEEDED", "output": json.dumps(report)},
+            terminal,
+        ], binding=GRAPH_BINDING)
+        readback = {
+            key: report[key] for key in (
+                "runId", "mode", "evidencePrefix", "manifestS3Uri", "publicationSealS3Uri",
+                "datasetSnapshot", "codeVersion",
+            )
+        }
+        readback.update(
+            schemaVersion=1, acceptedRecords=264, rejectedRecords=0, pairRecords=107,
+            j09S3Uri=prefix + "j09/", inputInventoryS3Uri=prefix + "j09/_input-inventory.json",
+            publicationIndexS3Uri=prefix + "_publication-index.json",
+            j09ManifestSha256="a" * 64, inputInventorySha256="b" * 64,
+            publicationIndexSha256="c" * 64,
+            stageRunIds=[f"run:{n:032x}" for n in range(1, 5)],
+        )
+        return args, readback
+
+    def test_graph_pipeline_requires_termination_and_independent_j09_readback(self):
+        target = operator()
+        args, readback = self.graph_pipeline("bounded-1", target)
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1", binding=GRAPH_BINDING)),
+              patch.object(ops, "command", return_value=json.dumps(readback)) as command):
+            ops.pipeline(args, target)
+        receipt = ops.load_receipt(args.receipt)
+        self.assertEqual(receipt["status"], "SUCCEEDED")
+        self.assertEqual(receipt["clusterTermination"]["state"], "TERMINATED")
+        self.assertEqual(receipt["hadoopReadback"], readback)
+        target.aws.assert_called_with("emr", "describe-cluster", "--cluster-id", "j-FIXTURE")
+        checked = command.call_args.args[0]
+        self.assertIn("verify", checked)
+        self.assertIn("fixture-curated", checked)
+        self.assertIn(ACCOUNT, checked)
+
+    def test_spark_pipeline_binding_requires_pinned_hadoop_digests(self):
+        self.assertEqual(ops.pipeline_binding(SPARK_BINDING, COMMIT), SPARK_BINDING)
+        for changed in ({"hadoopRunId": "../other"}, {"startYear": 1989.5},
+                        {"j09ManifestSha256": "bad"}, {"endYear": 1988}):
+            with self.subTest(changed=changed), self.assertRaises(ops.OperationError):
+                ops.pipeline_binding(SPARK_BINDING | changed, COMMIT)
+
+    def test_replacing_active_emr_data_grants_requires_live_admission_fence(self):
+        target = operator()
+        prior_policy = {
+            **change("aws_iam_role_policy", ["update"], before={"role": "pipeline"}),
+            "address": "aws_iam_role_policy.pipeline_emr[0]",
+        }
+        narrowed = {
+            **change("aws_iam_policy", ["update"], before={"policy": "Hadoop grants"},
+                     after={"policy": "Spark grants"}),
+            "address": "aws_iam_policy.data_emr",
+        }
+        plan = {
+            "resource_changes": [prior_policy, narrowed],
+            "variables": {"pipeline_accepts_new_runs": {"value": False}},
+        }
+        target.tf.return_value = json.dumps(plan | {"variables": {}})
+        with self.assertRaisesRegex(ops.OperationError, "keep pipeline starts disabled"):
+            ops.inspect_plan(target, self.root / "plan", "foundation", None)
+        target.tf.reset_mock()
+        target.tf.return_value = json.dumps(plan)
+        summary, _ = ops.inspect_plan(target, self.root / "plan", "foundation", None)
+        self.assertIs(summary.get("emrDataFence"), True)
+        target.tf.return_value = json.dumps({"resource_changes": [narrowed]})
+        summary, _ = ops.inspect_plan(target, self.root / "plan", "foundation", None)
+        self.assertNotIn("emrDataFence", summary)
+
+        path = self.file("saved.tfplan", "mode transition")
+        backend = self.file("backend.hcl", "backend fixture")
+        summary = ops.change_summary(plan, "foundation") | {"emrDataFence": True}
+        receipt = {
+            "account": ACCOUNT, "region": ops.REGION, "environment": "course", "commit": COMMIT,
+            "operation": "foundation", "planSha256": ops.sha256(path),
+            "backendSha256": ops.sha256(backend), "estimatedCostUsd": "0.25",
+            "runtimeRevision": None, "imageDigest": None, "activeServices": {}, "summary": summary,
+        }
+        ops.sidecar(path).write_text(json.dumps(receipt), encoding="utf-8")
+        disabled = {
+            "stateMachineArn": MACHINE, "roleArn": ROLE, "status": "ACTIVE",
+            "revisionId": "disable-revision", "type": "STANDARD",
+            "definition": json.dumps({"StartAt": "PipelineDisabled",
+                                      "States": {"PipelineDisabled": {"Type": "Fail"}}}),
+        }
+        denial = {"Sid": "DenyHistoricalWorkflowClusterStarts", "Effect": "Deny",
+                  "Action": "elasticmapreduce:RunJobFlow", "Resource": "*"}
+        simulation = {"IsTruncated": False, "EvaluationResults": [{
+            "EvalActionName": denial["Action"], "EvalResourceName": "*", "EvalDecision": "explicitDeny",
+        }]}
+        fence = [disabled, {"PolicyDocument": {"Statement": [denial]}}, simulation]
+        for label, inventory, block in (
+            ("workflow", [{"executions": [{"stateMachineVersionArn": MACHINE + ":1"}]}],
+             "execution is still running"),
+            ("cluster", [{"executions": []}, {"Clusters": [{"Name": MACHINE.split(":")[-1] + "-old"}]}],
+             "cluster is still active"),
+            ("drained", [{"executions": []}, {"Clusters": []}], ""),
+        ):
+            with self.subTest(label=label):
+                target = operator()
+                target.tf.side_effect = [json.dumps(plan), ""]
+                target.aws.side_effect = fence + inventory
+                target.output.side_effect = [MACHINE, "course", ops.REGION]
+                output = self.root / f"{label}.json"
+                args = SimpleNamespace(plan=path, backend_config=backend, human_gate=GATE,
+                                       rollback=False, receipt=output)
+                with (patch.object(ops, "clean_commit", return_value=COMMIT),
+                      patch.object(ops, "git", return_value=gate_text(receipt["planSha256"]))):
+                    if block:
+                        with self.assertRaisesRegex(ops.NatDrainError, block):
+                            ops.deploy(args, target)
+                        self.assertEqual(target.tf.call_count, 1)
+                        self.assertEqual(ops.load_receipt(output)["status"], "DRAIN_RETRY")
+                    else:
+                        ops.deploy(args, target)
+                        self.assertEqual(target.tf.call_args_list[1].args[0], "apply")
+                        self.assertEqual(ops.load_receipt(output)["emrDataFence"]["revisionId"],
+                                         "disable-revision")
+
+    def test_spark_readback_requires_verified_graph_files_after_termination(self):
+        target = operator()
+        run_id, graph_run, cluster_id = "bounded-spark", "f" * 32, "j-FIXTURE"
+        root = f"s3://fixture-graph/pipeline-work/{run_id}/spark"
+        prefix = f"{root}/run_id={graph_run}/window=1989-2026/"
+        report = {
+            "runId": run_id, "clusterId": cluster_id, "mode": "spark-j09",
+            "releaseLabel": "emr-spark-8.2.0", "datasetSnapshot": "sample",
+            "codeVersion": COMMIT, "evidencePrefix": prefix,
+            "manifestS3Uri": prefix + "_run-manifest.json",
+            "publicationSealS3Uri": prefix + "_SUCCESS",
+            "logUri": f"s3://fixture-logs/emr/{cluster_id}/",
+        }
+        evidence = {"output": report, "stateMachineArn": MACHINE}
+        cluster = {"Cluster": {
+            "Id": cluster_id, "Name": f"scholarchain-course-{run_id}",
+            "ReleaseLabel": report["releaseLabel"], "Applications": [{"Name": "Spark"}],
+            "Tags": [{"Key": "ScholarChainWorkflow", "Value": "scholarchain-course"}],
+            "Status": {"State": "TERMINATED", "Timeline": {"EndDateTime": "2026-11-24T12:00:00Z"}},
+        }}
+        params = {
+            "publishRoot": root, "j09ManifestSha256": "a" * 64,
+            "inputInventory": "s3://fixture-curated/pipeline-work/prior-hadoop/hadoop/j09/"
+                              "_input-inventory.json",
+            "inputInventorySha256": "b" * 64, "sparkVersion": "4.1.3-amzn-0",
+            "scalaVersion": "2.13.17", "windowStartYear": "1989", "windowEndYear": "2026",
+            "exportFormatVersion": "4", "bucket": "fixture-graph",
+        }
+        vertex_file = "replay/neptune/vertices-part-00000.csv"
+        edge_file = "replay/neptune/edges-part-00000.csv"
+        metric_file = "replay/runtime-metrics/part-00000"
+        objects = {
+            "_run-manifest.json": json.dumps({
+                "recordType": "RunManifest", "schemaVersion": 1,
+                "runId": f"run:{graph_run}", "codeVersion": COMMIT, "parameters": params,
+                "inputSnapshotIds": ["snapshot:dblp:sample"],
+                "inputRunIds": [SPARK_BINDING["hadoopJ09RunId"]],
+            }).encode(),
+            "_counters.json": b'{"integrity-violations":0,"runtime-metrics":2,"nodes":2,"edges":1,'
+                              b'"coauthor-edges":1,"researcher-metrics":2,"load-manifests":2}',
+            vertex_file: b"", edge_file: b"", "replay/neptune-files.ndjson": b"",
+            metric_file: b"{}\n" * 2, "_load-manifests.ndjson": b"",
+        }
+        def seal():
+            index = b"".join(
+                (json.dumps({"path": name, "sha256": hashlib.sha256(content).hexdigest()})
+                 + "\n").encode()
+                for name, content in objects.items()
+                if name not in {"_publication-index.ndjson", "_SUCCESS"}
+            )
+            objects["_publication-index.ndjson"] = index
+            objects["_SUCCESS"] = f"sha256:{hashlib.sha256(index).hexdigest()}\n".encode()
+
+        seal()
+
+        def aws(service, operation, *flags, **options):
+            if service == "emr":
+                return cluster
+            key = flags[flags.index("--key") + 1]
+            relative = prefix.split("/", 3)[-1]
+            self.assertTrue(key.startswith(relative))
+            content = objects[key.removeprefix(relative)]
+            etag = '"' + hashlib.md5(content).hexdigest() + '"'
+            if operation == "get-object":
+                self.assertIn(etag, flags)
+                Path(flags[-1]).write_bytes(content)
+            return {"ContentLength": len(content), "ETag": etag}
+
+        target.aws.side_effect = aws
+        with self.assertRaisesRegex(ops.OperationError, "Spark load manifest|Spark graph"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+
+        run = f"run:{graph_run}"
+        first, second = [f"researcher:sc1:{value:032x}" for value in (1, 2)]
+        coauthor = "coauthor:" + "2" * 32
+        edge = "edge:" + "3" * 32
+        work = "work:dblp:conf/fixture"
+        prov = ("policyVersion", "promptVersion", "runId", "snapshotId",
+                "sourceRecordIds", "sourceType")
+
+        def csv_bytes(header, rows):
+            content = ops.StringIO()
+            writer = ops.csv.writer(content)
+            writer.writerow(header)
+            writer.writerows(rows)
+            return content.getvalue().encode()
+
+        def vertices(*rows):
+            fields = (*prov, "displayName", "identityStatus", "year", "graphRunId")
+            return csv_bytes(
+                ("~id", "~label", *(key + ":String(single)" for key in fields)),
+                [(node, label, "temporal-coauthorship-v1", "", run, "", '["source-fixture"]',
+                  "SCHOLARCHAIN", name, "", "", run) for node, label, name in rows],
+            )
+
+        def edge_contents(endpoint=second, weight="1.5", publications="1"):
+            return csv_bytes(
+                ("~id", "~label", "~from", "~to", *(key + ":String" for key in prov),
+                 "coauthorEdgeId:String", "firstCollaborationYear:Int", "influenceWeight:String",
+                 "jointPublicationCount:Long", "lastCollaborationYear:Int", "matchConfidence:String",
+                 "mentionId:String", "position:String", "windowEndYear:Int", "windowStartYear:Int"),
+                [(edge, "COAUTHORED_WITH", first, endpoint, "temporal-coauthorship-v1", "", run, "",
+                  json.dumps([coauthor]), "SCHOLARCHAIN", coauthor, 2024, weight, publications, 2024,
+                  "", "", "", 2026, 1989)],
+            )
+
+        objects[vertex_file] = vertices((first, "Researcher", "Ada"), (second, "Researcher", "Grace"),
+                                        (work, "Work", "A collaboration"))
+        objects[edge_file] = edge_contents()
+        counters = json.loads(objects["_counters.json"]) | {"nodes": 3}
+        objects["_counters.json"] = json.dumps(counters).encode()
+
+        def ndjson(rows):
+            return "".join(json.dumps(row) + "\n" for row in rows).encode()
+
+        def hash_content(name):
+            return "sha256:" + hashlib.sha256(objects[name]).hexdigest()
+
+        metrics = [{
+            "recordType": "ResearcherMetrics", "schemaVersion": 1, "researcherId": researcher,
+            "windowStartYear": 1989, "windowEndYear": 2026, "publicationCount": 1,
+            "distinctCoauthorCount": 1, "totalCoauthorOccurrences": 1, "averageCoauthorsPerPaper": 1,
+            "maximumCoauthorsOnOnePaper": 1, "maximumTeamWorkIds": [work], "weightedDegree": 1.5,
+            "componentId": first, "componentSize": 2, "communityId": "community:fixture",
+            "bridgeScore": 0.0, "coreness": 1, "provenance": {
+                "runId": run, "policyVersion": "researcher-graph-analytics-v1",
+                "sourceType": "SCHOLARCHAIN", "sourceRecordIds": [researcher, work],
+                "snapshotId": None, "promptVersion": None,
+            },
+        } for researcher in (first, second)]
+        objects[metric_file] = ndjson(metrics)
+        neptune_index = "replay/neptune-files.ndjson"
+        load = {"recordType": "LoadManifest", "schemaVersion": 1, "runId": run,
+                "provenance": {"runId": run}}
+        sources = [SPARK_BINDING["hadoopJ09RunId"]]
+
+        def load_metrics(metric_count=2, graph_count=4):
+            objects[neptune_index] = ndjson({"artifactUri": prefix + name,
+                                             "contentHash": hash_content(name)}
+                                            for name in (vertex_file, edge_file))
+            neptune_load = load | {
+                "destination": "NEPTUNE", "artifactUri": prefix + "replay/neptune/",
+                "contentHash": hash_content(neptune_index), "recordCount": graph_count,
+                "sourcePointers": [prefix + neptune_index, *sources],
+            }
+            metric_load = load | {"destination": "S3", "artifactUri": prefix + metric_file,
+                                  "contentHash": hash_content(metric_file), "recordCount": metric_count,
+                                  "sourcePointers": sources}
+            objects["_load-manifests.ndjson"] = ndjson([metric_load, neptune_load])
+            seal()
+
+        load_metrics()
+        ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        self.assertEqual(evidence["sparkReadback"]["coauthorEdges"], 1)
+        self.assertEqual(evidence["sparkReadback"]["runtimeMetricShards"], 1)
+        self.assertEqual(evidence["clusterTermination"]["state"], "TERMINATED")
+        original = objects[edge_file]
+        objects[edge_file] = b"changed content"
+        with self.assertRaisesRegex(ops.OperationError, "Spark publication checksum mismatch"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        objects[edge_file] = original
+        objects[metric_file] = objects[metric_file].splitlines(keepends=True)[0]
+        load_metrics()
+        with self.assertRaisesRegex(ops.OperationError, "Spark runtime metric shard count differs"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+
+        for corrupt_metrics in ({"weightedDegree": float("nan")}, {"distinctCoauthorCount": 0},
+                                {"maximumTeamWorkIds": ["work:dblp:missing"]},
+                                {"maximumTeamWorkIds": []}, {"maximumTeamWorkIds": [work, work]},
+                                {"provenance": metrics[0]["provenance"]
+                                 | {"sourceRecordIds": [first]}},
+                                {"publicationCount": 2**63}):
+            objects[metric_file] = ndjson([metrics[0] | corrupt_metrics, metrics[1]])
+            load_metrics()
+            with self.subTest(metric=corrupt_metrics), self.assertRaisesRegex(
+                    ops.OperationError, "Spark runtime metric"):
+                ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        missing = metrics[0].copy()
+        del missing["totalCoauthorOccurrences"]
+        objects[metric_file] = ndjson([missing, metrics[1]])
+        load_metrics()
+        with self.assertRaisesRegex(ops.OperationError, "Spark runtime metric"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        objects[metric_file] = ndjson(metrics)
+        for bad_edge in (edge_contents(endpoint=first), edge_contents(weight="NaN"),
+                         edge_contents(publications=""), edge_contents(publications=str(2**63))):
+            objects[edge_file] = bad_edge
+            load_metrics()
+            with self.assertRaisesRegex(ops.OperationError, "Spark graph collaboration"):
+                ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        objects[edge_file] = edge_contents(publications=str(2**63 - 1))
+        load_metrics()
+        ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        load_metrics(metric_count=2**63)
+        with self.assertRaisesRegex(ops.OperationError, "invalid Spark load manifest identity"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+
+        objects["_counters.json"] = json.dumps(counters | {
+            "nodes": 1, "runtime-metrics": 1, "researcher-metrics": 1,
+        }).encode()
+        objects[vertex_file] = vertices((first, "Researcher", "Ada"))
+        objects[edge_file] = edge_contents(endpoint=first, weight="", publications="")
+        objects[metric_file] = ndjson([{"recordType": "ResearcherMetrics", "schemaVersion": 1,
+                                       "researcherId": first, "distinctCoauthorCount": 0}])
+        load_metrics(metric_count=1, graph_count=2)
+        with self.assertRaisesRegex(ops.OperationError, "Spark graph collaboration"):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+
+    def test_graph_pipeline_refuses_mode_downgrade(self):
+        target = operator()
+        args, _ = self.graph_pipeline("bounded-1", target, mode="legacy")
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1", binding=GRAPH_BINDING))):
+            with self.assertRaisesRegex(ops.OperationError, "mode"):
+                ops.pipeline(args, target)
+        self.assertEqual(ops.load_receipt(args.receipt)["status"], "VALIDATION_FAILED")
+
+    def test_graph_pipeline_refuses_unterminated_cluster(self):
+        target = operator()
+        args, readback = self.graph_pipeline("bounded-1", target, state="TERMINATING")
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1", binding=GRAPH_BINDING)),
+              patch.object(ops, "command", return_value=json.dumps(readback)) as command):
+            with self.assertRaisesRegex(ops.OperationError, "termination"):
+                ops.pipeline(args, target)
+        command.assert_not_called()
+        self.assertEqual(ops.load_receipt(args.receipt)["status"], "VALIDATION_FAILED")
+
+    def test_graph_pipeline_records_corrupt_artifacts_as_validation_failure(self):
+        target = operator()
+        args, _ = self.graph_pipeline("bounded-1", target)
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1", binding=GRAPH_BINDING)),
+              patch.object(ops, "command", side_effect=ops.OperationError("SHA-256 mismatch"))):
+            with self.assertRaisesRegex(ops.OperationError, "SHA-256"):
+                ops.pipeline(args, target)
+        receipt = ops.load_receipt(args.receipt)
+        self.assertEqual(receipt["status"], "VALIDATION_FAILED")
+        self.assertEqual(receipt["clusterTermination"]["state"], "TERMINATED")
+
+    def test_graph_pipeline_rejects_incomplete_j09_handoff(self):
+        target = operator()
+        args, readback = self.graph_pipeline("bounded-1", target)
+        for key in ("j09ManifestSha256", "j09S3Uri", "inputInventorySha256"):
+            readback.pop(key, None)
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1", binding=GRAPH_BINDING)),
+              patch.object(ops, "command", return_value=json.dumps(readback))):
+            with self.assertRaisesRegex(ops.OperationError, "handoff"):
+                ops.pipeline(args, target)
+
+    def test_graph_pipeline_accepts_a_wire_timestamp(self):
+        target = operator()
+        args, readback = self.graph_pipeline("bounded-1", target, time_wire=True)
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1", binding=GRAPH_BINDING)),
+              patch.object(ops, "command", return_value=json.dumps(readback))):
+            ops.pipeline(args, target)
+        self.assertEqual(ops.load_receipt(args.receipt)["clusterTermination"]["endedAt"],
+                         "2026-11-24T12:00:00+00:00")
+
+    def test_graph_timeout_keeps_reconciliation_evidence_without_mutating_cluster(self):
+        target = operator()
+        args, _ = self.graph_pipeline("bounded-1", target)
+        args.wait_seconds = 60
+        execution = MACHINE.replace(":stateMachine:", ":execution:") + ":bounded-1"
+        self.approval_fixture(args, target, [
+            {"executionArn": execution}, {"status": "RUNNING"},
+        ], binding=GRAPH_BINDING)
+        with (patch.object(ops, "clean_commit", return_value=COMMIT),
+              patch.object(ops, "git", return_value=pipeline_gate("bounded-1", binding=GRAPH_BINDING)),
+              patch.object(ops.time, "monotonic", side_effect=[0, 1, 61, 62]),
+              patch.object(ops.time, "sleep")):
+            with self.assertRaisesRegex(ops.OperationError, "polling deadline"):
+                ops.pipeline(args, target)
+        receipt = ops.load_receipt(args.receipt)
+        self.assertEqual(receipt["status"], "POLL_TIMEOUT")
+        self.assertEqual(receipt["executionArn"], execution)
+        self.assertEqual(receipt["clusterReconciliation"]["clusterName"],
+                         "scholarchain-course-bounded-1")
+        self.assertEqual([call.args[:2] for call in target.aws.call_args_list
+                          if call.args[1] != "describe-state-machine"],
+                         [("stepfunctions", "describe-execution"), ("stepfunctions", "start-execution"),
+                          ("stepfunctions", "describe-execution")])
+
+    def test_graph_terminal_failures_preserve_execution_and_expected_cluster(self):
+        for status in ("FAILED", "ABORTED", "TIMED_OUT"):
+            with self.subTest(status=status):
+                target = operator()
+                run_id = "bounded-" + status.lower().replace("_", "-")
+                args, _ = self.graph_pipeline(run_id, target)
+                args.wait_seconds = 3300
+                execution = MACHINE.replace(":stateMachine:", ":execution:") + ":" + run_id
+                self.approval_fixture(args, target, [
+                    {"executionArn": execution},
+                    {"status": status, "error": "ClusterTerminationUnconfirmed"},
+                ], binding=GRAPH_BINDING)
+                with (patch.object(ops, "clean_commit", return_value=COMMIT),
+                      patch.object(ops, "git", return_value=pipeline_gate(run_id, binding=GRAPH_BINDING))):
+                    with self.assertRaisesRegex(ops.OperationError, status):
+                        ops.pipeline(args, target)
+                receipt = ops.load_receipt(args.receipt)
+                self.assertEqual(receipt["status"], status)
+                self.assertEqual(receipt["workflowError"], "ClusterTerminationUnconfirmed")
+                self.assertEqual(receipt["clusterReconciliation"]["workflowTag"],
+                                 "scholarchain-course")
+                self.assertEqual(target.aws.call_count, 5)
 
 
 if __name__ == "__main__":

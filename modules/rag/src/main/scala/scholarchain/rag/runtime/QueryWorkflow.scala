@@ -57,10 +57,22 @@ final class QueryWorkflow(
   require(pathTimeoutMillis >= 1 && pathTimeoutMillis <= PathFinder.MaxTimeoutMillis)
 
   def run(request: QueryRequest, provenance: Provenance): Either[QueryIssue, QueryOutcome] =
+    plan(request, provenance)(_.run())
+
+  /** Retrieve and cite descriptive context without resolving names or reading graph facts. */
+  def runSemanticOnly(
+      request: QueryRequest,
+      provenance: Provenance
+  ): Either[QueryIssue, QueryOutcome] =
+    plan(request, provenance)(_.runSemanticOnly())
+
+  private def plan(request: QueryRequest, provenance: Provenance)(
+      execute: Execution => Either[QueryIssue, QueryOutcome]
+  ): Either[QueryIssue, QueryOutcome] =
     val started = nanoTime()
     val stages = new Observations
     stages.observe(QueryStage.Planning, planner.plan(request, provenance))(_ => 1).flatMap { plan =>
-      new Execution(plan, request.analysis, provenance, started, stages).run()
+      execute(new Execution(plan, request.analysis, provenance, started, stages))
     }
 
   private final class Execution(
@@ -110,6 +122,40 @@ final class QueryWorkflow(
       graphViews.select(planned) match
         case None        => finish(Some(ScopeUnavailable))
         case Some(views) => retrieve(views)
+
+    def runSemanticOnly(): Either[QueryIssue, QueryOutcome] =
+      val descriptiveOperations = Set(SemanticExplanation, TopicFilter, InstitutionFilter)
+      if !operations.contains(SemanticExplanation) || !operations.subsetOf(descriptiveOperations)
+      then
+        finish(
+          Some(RequiredEvidenceMissing),
+          Some("The vector-only mode cannot verify the exact graph or identity facts requested.")
+        )
+      else
+        graphViews.select(planned) match
+          case None        => finish(Some(ScopeUnavailable))
+          case Some(views) =>
+            val windows = views.map(_.window)
+            semanticResults = observations
+              .observe(
+                QueryStage.Semantic,
+                semantic
+                  .toRight(QueryIssue.Unsupported("semantic retrieval is unavailable"))
+                  .flatMap(_.retrieveOnly(planned, windows))
+                  .flatMap(results => validateSemanticResults(windows, results))
+              )(_.map(_.passages.size).sum)
+              .getOrElse(Vector.empty)
+            buildEvidence(EvidenceInputs(semantic = semanticResults)) match
+              case Some(bundle) =>
+                answer(
+                  bundle,
+                  Vector.empty,
+                  None,
+                  Vector.empty,
+                  Vector.empty,
+                  descriptiveRequired = true
+                )
+              case None => finish(Some(RequiredEvidenceMissing))
 
     private def retrieve(views: Vector[GraphScope]): Either[QueryIssue, QueryOutcome] =
       val primary = views.head
@@ -205,17 +251,9 @@ final class QueryWorkflow(
       val failedRequiredStage =
         metricResults.isLeft || (requiredPaths.nonEmpty && pathResults.isLeft) ||
           communityResults.isLeft || missingPaths
-      evidence = observations
-        .observe(
-          QueryStage.Evidence,
-          evidenceBuilder.build(
-            planned.plan.queryId,
-            provenance,
-            EvidenceInputs(identity, metricRows, communityRows, pathRows, semanticResults)
-          )
-        )(_.bundle.items.size)
-        .toOption
-      evidence match
+      buildEvidence(
+        EvidenceInputs(identity, metricRows, communityRows, pathRows, semanticResults)
+      ) match
         case Some(bundle) if !failedRequiredStage =>
           answer(
             bundle,
@@ -226,6 +264,15 @@ final class QueryWorkflow(
             descriptiveRequired
           )
         case _ => finish(Some(RequiredEvidenceMissing))
+
+    private def buildEvidence(inputs: EvidenceInputs): Option[RuntimeEvidenceBundle] =
+      evidence = observations
+        .observe(
+          QueryStage.Evidence,
+          evidenceBuilder.build(planned.plan.queryId, provenance, inputs)
+        )(_.bundle.items.size)
+        .toOption
+      evidence
 
     private def selectMetrics(
         primary: GraphScope,
@@ -485,7 +532,10 @@ final class QueryWorkflow(
         incompleteComparisons = (incompleteComparisons ++ omittedTies).distinct
       finish(Option.when(!covers(verification.supported))(RequiredEvidenceMissing))
 
-    private def finish(abstention: Option[AbstentionReason]): Either[QueryIssue, QueryOutcome] =
+    private def finish(
+        abstention: Option[AbstentionReason],
+        abstentionDetail: Option[String] = None
+    ): Either[QueryIssue, QueryOutcome] =
       val claims = if abstention.isEmpty then verification.claims else Vector.empty
       val ids = claims.flatMap(_.evidenceIds).distinct
       val rankingNotes = Option
@@ -502,14 +552,16 @@ final class QueryWorkflow(
             evidence.exists(_.truncated) || synthesized.exists(_.contextTruncated)
         )("Some evidence or proposed claims could not be included.")
       ).flatten
-      val abstentionNotice = abstention
-        .map {
-          case IdentityUnresolved      => "Researcher identity could not be resolved uniquely."
-          case ScopeUnavailable        => "The requested time window has no approved graph view."
-          case RequiredEvidenceMissing =>
-            "Available evidence does not support the requested analysis."
-          case SynthesisUnavailable => "A bounded structured answer could not be produced."
-        }
+      val abstentionNotice = abstentionDetail.orElse(
+        abstention
+          .map {
+            case IdentityUnresolved      => "Researcher identity could not be resolved uniquely."
+            case ScopeUnavailable        => "The requested time window has no approved graph view."
+            case RequiredEvidenceMissing =>
+              "Available evidence does not support the requested analysis."
+            case SynthesisUnavailable => "A bounded structured answer could not be produced."
+          }
+      )
       val uncertaintyNotes = if abstention.nonEmpty then abstentionNotice.toVector ++ rankingNotes
       else notes
       val uncertainty = Option.when(uncertaintyNotes.nonEmpty)(uncertaintyNotes.mkString(" "))

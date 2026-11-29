@@ -36,8 +36,8 @@ resource "aws_iam_role_policy" "pipeline_logs" {
 
 locals {
   pipeline_create_tag_conditions = {
-    StringEquals                = { for name, value in local.pipeline_labels : "aws:RequestTag/${name}" => value }
-    "ForAllValues:StringEquals" = { "aws:TagKeys" = keys(local.pipeline_labels) }
+    StringEquals                = { for name, value in local.pipeline_launch_labels : "aws:RequestTag/${name}" => value }
+    "ForAllValues:StringEquals" = { "aws:TagKeys" = keys(local.pipeline_launch_labels) }
   }
 }
 
@@ -49,7 +49,7 @@ resource "aws_iam_role_policy" "pipeline_emr" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         # The EMR authorization reference lists no resource type for RunJobFlow.
         Sid       = "CreateOnlyProjectClusters"
@@ -94,22 +94,68 @@ resource "aws_iam_role_policy" "pipeline_emr" {
           StringEquals = { "iam:AWSServiceName" = "elasticmapreduce.amazonaws.com" }
         }
       },
-      {
+      ], local.pipeline_spark_stage ? [] : [{
         Sid      = "ReadApprovedSampleMetadata"
         Effect   = "Allow"
         Action   = "s3:GetObject"
         Resource = "${aws_s3_bucket.lake["raw"].arn}/${var.bounded_pipeline.source_key}"
-      },
-      {
+        }], local.pipeline_four_stage ? [] : [{
         Sid      = "VerifyPipelineOutputExists"
         Effect   = "Allow"
         Action   = "s3:ListBucket"
-        Resource = aws_s3_bucket.lake["curated"].arn
+        Resource = aws_s3_bucket.lake[local.pipeline_spark_stage ? "graph" : "curated"].arn
         Condition = {
-          StringLike = { "s3:prefix" = "${local.emr_pipeline_work_prefix}/*/hadoop/" }
+          StringLike = { "s3:prefix" = "${local.emr_pipeline_work_prefix}/*/${local.pipeline_spark_stage ? "spark" : "hadoop"}/" }
         }
+        }], local.pipeline_four_stage ? [{
+        Sid      = "CheckCanonicalHadoopSeal"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${aws_s3_bucket.lake["curated"].arn}/${local.emr_pipeline_work_prefix}/*/hadoop/_PUBLICATION_SUCCESS"
+        }] : [], local.pipeline_spark_stage ? [{
+        Sid      = "CheckSparkPublicationSeal"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${local.emr_spark_proof_arn}/_SUCCESS"
+        }] : [], local.pipeline_four_stage || local.pipeline_spark_stage ? [{
+        Sid    = "ReadPinnedPipelineMetadata"
+        Effect = "Allow"
+        Action = "s3:GetObject"
+        Resource = [for asset in local.pipeline_verified_assets :
+          "${aws_s3_bucket.lake[asset.bucket].arn}/${asset.key}"
+        ]
+        }] : [], local.pipeline_runs_enabled ? [] : [{
+        Sid      = "DenyHistoricalWorkflowClusterStarts"
+        Effect   = "Deny"
+        Action   = "elasticmapreduce:RunJobFlow"
+        Resource = "*"
+      }], local.pipeline_runs_enabled && var.course_window_admission != null ? [
+      {
+        Sid       = "DenyExpiredWindowClusterStarts"
+        Effect    = "Deny"
+        Action    = "elasticmapreduce:RunJobFlow"
+        Resource  = "*"
+        Condition = { DateGreaterThanEquals = { "aws:CurrentTime" = var.course_window_admission.launch_by } }
       },
-    ]
+      {
+        Sid       = "DenyUnapprovedWindowClusterStarts"
+        Effect    = "Deny"
+        Action    = "elasticmapreduce:RunJobFlow"
+        Resource  = "*"
+        Condition = { StringNotEquals = { "aws:RequestTag/ScholarChainRun" = var.course_window_admission.run_id } }
+      }] : [], local.pipeline_runs_enabled && var.course_window_admission != null ? [
+      {
+        Sid      = "DescribeOnlyApprovedWindowExecution"
+        Effect   = "Allow"
+        Action   = "states:DescribeExecution"
+        Resource = "arn:aws:states:${var.region}:${var.aws_account_id}:execution:${local.pipeline_name}:${var.course_window_admission.run_id}"
+      },
+      {
+        Sid      = "ReadOnlyApprovedWindowVersion"
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = "arn:aws:ssm:${var.region}:${var.aws_account_id}:parameter${local.pipeline_window_version_parameter}"
+    }] : [])
   })
 }
 

@@ -28,6 +28,8 @@ trait MetricReader:
     */
   def read(selection: MetricSelection): Either[QueryIssue, MetricRows]
 
+  private[runtime] def sourceUri(scope: GraphScope, researcherId: String): Option[String] = None
+
 object MetricReader:
   val MaxCompleteRows = 1000
 
@@ -36,7 +38,8 @@ final case class MetricsResult(
     records: Vector[ResearcherMetrics],
     missingResearcherIds: Vector[String],
     missingRankingValues: Vector[String],
-    unscoredCount: Option[Long]
+    unscoredCount: Option[Long],
+    sourceUris: Map[String, String] = Map.empty
 ):
   def scope: GraphScope = selection.scope
 
@@ -51,7 +54,13 @@ final class CollaborationMetrics(reader: MetricReader):
     then Left(QueryIssue.Unsupported("ranking metric is unavailable on researcher metrics"))
     else if selection.rankingMetric.isEmpty && selection.researcherIds.isEmpty then
       Left(QueryIssue.InvalidRequest("a metric lookup needs researcher IDs or a ranking metric"))
-    else reader.read(selection).flatMap(rowSet => result(selection, rowSet))
+    else
+      reader.read(selection).flatMap(rowSet => result(selection, rowSet)).map { selected =>
+        val pointers = selected.records.flatMap { row =>
+          reader.sourceUri(selection.scope, row.researcherId).map(row.researcherId -> _)
+        }.toMap
+        selected.copy(sourceUris = pointers)
+      }
 
   private def result(
       selection: MetricSelection,

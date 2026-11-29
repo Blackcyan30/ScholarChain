@@ -2,7 +2,9 @@ locals {
   availability_zone_index = {
     for index, zone in sort(tolist(var.availability_zones)) : zone => index
   }
-  public_network_enabled = var.enable_private_egress || var.enable_public_ingress
+  # Keep the free public wiring when removing only NAT from a retained Hadoop setup.
+  public_network_enabled = var.enable_private_egress || var.enable_public_ingress || local.pipeline_four_stage
+  private_nat_enabled    = var.enable_private_egress && !var.course_retire_nat
   first_zone             = sort(tolist(var.availability_zones))[0]
   vpc_cidr               = "10.72.0.0/16"
 
@@ -89,14 +91,14 @@ resource "aws_route_table_association" "public" {
 }
 
 resource "aws_eip" "nat" {
-  count = var.enable_private_egress ? 1 : 0
+  count = local.private_nat_enabled ? 1 : 0
 
   domain = "vpc"
   tags   = { Name = "${local.name_prefix}-nat" }
 }
 
 resource "aws_nat_gateway" "private_egress" {
-  count = var.enable_private_egress ? 1 : 0
+  count = local.private_nat_enabled ? 1 : 0
 
   allocation_id = aws_eip.nat[0].id
   subnet_id     = aws_subnet.public[local.first_zone].id
@@ -113,7 +115,7 @@ resource "aws_route_table" "app" {
 }
 
 resource "aws_route" "app_egress" {
-  for_each = var.enable_private_egress ? local.availability_zone_index : {}
+  for_each = local.private_nat_enabled ? local.availability_zone_index : {}
 
   route_table_id         = aws_route_table.app[each.key].id
   destination_cidr_block = "0.0.0.0/0"

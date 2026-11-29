@@ -16,6 +16,14 @@ resource "aws_security_group" "worker" {
   vpc_id      = aws_vpc.course.id
 }
 
+resource "aws_security_group" "neptune_loader" {
+  count = local.neptune_loader_configured ? 1 : 0
+
+  name        = local.neptune_loader_name
+  description = "Private one-shot loader with scoped data-plane egress"
+  vpc_id      = aws_vpc.course.id
+}
+
 resource "aws_security_group" "neptune" {
   name        = "${local.name_prefix}-neptune"
   description = "Graph database in private data subnets"
@@ -47,10 +55,12 @@ resource "aws_security_group" "emr_service" {
 }
 
 locals {
-  graph_client_groups = {
+  graph_client_groups = merge({
     runtime = aws_security_group.runtime.id
     worker  = aws_security_group.worker.id
-  }
+    }, {
+    for group in aws_security_group.neptune_loader : "neptune_loader" => group.id
+  })
   emr_instance_groups = {
     primary = aws_security_group.emr_primary.id
     core    = aws_security_group.emr_core.id
@@ -138,7 +148,7 @@ resource "aws_vpc_security_group_egress_rule" "aws_gateway" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "private_https" {
-  for_each = var.enable_private_egress ? local.service_egress_groups : {}
+  for_each = local.private_nat_enabled ? local.service_egress_groups : {}
 
   security_group_id = each.value
   cidr_ipv4         = "0.0.0.0/0"

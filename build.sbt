@@ -48,6 +48,9 @@ ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-We
 ThisBuild / scalacOptions ++= Seq("-release", V.jvmRelease)
 ThisBuild / Compile / compile / javacOptions ++= Seq("--release", V.jvmRelease)
 
+// Run one test task at a time across modules to bound local memory use.
+Global / concurrentRestrictions += Tags.limit(Tags.Test, 1)
+
 // Paths ---------------------------------------------------------------------------
 
 val unitTestRoot = Def.setting((ThisBuild / baseDirectory).value / "tests" / "module-unit")
@@ -194,6 +197,10 @@ lazy val hadoop = module("hadoop", "hadoop")
 lazy val entityResolution = module("entityResolution", "entity-resolution")
   .dependsOn(core)
   .settings(packagingSettings(jarsDir))
+  .settings(
+    // The optional live adjudicator needs the SDK in its job jar.
+    libraryDependencies += "software.amazon.awssdk" % "bedrockruntime" % V.awsSdk
+  )
 
 // Spark compatibility: OPEN BLOCKING PROBLEM, not a mitigated risk. Scala 3 can consume
 // only Scala 2.13 artifacts (CrossVersion.for3Use2_13), and Scala 3 code needs the 2.13
@@ -246,10 +253,10 @@ lazy val sparkAnalytics = module("sparkAnalytics", "spark")
 lazy val storage = module("storage", "storage")
   .dependsOn(core)
   .settings(
-    // Storage owns the AWS adapters. The SDK's shaded JSON codec is internal to the SDK;
-    // application JSON continues to use uPickle.
-    libraryDependencies ++= Seq("s3", "neptunedata", "dynamodb", "s3vectors", "bedrockruntime")
-      .map { service =>
+    // Storage owns the AWS adapters, including SQS for the embedding work queue.
+    // The SDK's shaded JSON codec is internal; application JSON continues to use uPickle.
+    libraryDependencies ++=
+      Seq("s3", "neptunedata", "dynamodb", "s3vectors", "bedrockruntime", "sqs").map { service =>
         "software.amazon.awssdk" % service % V.awsSdk
       }
   )

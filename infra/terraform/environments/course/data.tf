@@ -30,15 +30,22 @@ locals {
     ]),
     var.additional_raw_staging_objects,
   )
-  data_deletion_protection = !(var.ephemeral && var.course_cleanup_enabled)
-  neptune_endpoint         = one(aws_neptune_cluster.graph[*].endpoint)
+  neptune_deletion_protection = !(var.course_unlock_neptune_deletion || var.course_window_neptune_deletion_waiver)
+  neptune_endpoint            = var.course_unlock_neptune_deletion ? null : one(aws_neptune_cluster.graph[*].endpoint)
+  neptune_final_snapshot = var.course_window_neptune_deletion_waiver && var.course_window_admission != null ? (
+    "${local.name_prefix}-graph-final-${substr(sha256(var.course_window_admission.run_id), 0, 12)}"
+  ) : "${local.name_prefix}-graph-final"
 
+  emr_spark_proof_arn = "${aws_s3_bucket.lake["graph"].arn}/${local.emr_pipeline_work_prefix}/*/spark/*"
   pipeline_immutable_objects = {
-    raw = ["${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*"]
+    raw     = ["${aws_s3_bucket.lake["raw"].arn}/bounded/dblp/*"]
+    curated = local.emr_hadoop_proof_arns
+    graph   = [local.emr_spark_proof_arn]
     artifact = [
       "${aws_s3_bucket.lake["artifact"].arn}/releases/*/jobs/*",
       "${aws_s3_bucket.lake["artifact"].arn}/releases/*/bootstrap/*",
     ]
+    report = ["${aws_s3_bucket.lake["report"].arn}/windows/*"]
   }
 }
 
@@ -155,7 +162,15 @@ resource "aws_s3_bucket_policy" "lake_tls" {
         Principal = "*"
         Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
         Resource  = arns
-    } if length(arns) > 0 && local.data_deletion_protection])
+        } if length(arns) > 0], [for prefix in [local.neptune_loader_csv_prefix] : {
+        # The loader resolves this prefix asynchronously. Freeze every key in it
+        # after the approved Spark publication already exists.
+        Sid       = "FreezeApprovedNeptuneCsv"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ReplicateObject", "s3:ReplicateDelete"]
+        Resource  = "${each.value.arn}/${prefix}*"
+    } if each.key == "graph" && prefix != null])
   })
 
   depends_on = [aws_s3_bucket_public_access_block.lake, aws_s3_bucket_versioning.lake]
@@ -247,7 +262,7 @@ resource "aws_dynamodb_table" "data" {
   billing_mode                = "PAY_PER_REQUEST"
   hash_key                    = "pk"
   range_key                   = "sk"
-  deletion_protection_enabled = local.data_deletion_protection
+  deletion_protection_enabled = true
 
   attribute {
     name = "pk"
@@ -348,7 +363,7 @@ resource "aws_neptune_cluster_parameter_group" "graph" {
 }
 
 resource "aws_neptune_cluster" "graph" {
-  count = var.enable_neptune ? 1 : 0
+  count = var.enable_neptune && !var.course_retire_neptune ? 1 : 0
 
   cluster_identifier                   = "${local.name_prefix}-graph"
   engine                               = "neptune"
@@ -361,10 +376,10 @@ resource "aws_neptune_cluster" "graph" {
   iam_roles                            = [aws_iam_role.neptune_bulk_read[0].arn]
   storage_encrypted                    = true
   backup_retention_period              = var.ephemeral ? 1 : 7
-  deletion_protection                  = local.data_deletion_protection
+  deletion_protection                  = local.neptune_deletion_protection
   copy_tags_to_snapshot                = true
   skip_final_snapshot                  = false
-  final_snapshot_identifier            = "${local.name_prefix}-graph-final"
+  final_snapshot_identifier            = local.neptune_final_snapshot
 
   serverless_v2_scaling_configuration {
     min_capacity = 1
@@ -375,7 +390,7 @@ resource "aws_neptune_cluster" "graph" {
 }
 
 resource "aws_neptune_cluster_instance" "graph" {
-  count = var.enable_neptune ? 1 : 0
+  count = var.enable_neptune && !var.course_retire_neptune ? 1 : 0
 
   identifier                = "${local.name_prefix}-graph-writer"
   cluster_identifier        = aws_neptune_cluster.graph[0].id

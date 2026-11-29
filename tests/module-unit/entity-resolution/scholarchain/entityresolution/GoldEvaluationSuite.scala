@@ -57,9 +57,13 @@ class GoldEvaluationSuite extends FunSuite:
     assert(GoldEvaluation.evaluate(labels :+ labels.head, predictions, Vector.empty).isLeft)
   }
 
-  test("a sensitivity sweep respects upper bounds and never enables parked author acceptance") {
+  test("a sensitivity sweep respects bounds and recorded researcher support") {
     val labels =
-      Vector(GoldLabel(pair(1, CandidateKind.Researcher), true), GoldLabel(pair(2), false))
+      Vector(
+        GoldLabel(pair(1, CandidateKind.Researcher), true),
+        GoldLabel(pair(2), false),
+        GoldLabel(pair(3, CandidateKind.Researcher), true)
+      )
     val predictions = Vector(
       EvaluationPrediction(
         pair(1, CandidateKind.Researcher),
@@ -72,6 +76,12 @@ class GoldEvaluationSuite extends FunSuite:
         Unresolved,
         PredictionPath.Probabilistic,
         Some(ScoreEvidence(0.15, 0.75, false))
+      ),
+      EvaluationPrediction(
+        pair(3, CandidateKind.Researcher),
+        Unresolved,
+        PredictionPath.Probabilistic,
+        Some(ScoreEvidence(0.85, 0.98, true))
       )
     )
     val view = GoldEvaluation
@@ -82,5 +92,6 @@ class GoldEvaluationSuite extends FunSuite:
       .head
       .byKind
     assertEquals(view(CandidateKind.Researcher).unresolved, 1)
+    assertEquals(view(CandidateKind.Researcher).truePositives, 1)
     assertEquals(view(CandidateKind.Work).unresolved, 1)
   }

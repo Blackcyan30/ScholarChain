@@ -1,0 +1,273 @@
+variable "runtime_neptune_loader" {
+  description = "Opt into one private load of a verified Spark graph view during its approved course window."
+  type = object({
+    tenant                   = string
+    publication_index_sha256 = string
+  })
+  default = null
+
+  validation {
+    condition = var.runtime_neptune_loader == null || try(
+      can(regex("^[A-Za-z0-9][A-Za-z0-9._@:-]{0,127}$", var.runtime_neptune_loader.tenant)) &&
+      can(regex("^[0-9a-f]{64}$", var.runtime_neptune_loader.publication_index_sha256)), false,
+    )
+    error_message = "Select one approved Spark view and supply its bare lowercase publication index SHA-256."
+  }
+}
+
+locals {
+  neptune_loader_configured = var.runtime_neptune_loader != null
+  neptune_loader_view       = try(var.runtime_graph_views[var.runtime_neptune_loader.tenant], null)
+  neptune_loader_export_key = try(local.runtime_spark_publication_prefixes[var.runtime_neptune_loader.tenant], null)
+  neptune_loader_csv_prefix = local.neptune_loader_export_key == null ? null : "${local.neptune_loader_export_key}/replay/neptune/"
+  neptune_loader_bucket     = aws_s3_bucket.lake["graph"]
+  neptune_loader_export_uri = local.neptune_loader_export_key == null ? null : "s3://${local.neptune_loader_bucket.bucket}/${local.neptune_loader_export_key}"
+  neptune_loader_name       = "${local.name_prefix}-neptune-loader"
+  neptune_loader_image      = var.runtime_image_digest == null ? null : "${aws_ecr_repository.runtime.repository_url}@${var.runtime_image_digest}"
+  neptune_loader_retiring   = var.course_retire_nat || var.course_retire_neptune || var.course_unlock_neptune_deletion
+  neptune_loader_private_window = (
+    var.environment == "course" && var.ephemeral && var.enable_neptune && var.enable_private_egress &&
+    var.course_window_retirement_enabled && var.course_window_neptune_deletion_waiver &&
+    !var.course_cleanup_enabled &&
+    var.runtime_image_digest != null && var.runtime_image_git_sha != null &&
+    var.runtime_neptune_connection != null && var.course_window_admission != null &&
+    local.neptune_loader_view != null
+  )
+  neptune_loader_window_matches = try(
+    local.neptune_loader_view.workflow_run_id == var.course_window_admission.run_id, false,
+  )
+  neptune_loader_writer_matches = try(
+    var.runtime_neptune_connection.endpoint == local.neptune_endpoint &&
+    var.runtime_neptune_connection.cluster_resource_id == one(aws_neptune_cluster.graph[*].cluster_resource_id),
+    false,
+  )
+  neptune_loader_launch_eligible = (
+    local.neptune_loader_configured && !local.neptune_loader_retiring &&
+    local.neptune_loader_private_window && local.neptune_loader_window_matches &&
+    local.neptune_loader_writer_matches
+  )
+  neptune_loader_window_deadline = try(var.course_window_admission.launch_by, null)
+  neptune_loader_window_valid = try(
+    timecmp(local.neptune_loader_window_deadline, plantimestamp()) > 0 &&
+    timecmp(local.neptune_loader_window_deadline, timeadd(plantimestamp(), "8h")) <= 0,
+    false,
+  )
+
+  # Retain the approved task and policies through retirement. Derive the pins from
+  # the verified inputs, so retiring the writer does not rewrite this definition.
+  neptune_loader_config = local.neptune_loader_private_window ? {
+    version              = 1
+    accountId            = var.aws_account_id
+    clusterResourceId    = var.runtime_neptune_connection.cluster_resource_id
+    writerEndpoint       = var.runtime_neptune_connection.endpoint
+    bulkRoleArn          = one(aws_iam_role.neptune_bulk_read[*].arn)
+    dynamoTables         = { for name, table in aws_dynamodb_table.data : name => table.name }
+    runId                = local.neptune_loader_view.run_id
+    exportUri            = local.neptune_loader_export_uri
+    publicationIndexHash = "sha256:${var.runtime_neptune_loader.publication_index_sha256}"
+    loadManifestsHash    = "sha256:${local.neptune_loader_view.manifest_sha256}"
+  } : null
+  neptune_loader_container = local.neptune_loader_config == null ? null : {
+    name                   = "neptune-loader"
+    command                = ["neptune-load"]
+    image                  = local.neptune_loader_image
+    essential              = true
+    user                   = "10001:10001"
+    readonlyRootFilesystem = true
+    environment = [
+      { name = "AWS_REGION", value = var.region },
+      { name = "SCHOLARCHAIN_NEPTUNE_LOAD_CONFIG", value = jsonencode(local.neptune_loader_config) },
+    ]
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        "awslogs-group"         = one(aws_cloudwatch_log_group.neptune_loader[*].name)
+        "awslogs-region"        = var.region
+        "awslogs-stream-prefix" = "loader"
+      }
+    }
+  }
+
+  neptune_loader_ledger_key = local.neptune_loader_config == null ? null : join(":", [
+    "neptune", var.aws_account_id, var.region, var.runtime_neptune_connection.cluster_resource_id,
+    sha256("${local.neptune_loader_bucket.bucket}/${local.neptune_loader_csv_prefix}"),
+  ])
+  neptune_loader_lease = {
+    DateLessThan = { "aws:CurrentTime" = local.neptune_loader_window_deadline }
+  }
+  neptune_loader_app_policy = local.neptune_loader_config == null ? null : {
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ListCsv"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = local.neptune_loader_bucket.arn
+        Condition = merge(local.neptune_loader_lease, {
+          StringEquals = { "s3:prefix" = local.neptune_loader_csv_prefix }
+        })
+      },
+      {
+        Sid    = "ReadSparkPublication"
+        Effect = "Allow"
+        Action = ["s3:GetObject"]
+        Resource = [for path in [
+          "_SUCCESS", "_publication-index.ndjson", "_load-manifests.ndjson",
+          "replay/neptune-files.ndjson", "replay/graph/part-*",
+          "replay/neptune/vertices-part-*.csv", "replay/neptune/edges-part-*.csv",
+        ] : "${local.neptune_loader_bucket.arn}/${local.neptune_loader_export_key}/${path}"]
+        Condition = local.neptune_loader_lease
+      },
+      {
+        Sid      = "RecordSubmission"
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+        Resource = aws_dynamodb_table.data["ArtifactRegistry"].arn
+        Condition = merge(local.neptune_loader_lease, {
+          "ForAllValues:StringEquals" = { "dynamodb:LeadingKeys" = [local.neptune_loader_ledger_key] }
+          Null                        = { "dynamodb:LeadingKeys" = "false" }
+        })
+      },
+      {
+        Sid       = "LoadGraph"
+        Effect    = "Allow"
+        Action    = ["neptune-db:StartLoaderJob", "neptune-db:GetLoaderJobStatus"]
+        Resource  = "arn:aws:neptune-db:${var.region}:${var.aws_account_id}:${var.runtime_neptune_connection.cluster_resource_id}/*"
+        Condition = local.neptune_loader_lease
+      },
+    ]
+  }
+  neptune_loader_execution_policy = local.neptune_loader_configured ? {
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "EcrLogin"
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = "*"
+      },
+      {
+        Sid    = "PullRuntimeImage"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+        ]
+        Resource = aws_ecr_repository.runtime.arn
+      },
+      {
+        Sid      = "WriteLoaderLogs"
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "${one(aws_cloudwatch_log_group.neptune_loader[*].arn)}:log-stream:loader/*"
+      },
+    ]
+  } : null
+}
+
+resource "aws_iam_role" "neptune_loader" {
+  count = local.neptune_loader_configured ? 1 : 0
+
+  name               = local.neptune_loader_name
+  assume_role_policy = local.runtime_trust
+}
+
+resource "aws_iam_role" "neptune_loader_execution" {
+  count = local.neptune_loader_configured ? 1 : 0
+
+  name               = "${local.neptune_loader_name}-execution"
+  assume_role_policy = local.runtime_trust
+}
+
+resource "aws_iam_role_policy" "neptune_loader" {
+  count = local.neptune_loader_configured ? 1 : 0
+
+  name   = "verify-and-load-pinned-publication"
+  role   = aws_iam_role.neptune_loader[0].name
+  policy = jsonencode(local.neptune_loader_app_policy)
+}
+
+resource "aws_iam_role_policy" "neptune_loader_execution" {
+  count = local.neptune_loader_configured ? 1 : 0
+
+  name   = "pull-image-and-send-loader-logs"
+  role   = aws_iam_role.neptune_loader_execution[0].name
+  policy = jsonencode(local.neptune_loader_execution_policy)
+}
+
+resource "aws_cloudwatch_log_group" "neptune_loader" {
+  count = local.neptune_loader_configured ? 1 : 0
+
+  name              = "/scholarchain/${var.environment}/ecs/neptune-loader"
+  retention_in_days = 7
+}
+
+resource "aws_ecs_task_definition" "neptune_loader" {
+  count = local.neptune_loader_configured ? 1 : 0
+
+  family                   = local.neptune_loader_name
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = "256"
+  memory                   = "512"
+  execution_role_arn       = aws_iam_role.neptune_loader_execution[0].arn
+  task_role_arn            = aws_iam_role.neptune_loader[0].arn
+  container_definitions    = jsonencode([local.neptune_loader_container])
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "ARM64"
+  }
+
+  depends_on = [
+    aws_iam_role_policy.neptune_loader,
+    aws_iam_role_policy.neptune_loader_execution,
+    aws_s3_bucket_policy.lake_tls["graph"],
+  ]
+
+  lifecycle {
+    precondition {
+      condition     = local.neptune_loader_private_window
+      error_message = "The Neptune loader requires a private course window, approved graph view, image and writer pin."
+    }
+    precondition {
+      condition     = local.neptune_loader_window_matches
+      error_message = "The Neptune loader window must match the approved Spark workflow run."
+    }
+    precondition {
+      condition     = local.neptune_loader_retiring || local.neptune_loader_writer_matches
+      error_message = "The Neptune loader writer and cluster pins must match the provisioned Neptune writer."
+    }
+    precondition {
+      condition     = local.neptune_loader_retiring || local.neptune_loader_window_valid
+      error_message = "The Neptune loader lease must end within the next eight hours."
+    }
+  }
+}
+
+output "neptune_loader_launch" {
+  description = "Exact task and private networking for a separately signed loader launch. Verify the lease again at execution."
+  value = local.neptune_loader_launch_eligible ? {
+    schemaVersion     = 1
+    accountId         = var.aws_account_id
+    region            = var.region
+    environment       = var.environment
+    launchBy          = local.neptune_loader_window_deadline
+    windowRunId       = var.course_window_admission.run_id
+    releaseRevision   = var.runtime_image_git_sha
+    image             = local.neptune_loader_image
+    clusterArn        = aws_ecs_cluster.runtime.arn
+    taskDefinitionArn = one(aws_ecs_task_definition.neptune_loader[*].arn)
+    taskRoleArn       = one(aws_iam_role.neptune_loader[*].arn)
+    executionRoleArn  = one(aws_iam_role.neptune_loader_execution[*].arn)
+    launchType        = "FARGATE"
+    taskCount         = 1
+    publication       = local.neptune_loader_config
+    networkConfiguration = {
+      awsvpcConfiguration = {
+        assignPublicIp = "DISABLED"
+        subnets        = sort(local.app_subnet_ids)
+        securityGroups = aws_security_group.neptune_loader[*].id
+      }
+    }
+  } : null
+}

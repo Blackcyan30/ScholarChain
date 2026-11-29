@@ -1,4 +1,4 @@
-# Local temporal collaboration export
+# Temporal collaboration export
 
 `scholarchain.spark.SparkExportMain` reads a completed Hadoop J09
 `graph-export-v2` directory, with optional version 1 MatchDecision files.
@@ -66,6 +66,62 @@ Writes take place below a sibling staging directory on a shared POSIX filesystem
 then publish by atomic rename.
 The local bucket name defines object addresses for offline replay.
 The command does not upload the exported files.
+
+## Bounded EMR workflow publication
+
+The workflow passes a completed J09 S3 directory and its pinned manifest checksum
+in `--j09-manifest-sha256`.
+It also passes `--input-inventory` with a concrete S3 object URI and
+`--input-inventory-sha256` with the approved checksum of that exact object.
+All input checksum arguments use 64 lowercase hexadecimal digits.
+The inventory is a schema version 1 JSON object with fields `schemaVersion`,
+`j09`, and `decisions`.
+Each `j09` entry has a relative `path` and `sha256` for the J09 `_SUCCESS`,
+`_run-manifest.json`, and every part file in a consumed partition.
+Each `decisions` entry has a concrete `uri` and `sha256`, and the URIs must match
+`--decisions` exactly.
+An empty `decisions` array is valid for a run without external decision files.
+
+The driver verifies and stages at most 256 files and 64 MiB of input bytes.
+The J09 manifest checksum must match both the inventory and the staged bytes.
+The staged file contents come from the same stream used for SHA-256 verification.
+Spark reads only the verified copies and retains compressed file extensions.
+The run manifest records the original decision URIs and hashes, the inventory URI
+and checksum, and the driver-observed Spark, Scala, JVM and Hadoop versions.
+Use `--output-root` with a cluster-shared `hdfs:///` directory for staging and
+`--publish-root` with `s3://<bucket>/pipeline-work/<workflow-run>/spark/` for output.
+The publication bucket must match `--bucket`.
+
+Executors produce the Parquet and replay files on HDFS.
+The driver streams each staged file to the workflow prefix and checks its SHA-256
+by reading the uploaded bytes back.
+This publication path is for a bounded workflow and performs one copy at a time.
+S3 publication requires the Hadoop S3A create-header and conditional-create capabilities.
+Every destination object is created conditionally.
+The driver reads semantic records one at a time to publish the referenced text objects.
+Vector shards and referenced texts carry the raw `sha256:` byte digest.
+The ordered source pointers from the manifest or semantic record use Base64 JSON in the
+`sources` metadata field when it fits within the S3 2 KiB user metadata limit.
+Larger arrays use `sources-sha256` and a create-only `<key>.sources.json` object in the
+same bucket, capped at 1 MiB of exact UTF-8 JSON bytes.
+The driver checks companion bytes and digest metadata, and verifies the primary has
+exactly its expected lineage representation before sealing and on reuse.
+Invalid provenance or a failed readback leaves the export without a success marker.
+The resulting base URI includes `run_id=<digest>/window=<start>-<end>/`.
+Every manifest and embedded artifact URI uses that physical S3 base.
+The driver writes `_publication-index.ndjson` after the data and export metadata.
+Each row contains only `path` and `sha256`, including rows for lineage companions.
+S3 verification streams the leading embedding entries in manifest and semantic-record
+order, with each required companion immediately before its primary object.
+The root `_SUCCESS` marker contains `sha256:<digest>` and a newline, and is written
+last, after the driver checks the uploaded publication index.
+Ignore `_SUCCESS` files inside individual Spark output partitions.
+
+Only one writer should publish to a workflow prefix at a time.
+A completed run is reusable after checking the root marker, inventory, object
+checksums, embedding metadata and run manifest.
+Incomplete output is never accepted or overwritten, and a retry uses a fresh
+workflow prefix.
 
 ## Graph and analytics
 
@@ -209,8 +265,24 @@ The nullable comparisons are `distinctCoauthorChange`, `averageCoauthorsChange`,
 The table is present when comparison years are supplied.
 The other output and replay tables describe the primary window.
 
+Every exported GraphNode carries the export manifest's `runId` in `properties.graphRunId`.
+The corresponding Neptune vertex column is `graphRunId:String(single)`.
+Typed records retain the provenance run in `provenance.runId`.
+The CSV retains it in `runId:String(single)`.
+For Topic and Institution vertices, both identify the upstream source run.
+
+The manifest parameter `exportFormatVersion=4` identifies this artifact format.
+The version enters the configuration digest and run ID for both publication paths.
+An unchanged `--code-version` therefore still gives the new format its own run prefix.
+Earlier sealed exports remain at their original run prefixes.
+
 - `replay/graph/part-*` contains versioned GraphNode, GraphEdge, CoauthorEdge and
   WorkRecord envelopes for constructing the bounded Track 2 GraphBatch.
+- `replay/runtime-metrics/part-*` holds version 1 ResearcherMetrics envelopes for
+  the primary publication window, with `researcher-graph-analytics-v1` provenance.
+  The publisher checks its row count against the researcher tables.
+  Each shard has an ordinary S3 load manifest and appears in the cloud index.
+  The `_counters.json` entry `runtime-metrics` records the total rows.
 - `replay/neptune/` holds typed vertex and edge CSV shards.
   The NEPTUNE manifest identifies this prefix and its record count excludes
   CSV headers and auxiliary support.
@@ -224,9 +296,11 @@ The other output and replay tables describe the primary window.
 - `replay/vector-jobs/part-*` holds version 1 SemanticDocument envelopes.
   Each S3_VECTORS manifest names one UTF-8 NDJSON shard and its byte hash and
   line count.
+  Each shard contains at most 1,024 rows and 8 MiB, counting its LF delimiters.
+  A single row beyond the byte limit fails the export before publication.
   The document's `textS3Uri` maps to a file under `texts/`.
 - `_load-manifests.ndjson` contains v1 LoadManifest envelopes.
-  Each ordinary S3 manifest binds one Parquet part or one graph replay shard
+  Each ordinary S3 manifest binds one Parquet part or one graph or metric replay shard
   to its exact file bytes.
 
 Replace the printed S3 base URI with the printed export path to locate any
@@ -268,7 +342,11 @@ The manifest binds every algorithm version, selected path pair, limit, partition
 publication window and selected decision artifact to the run ID.
 Spark persists reused canonical, topology, community and metric relations with
 `MEMORY_AND_DISK` storage and releases them after export.
-Replay NDJSON coalesces to at most the configured number of partitions.
+Graph, metric and DynamoDB replay NDJSON coalesce to at most the configured number of
+partitions.
+Vector jobs hash-partition and sort by document ID in Spark, then each partition
+streams numbered shards through Hadoop's output committer.
+The driver inspects one file descriptor per shard without collecting document rows.
 Base graph, metric and evidence Parquet outputs keep their computed RDD partitions
 under the run and window directory.
 Each pair's complete supporting work IDs and each paper's full team must fit

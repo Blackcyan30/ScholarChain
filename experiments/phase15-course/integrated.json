@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "state": "DRAFT",
+  "region": "us-east-2",
+  "experiment_id": "integrated",
+  "operation": "integrated_pipeline",
+  "estimated_cost_usd": "3.69",
+  "execution": {
+    "commit_sha": null,
+    "run_id": null,
+    "input_manifest_sha256": null,
+    "configuration_sha256": null,
+    "started_at_utc": null,
+    "ended_at_utc": null,
+    "account": null,
+    "deployed_revision": null,
+    "approved_cost_usd": null,
+    "approval_reference": null
+  },
+  "input_registry": {
+    "path": "datasets/dataset-manifest.yaml",
+    "sha256": "312e95960de8755b50a11f5c357c36f7bd6a6ee8598ecfeeaac0911f7d5189a7"
+  },
+  "dataset_requirements": {
+    "source_snapshot": "snapshot:dblp:2026-11-01",
+    "minimum_dblp_works": 100000,
+    "maximum_dblp_works": 100000,
+    "minimum_distinct_text_chunks": 10000,
+    "maximum_distinct_text_chunks": 10000,
+    "enrichment": [
+      "linked OpenAlex works and related entities",
+      "valid ORCID identifiers",
+      "Crossref DOI matches"
+    ]
+  },
+  "configuration": {
+    "pipeline_stages": [
+      "Hadoop",
+      "entity resolution",
+      "Spark",
+      "verified Neptune bulk-loader CSV load",
+      "bounded vector ingestion"
+    ],
+    "emr_release": "emr-spark-8.2.0",
+    "max_embedding_workers": 2,
+    "ephemeral_services": [
+      "Neptune",
+      "NAT",
+      "ECS",
+      "public ALB"
+    ]
+  },
+  "limits": {
+    "elapsed_seconds": 18000,
+    "emr_seconds": 14400,
+    "nat_seconds": 18000,
+    "priced_neptune_alb_seconds": 10800,
+    "embedding_seconds": 14400,
+    "preferred_instance_type": "m6g.xlarge",
+    "fallback_instance_type": "m5.xlarge",
+    "on_demand_primary_nodes": 1,
+    "on_demand_core_nodes": 1,
+    "simultaneous_clusters": 1,
+    "spot_task_nodes": 0,
+    "spot_task_node_hours": 0
+  },
+  "prerequisites": [
+    "approved ordered cloud subset with work count, bytes, versions and SHA-256",
+    "reviewed larger Hadoop producer and Spark J09 staging bounds",
+    "release-specific EMR instance orderability and measured storage and compute limits",
+    "sequential Hadoop and Spark, retaining all stage IDs and failed attempt receipts",
+    "reviewed deployed image and per-role limits",
+    "tested archive-before-retirement for the signed window",
+    "synchronized UTC timestamps and recorded metric sampling interval",
+    "exact linked enrichment input counts, bytes and immutable object inventories",
+    "large-corpus serving capacity or a separately scoped deployed query view",
+    "meaningful chunks and measured per-worker throughput within the priced window"
+  ],
+  "evidence": {
+    "raw_path_template": "experiments/phase15-course/raw/<run-id>/",
+    "grading_archive_receipt": null,
+    "required": {
+      "run.json": [
+        "release and deployed revision",
+        "run ID",
+        "region",
+        "dataset pins",
+        "resolved configuration and limits",
+        "UTC start and end",
+        "terminal outcome"
+      ],
+      "pipeline.json": [
+        "stage identifiers",
+        "per-source input and output counts",
+        "rejects",
+        "output digests",
+        "exact verified load object set"
+      ],
+      "vector-ingestion.json": [
+        "distinct accepted units",
+        "index counts",
+        "attempts",
+        "cost drivers"
+      ],
+      "query-evidence.json": [
+        "deployed query ID",
+        "evidence IDs",
+        "scope and provenance"
+      ],
+      "retirement.json": [
+        "before and after inventory",
+        "EMR and ECS termination receipts",
+        "NAT and Neptune removal",
+        "graded archive reference"
+      ],
+      "cost.json": [
+        "estimate",
+        "metered usage",
+        "observed charges when available",
+        "shared and retained allocation",
+        "outstanding resources"
+      ]
+    }
+  },
+  "results": null
+}

@@ -10,6 +10,17 @@ import scholarchain.core.validation.Validation
 enum MatchPath:
   case ExactId, DeterministicBibliographic, Probabilistic
 
+private[entityresolution] object ScoreSupport:
+  val ResearcherContext = "researcherIndependentContext"
+
+  def canAccept(kind: CandidateKind, features: Map[String, Double]): Boolean =
+    def positive(key: String): Boolean = features.get(key).exists(_ > 0)
+    kind match
+      case CandidateKind.Researcher => features.get(ResearcherContext).contains(1.0)
+      case CandidateKind.Work       =>
+        positive("titleSimilarity") && (positive("authorOrder") || positive("authorOverlap") ||
+          positive("citationOverlap"))
+
 final case class ResolutionRun(runId: String, decidedAt: Instant)
 
 final case class ResolutionResult(
@@ -159,6 +170,15 @@ final class ResolutionPolicy(val config: EntityResolutionConfig):
         Vector("unverified_exact_claim"),
         Vector("EXACT_EVIDENCE_UNAVAILABLE")
       )
+    else if identifiers.shared.nonEmpty && observed.values.contains(MatchFeatures.WrongAuthorSlot)
+    then
+      result(
+        ExactId,
+        Unresolved,
+        0.0,
+        Vector("ambiguous_author_identifier_slot"),
+        Vector("AUTHOR_IDENTIFIER_BOUND_TO_OTHER_SLOT")
+      )
     else if identifiers.shared.nonEmpty then
       result(
         ExactId,
@@ -177,6 +197,14 @@ final class ResolutionPolicy(val config: EntityResolutionConfig):
       )
     else
       val weights = if candidate.kind == CandidateKind.Work then WorkWeights else ResearcherWeights
+      val researcher = candidate.kind == CandidateKind.Researcher
+      val publication = Option.when(researcher)(MatchEvidence.publicationContext(left, right))
+      val supportedResearcher = publication.contains(MatchEvidence.PublicationContext.Distinct) &&
+        researcherContext(left, right, observed.values)
+      val support = Option.when(researcher)(
+        ScoreSupport.ResearcherContext -> (if supportedResearcher then 1.0 else 0.0)
+      )
+      val hasCorroboration = ScoreSupport.canAccept(candidate.kind, features ++ support)
       val evidenceScore = weights.map { (feature, weight) =>
         features.getOrElse(feature, 0.0) * weight
       }.sum
@@ -185,7 +213,7 @@ final class ResolutionPolicy(val config: EntityResolutionConfig):
       }.sum
       val score = math.min(evidenceScore, 1.0)
       val upper = math.min(evidenceScore + missingWeight, 1.0)
-      val scores = Vector("matchScore" -> score, "matchScoreUpperBound" -> upper)
+      val scores = Vector("matchScore" -> score, "matchScoreUpperBound" -> upper) ++ support
       val scoreRule = Vector("weighted_feature_score")
       if scoreOutcome(upper) == Rejected then
         result(
@@ -196,42 +224,55 @@ final class ResolutionPolicy(val config: EntityResolutionConfig):
           Vector("BELOW_REJECT_THRESHOLD"),
           scores = scores
         )
-      else if candidate.kind == CandidateKind.Researcher then
-        // P05-B3: copies of a publication can share author context without sharing a work ID.
-        val knownCopy = MatchEvidence.samePublication(left, right)
+      else if scoreOutcome(score) == Accepted && hasCorroboration then
+        result(
+          Probabilistic,
+          Accepted,
+          score,
+          scoreRule,
+          Vector("AT_OR_ABOVE_ACCEPT_THRESHOLD"),
+          scores = scores
+        )
+      else
+        val reason = publication match
+          case _ if features.contains(MatchFeatures.WrongAuthorSlot) =>
+            "AUTHOR_IDENTIFIER_BOUND_TO_OTHER_SLOT"
+          case Some(MatchEvidence.PublicationContext.Same)       => "SAME_PUBLICATION_CONTEXT"
+          case Some(MatchEvidence.PublicationContext.Unverified) => "PUBLICATION_CONTEXT_UNVERIFIED"
+          case _ if !hasCorroboration || scoreOutcome(score) != Unresolved =>
+            "INSUFFICIENT_EVIDENCE"
+          case _ => "BETWEEN_THRESHOLDS"
+        // Preserve the existing decision code for feature-only researcher consumers.
+        val reasons = Option
+          .when(researcher && !hasCorroboration)("RESEARCHER_ACCEPTANCE_PARKED")
+          .toVector :+ reason
         result(
           Probabilistic,
           Unresolved,
           score,
-          (scoreRule :+ "researcher_acceptance_parked") ++
-            Option.when(knownCopy)("same_publication_context"),
-          Vector("RESEARCHER_ACCEPTANCE_PARKED") ++
-            Option.when(knownCopy)("SAME_PUBLICATION_CONTEXT"),
-          scores = scores
+          scoreRule,
+          reasons,
+          hasCorroboration && inAdjudicationBand(score),
+          scores
         )
-      else
-        def positive(feature: String): Boolean = features.get(feature).exists(_ > 0)
-        val hasCorroboration = positive("titleSimilarity") && (positive("authorOrder") ||
-          positive("authorOverlap") || positive("citationOverlap"))
-        if scoreOutcome(score) == Accepted && hasCorroboration then
-          result(
-            Probabilistic,
-            Accepted,
-            score,
-            scoreRule,
-            Vector("AT_OR_ABOVE_ACCEPT_THRESHOLD"),
-            scores = scores
+
+  private def researcherContext(
+      left: MatchEvidence.Side,
+      right: MatchEvidence.Side,
+      features: Map[String, Double]
+  ): Boolean =
+    def positive(key: String): Boolean = features.get(key).exists(_ > 0)
+    def unambiguousSlot(side: MatchEvidence.Side): Boolean =
+      side.mention.exists(m =>
+        side.evidence.exists(
+          _.work.authors.forall(a =>
+            a.position == m.position || !MatchNormalization.compatibleName(a.rawName, m.rawName)
           )
-        else
-          val reason = if !hasCorroboration || scoreOutcome(score) != Unresolved then
-            "INSUFFICIENT_EVIDENCE"
-          else "BETWEEN_THRESHOLDS"
-          result(
-            Probabilistic,
-            Unresolved,
-            score,
-            scoreRule,
-            Vector(reason),
-            hasCorroboration && inAdjudicationBand(score),
-            scores
-          )
+        )
+      )
+    val boundAffiliation = left.mention.exists(_.institutionIds.nonEmpty) &&
+      right.mention.exists(_.institutionIds.nonEmpty) && positive("affiliationCompatibility")
+    !features.contains(MatchFeatures.WrongAuthorSlot) &&
+    features.get("initialsCompatible").contains(1.0) && positive("coauthorOverlap") &&
+    (positive("citationOverlap") || boundAffiliation) && unambiguousSlot(left) &&
+    unambiguousSlot(right)

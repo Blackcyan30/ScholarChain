@@ -77,7 +77,8 @@ private[vectors] object VectorMetadata:
     require(StableIds.isChunkId(documentId), "invalid document ID")
     require(string("documentType") == index.documentType.wire, "invalid document type")
     require(SemanticDocument.validEntity(index.documentType, entityId), "invalid entity ID")
-    require(StableIds.isRunId(string("runId")), "invalid run ID")
+    val runId = string("runId")
+    require(StableIds.isRunId(runId), "invalid run ID")
     require(SourceType.values.exists(_.wire == string("source")), "invalid source")
     require(hash.matches("sha256:[0-9a-f]{64}"), "invalid hash")
     val uri = java.net.URI.create(pointer)
@@ -101,10 +102,10 @@ private[vectors] object VectorMetadata:
         )
         val start = metadata("windowStartYear").num.toInt
         val end = metadata("windowEndYear").num.toInt
-        require(
-          key == VectorKey.deriveCurrent(documentId, hash, model, pointer, start, end),
-          "key mismatch"
-        )
+        val expected = if key.startsWith(VectorKey.RunScopedPrefix) then
+          VectorKey.deriveForRun(documentId, hash, model, pointer, start, end, runId)
+        else VectorKey.deriveCurrent(documentId, hash, model, pointer, start, end)
+        require(key == expected, "key mismatch")
       case _ => throw IllegalArgumentException("unsupported vector schema version")
     require(
       metadata.keys.filter(selectors).forall(k => selectorValid(k, string(k))),
@@ -128,6 +129,7 @@ private[vectors] object VectorMetadata:
       value match
         case ujson.Str(v) if name == "source"         => SourceType.values.exists(_.wire == v)
         case ujson.Str(v) if name == "documentType"   => v == index.documentType.wire
+        case ujson.Str(v) if name == "runId"          => StableIds.isRunId(v)
         case ujson.Str(v) if name == "embeddingModel" =>
           v.trim.nonEmpty && ExportHashFields.valid(v)
         case ujson.Str(v) if name == "vectorSchemaVersion" => v == "2"

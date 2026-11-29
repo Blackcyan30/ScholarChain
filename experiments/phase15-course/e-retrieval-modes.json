@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "state": "DRAFT",
+  "region": "us-east-2",
+  "experiment_id": "e-retrieval-modes",
+  "operation": "retrieval_modes",
+  "estimated_cost_usd": "0.30",
+  "execution": {
+    "commit_sha": null,
+    "run_id": null,
+    "input_manifest_sha256": null,
+    "configuration_sha256": null,
+    "started_at_utc": null,
+    "ended_at_utc": null,
+    "account": null,
+    "deployed_revision": null,
+    "approved_cost_usd": null,
+    "approval_reference": null
+  },
+  "input_registry": {
+    "path": "datasets/dataset-manifest.yaml",
+    "sha256": "312e95960de8755b50a11f5c357c36f7bd6a6ee8598ecfeeaac0911f7d5189a7"
+  },
+  "dataset_requirements": {
+    "benchmark": {
+      "path": "modules/rag/evaluation/collaboration-v1.json",
+      "sha256": "63ba864ea3cf97cdc2e923cb17e71d793af22410e0942db644bcd65730b20759"
+    },
+    "exact_case_count": 30,
+    "serving_views": [
+      "knownGraph",
+      "runtimeFixture",
+      "linkedSample"
+    ]
+  },
+  "configuration": {
+    "modes": [
+      "graph-only",
+      "vector-only",
+      "fused"
+    ],
+    "exact_case_mode_matrix": true,
+    "same_window_and_labels_per_case": true,
+    "unique_key_per_case_and_mode": true,
+    "optional_opensearch_is_outside_this_bound": true
+  },
+  "limits": {
+    "elapsed_seconds": 1800,
+    "max_post_requests": 90,
+    "max_evidence_get_requests": 900,
+    "total_window_runtime_tasks": 4
+  },
+  "prerequisites": [
+    "reviewed deployed image and per-role limits",
+    "tested archive-before-retirement for the signed window",
+    "synchronized UTC timestamps and recorded metric sampling interval",
+    "materialize each labeled view and pin its graph and vector lineage",
+    "match graph and vector runs, index schema, model version and case window per mode",
+    "preserve incomplete, unsupported and failed cases with explicit causes"
+  ],
+  "evidence": {
+    "raw_path_template": "experiments/phase15-course/raw/<run-id>/",
+    "grading_archive_receipt": null,
+    "required": {
+      "run.json": [
+        "release and deployed revision",
+        "run ID",
+        "region",
+        "dataset pins",
+        "resolved configuration and limits",
+        "UTC start and end",
+        "terminal outcome"
+      ],
+      "responses.jsonl": [
+        "case ID",
+        "mode",
+        "retrieval ranks",
+        "answer claims",
+        "abstention",
+        "latency",
+        "errors",
+        "unscorable reason"
+      ],
+      "evidence.jsonl": [
+        "case and mode",
+        "claim and evidence IDs",
+        "read status",
+        "source, window and run provenance"
+      ],
+      "cost.json": [
+        "estimate",
+        "metered usage",
+        "observed charges when available",
+        "shared and retained allocation",
+        "outstanding resources"
+      ]
+    },
+    "derived_metrics": [
+      "case coverage",
+      "Recall at K",
+      "judged precision",
+      "MRR",
+      "claim support",
+      "abstention quality",
+      "latency by mode"
+    ]
+  },
+  "results": null
+}

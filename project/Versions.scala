@@ -26,7 +26,7 @@ object Versions {
   // Runtime-supplied platform (Provided). Spark 3.5.x and Hadoop 3.4.x are the lines
   // EMR 7.x ships (Java 17). Re-check against the target EMR release notes before deploy.
   val hadoop = "3.4.1"
-  val spark = "3.5.9"
+  val spark = "4.1.3"
 
   // The only JSON library of the codebase.
   val upickle = "4.4.3"

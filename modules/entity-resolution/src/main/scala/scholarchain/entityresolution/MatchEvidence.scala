@@ -75,6 +75,9 @@ private[entityresolution] object MatchEvidence:
       comparable: Boolean
   )
 
+  enum PublicationContext:
+    case Same, Distinct, Unverified
+
   private val FamilyBySource = Map(
     SourceType.Crossref -> ExactIdType.Doi,
     SourceType.Arxiv -> ExactIdType.Arxiv,
@@ -166,15 +169,17 @@ private[entityresolution] object MatchEvidence:
         val ids = kind match
           case CandidateKind.Work       => publicationIds
           case CandidateKind.Researcher =>
-            val fields = mention.toVector.flatMap(a =>
-              Vector(
-                a.orcid.map(ExactIdType.Orcid.wire -> _),
-                a.openAlexAuthorId.map(ExactIdType.OpenAlexAuthor.wire -> _),
-                a.dblpPersonKey.map(ExactIdType.DblpPerson.wire -> _)
-              ).flatten
-            )
+            val fields =
+              mention.toVector.flatMap(authorIds).map((family, value) => family.wire -> value)
             groupedIds(fields)
         Right(Side(source, native, input, mention, ids, publicationIds))
+
+  def authorIds(mention: AuthorMention): Vector[(ExactIdType, String)] =
+    Vector(
+      mention.orcid.map(ExactIdType.Orcid -> _),
+      mention.openAlexAuthorId.map(ExactIdType.OpenAlexAuthor -> _),
+      mention.dblpPersonKey.map(ExactIdType.DblpPerson -> _)
+    ).flatten
 
   private def assertionId(key: ExactIdentifierKey): (String, String) =
     key.idType.wire -> key.idValue
@@ -182,11 +187,27 @@ private[entityresolution] object MatchEvidence:
   private def groupedIds(ids: Vector[(String, String)]): Map[String, Set[String]] =
     ids.groupMap(_._1)(_._2).view.mapValues(_.toSet).toMap
 
-  def samePublication(left: Side, right: Side): Boolean =
-    (left.source == right.source && left.sourceRecordId == right.sourceRecordId) ||
-      left.publicationIds.exists { (family, values) =>
-        right.publicationIds.get(family).exists(other => values.exists(other.contains))
-      }
+  def publicationContext(left: Side, right: Side): PublicationContext =
+    import PublicationContext.*
+    val sameSourceRecord =
+      left.source == right.source && left.sourceRecordId == right.sourceRecordId
+    val leftTitle =
+      left.evidence.map(e => MatchNormalization.title(e.work.title)).filter(_.nonEmpty)
+    val rightTitle =
+      right.evidence.map(e => MatchNormalization.title(e.work.title)).filter(_.nonEmpty)
+    val sharedId = left.publicationIds.exists { (family, values) =>
+      right.publicationIds.get(family).exists(other => values.exists(other.contains))
+    }
+    if sameSourceRecord || sharedId || (leftTitle.nonEmpty && leftTitle == rightTitle) then Same
+    else
+      val leftIds = left.publicationIds - RepositoryUrl
+      val rightIds = right.publicationIds - RepositoryUrl
+      val contradictory = (leftIds.valuesIterator ++ rightIds.valuesIterator).exists(_.size != 1)
+      val comparable = leftIds.keysIterator.exists(rightIds.contains)
+      // A second source record does not establish independent context. Require bound, different
+      // titles and disagreement in a single-valued, comparable publication identifier family.
+      if leftTitle.nonEmpty && rightTitle.nonEmpty && comparable && !contradictory then Distinct
+      else Unverified
 
   private def metadataId(identifier: SourceIdentifier): Option[(String, String)] =
     val family = identifier.kind.trim.toUpperCase(java.util.Locale.ROOT)

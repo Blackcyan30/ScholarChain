@@ -1,7 +1,14 @@
 package scholarchain.entityresolution
 
 import munit.FunSuite
-import scholarchain.core.model.{CandidateKind, ExactIdentifierKey, ExactIdType, MatchOutcome}
+import scholarchain.core.ids.StableIds
+import scholarchain.core.model.{
+  CandidateKind,
+  ExactIdentifierKey,
+  ExactIdType,
+  MatchOutcome,
+  WorkRecord
+}
 
 class AdjudicationSuite extends FunSuite:
   import BatchFixtures.*
@@ -54,6 +61,7 @@ class AdjudicationSuite extends FunSuite:
     val cache = AdjudicationCache.inMemory()
     val prompt = AdjudicationPrompt.bundled
     var calls = 0
+    var permitsChecked = 0
     val port: AdjudicationPort = (_, request) =>
       calls += 1
       val fields = ujson.read(request)("fields")
@@ -62,17 +70,26 @@ class AdjudicationSuite extends FunSuite:
         Set(first.title, second.title)
       )
       Right(reply(AdjudicationRequest.from(candidate, ambiguous, evidence), "abstain"))
-    val adjudicator = Adjudicator(prompt, "test-model", port, cache)
+    val adjudicator = Adjudicator(
+      prompt,
+      "test-model",
+      port,
+      cache,
+      () => {
+        permitsChecked += 1
+        permitsChecked == 1
+      }
+    )
     val disabledPolicy = ResolutionPolicy(policy.config.copy(llmBandMin = 0.80, llmBandMax = 0.80))
     val disabled = disabledPolicy.evaluate(candidate, run, evidence)
     assertEquals(adjudicator.resolve(disabledPolicy, candidate, run, evidence), disabled)
-    assertEquals(calls, 0)
+    assertEquals((permitsChecked, calls), (0, 0))
     val firstResult = adjudicator.resolve(policy, candidate, run, evidence).fold(fail(_), identity)
     assertEquals(firstResult.decision.decision, MatchOutcome.Unresolved)
     assertEquals(firstResult.decision.modelId, Some("test-model"))
     assertEquals(firstResult.decision.provenance.promptVersion, Some(prompt.version))
     assertEquals(adjudicator.resolve(policy, candidate, run, evidence), Right(firstResult))
-    assertEquals(calls, 1)
+    assertEquals((permitsChecked, calls), (1, 1))
   }
 
   test("every version and the model input independently distinguish cache entries") {
@@ -157,6 +174,80 @@ class AdjudicationSuite extends FunSuite:
       )
     }
     assert(adjudicator.resolve(policy, candidate, run, keys).isLeft)
+  }
+
+  test("a corroborated researcher in the unresolved band can abstain through the model port") {
+    def withPeer(w: WorkRecord): WorkRecord =
+      val peer = w.authors.head.copy(
+        mentionId = StableIds.mentionId(w.source, w.sourceRecordId, 1),
+        position = 1,
+        rawName = "Ada Wu",
+        normalizedName = "ada wu",
+        orcid = Some("0000-0002-1825-0097")
+      )
+      w.copy(authors = w.authors :+ peer)
+    val x = withPeer(first.copy(doi = Some("10.1234/study-a")))
+    val y = withPeer(second)
+    val candidate = pair(x, y, kind = CandidateKind.Researcher)
+    val citations = Some(Set(first.workId, second.workId))
+    val subjects =
+      Vector(SubjectEvidence(x, citations = citations), SubjectEvidence(y, citations = citations))
+    val band = ResolutionPolicy(policy.config.copy(acceptThreshold = 0.95, llmBandMax = 0.90))
+    def assertion(value: String): ExactWorkEvidence = ExactWorkEvidence
+      .fromKeys(Vector(ExactIdentifierKey(ExactIdType.Doi, value, y.workId, y.provenance)))
+      .fold(fail(_), identity)
+    val keys = assertion("10.1234/study-b")
+    val base = band.evaluate(candidate, run, subjects, keys).fold(fail(_), identity)
+    assert(base.adjudicationEligible)
+    var calls = 0
+    val model = "researcher-test-model"
+    val prompt = AdjudicationPrompt.bundled
+    val port: AdjudicationPort = (_, rendered) =>
+      calls += 1
+      val json = ujson.read(rendered)
+      assertEquals(json("kind").str, "RESEARCHER")
+      assertEquals(json("sourceId").str, candidate.leftId)
+      assertEquals(json("targetId").str, candidate.rightId)
+      assertEquals(json("fields")("leftName").str, "Aida Lee")
+      assertEquals(json("fields")("rightName").str, "Aida Lee")
+      val request = AdjudicationRequest.from(candidate, base, subjects)
+      val response = reply(request, "abstain")
+      Right(if calls == 3 then response.replace(candidate.rightId, "mention:invented")
+      else response)
+    val adjudicator = Adjudicator(prompt, model, port, AdjudicationCache.inMemory())
+    val result = adjudicator.resolve(band, candidate, run, subjects, keys).fold(fail(_), identity)
+    assertEquals(calls, 1)
+    assertEquals(result.decision.decision, MatchOutcome.Unresolved)
+    assert(result.decision.reasonCodes.contains("ADJUDICATION_INSUFFICIENT_EVIDENCE"))
+    assertEquals(result.decision.modelId, Some(model))
+    assertEquals(result.decision.provenance.promptVersion, Some(prompt.version))
+    assertEquals(adjudicator.resolve(band, candidate, run, subjects.reverse, keys), Right(result))
+    assertEquals(calls, 1)
+
+    val changed = assertion("10.1234/study-c")
+    assertEquals(adjudicator.resolve(band, candidate, run, subjects, changed), Right(result))
+    assertEquals(calls, 2)
+    val malformed = adjudicator
+      .resolve(band, candidate, run, subjects, assertion("10.1234/study-d"))
+      .fold(fail(_), identity)
+    assertEquals(malformed.decision.decision, MatchOutcome.Unresolved)
+    assertEquals(malformed.decision.modelId, None)
+    assert(malformed.decision.reasonCodes.contains("INVALID_ADJUDICATION_REPLY"))
+
+    val conflict =
+      subjects.zip(Vector("0000-0002-1825-0097", "0000-0002-0564-5719")).map { (subject, id) =>
+        subject.copy(work =
+          subject.work.copy(authors =
+            subject.work.authors.updated(
+              0,
+              subject.work.authors.head.copy(orcid = Some(id))
+            )
+          )
+        )
+      }
+    val guarded = adjudicator.resolve(band, candidate, run, conflict, keys).fold(fail(_), identity)
+    assertEquals(guarded.decision.decision, MatchOutcome.Conflict)
+    assertEquals(calls, 3)
   }
 
   test("invalid model output preserves uncertainty and is never cached") {

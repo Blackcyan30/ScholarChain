@@ -5,12 +5,13 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.util.HexFormat
 
-import org.apache.hadoop.fs.{FileSystem, Path}
-import org.apache.hadoop.io.Text
+import org.apache.hadoop.fs.{FSDataOutputStream, FileSystem, Path}
+import org.apache.hadoop.io.{NullWritable, Text}
 import org.apache.hadoop.mapreduce.{RecordWriter, TaskAttemptContext}
 import org.apache.hadoop.mapreduce.lib.output.FileOutputFormat
 import org.apache.parquet.hadoop.ParquetFileReader
 import org.apache.parquet.hadoop.util.HadoopInputFile
+import org.apache.spark.HashPartitioner
 import org.apache.spark.rdd.RDD
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.util.SerializableConfiguration
@@ -33,9 +34,45 @@ final class ExportTextOutputFormat extends FileOutputFormat[Text, Text]:
 
       override def close(context: TaskAttemptContext): Unit = ()
 
+/** Commit the numbered NDJSON chunks with their parent Hadoop task attempt. */
+final class BoundedVectorShardOutputFormat extends FileOutputFormat[NullWritable, Text]:
+  override def getRecordWriter(context: TaskAttemptContext): RecordWriter[NullWritable, Text] =
+    val part = getDefaultWorkFile(context, "")
+    val fs = part.getFileSystem(context.getConfiguration)
+    new RecordWriter[NullWritable, Text]:
+      private val maxRows = 1024
+      private val maxBytes = 8L * 1024 * 1024
+      private var nextChunk = 0L
+      private var rows = 0
+      private var bytes = 0L
+      private var stream = Option.empty[FSDataOutputStream]
+
+      private def closeChunk(): Unit =
+        val current = stream
+        stream = None
+        current.foreach(_.close())
+
+      override def write(key: NullWritable, line: Text): Unit =
+        val lineBytes = line.getLength.toLong + 1L
+        require(lineBytes <= maxBytes, s"single vector job exceeds $maxBytes UTF-8 bytes")
+        if stream.isEmpty || rows == maxRows || bytes + lineBytes > maxBytes then
+          closeChunk()
+          stream = Some(fs.create(part.suffix(f"-$nextChunk%08d"), false))
+          nextChunk += 1L
+          rows = 0
+          bytes = 0L
+        val output = stream.get
+        output.write(line.getBytes, 0, line.getLength)
+        output.write('\n')
+        rows += 1
+        bytes += lineBytes
+
+      override def close(context: TaskAttemptContext): Unit = closeChunk()
+
 private[spark] object LoadArtifacts extends Serializable:
   import SparkRecords.{checked, provenance}
 
+  val RuntimeMetricsDirectory = "replay/runtime-metrics"
   private val diagnosticGraph = "replay/graph"
   private val vectorJobs = "replay/vector-jobs"
   private val dynamo = "replay/dynamodb"
@@ -44,7 +81,7 @@ private[spark] object LoadArtifacts extends Serializable:
 
   private val provenanceFields =
     Vector("policyVersion", "promptVersion", "runId", "snapshotId", "sourceRecordIds", "sourceType")
-  private val vertexProperties = Vector("identityStatus", "year")
+  private val vertexProperties = Vector("identityStatus", "year", GraphRecords.GraphRunIdProperty)
   private val edgeProperties = Vector(
     "coauthorEdgeId",
     "firstCollaborationYear",
@@ -129,6 +166,7 @@ private[spark] object LoadArtifacts extends Serializable:
       canonical: CanonicalGraph,
       temporal: TemporalGraph,
       graph: GraphRecords,
+      researcherMetrics: RDD[ResearcherMetrics],
       evidence: InitialEvidence,
       tables: Vector[String],
       partitions: Int,
@@ -150,7 +188,18 @@ private[spark] object LoadArtifacts extends Serializable:
       ),
       diagnosticGraph
     )
-    save(evidence.documents.map(row => Wire.write(row.document)), vectorJobs)
+    save(researcherMetrics.map(Wire.write(_)), RuntimeMetricsDirectory)
+    evidence.documents
+      .map(row => row.document.documentId -> row.document)
+      .repartitionAndSortWithinPartitions(new HashPartitioner(partitions))
+      .values
+      .map(doc => NullWritable.get() -> new Text(Wire.write(doc)))
+      .saveAsNewAPIHadoopFile(
+        new Path(root, vectorJobs).toString,
+        classOf[NullWritable],
+        classOf[Text],
+        classOf[BoundedVectorShardOutputFormat]
+      )
     save(
       sc.union(
         Seq(
@@ -185,7 +234,8 @@ private[spark] object LoadArtifacts extends Serializable:
         Artifact(destination, s"$directory/${f.getName}", format)
       )
     val data = tables.flatMap(t => files("S3", t, "parquet")) ++
-      files("S3", diagnosticGraph, "ndjson") ++ files("S3_VECTORS", vectorJobs, "ndjson") ++
+      files("S3", diagnosticGraph, "ndjson") ++ files("S3", RuntimeMetricsDirectory, "ndjson") ++
+      files("S3_VECTORS", vectorJobs, "ndjson") ++
       files("DYNAMODB", dynamo, "ndjson")
     val csv = fs
       .listStatus(new Path(root, neptune))
@@ -197,7 +247,7 @@ private[spark] object LoadArtifacts extends Serializable:
       .sorted
       .map(n => Artifact("NEPTUNE", s"$neptune/$n", "csv"))
     val verification = new SerializableConfiguration(sc.hadoopConfiguration)
-    // Collect only filesystem descriptors bounded by the configured partition count and table list.
+    // Only filesystem descriptors go to the driver, one per emitted artifact.
     val verified = sc
       .parallelize(data ++ csv, partitions)
       .map(inspect(root, _, verification))

@@ -21,19 +21,12 @@ private[services] final class DependencyCircuit(failureThreshold: Int, resetMs: 
     retryAt.exists(clock.instant().isBefore)
   }
 
-  def protect[A](operation: => Option[Either[ApiError, A]]): Either[ApiError, A] =
-    acquire().flatMap { permit =>
-      operation match
-        case Some(result) =>
-          val failed = result match
-            case Left(ApiError.Timeout | ApiError.DownstreamFailure | ApiError.Unavailable) => true
-            case _                                                                          => false
-          complete(permit, failed)
-          result
-        case None =>
-          abandon(permit)
-          Left(ApiError.Timeout)
-    }
+  def settle[A](permit: Long, outcome: Option[Either[ApiError, A]]): Unit =
+    outcome match
+      case Some(Left(ApiError.Timeout | ApiError.DownstreamFailure | ApiError.Unavailable)) =>
+        complete(permit, failed = true)
+      case Some(_) => complete(permit, failed = false)
+      case None    => abandon(permit)
 
   private def abandon(permit: Long): Unit = synchronized {
     if permit == generation then probing = false

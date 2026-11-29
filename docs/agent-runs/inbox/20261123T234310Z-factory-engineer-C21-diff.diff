@@ -1,0 +1,107 @@
+diff --git a/docs/agent-runs/README.md b/docs/agent-runs/README.md
+index 92c5df1..df4b70d 100644
+--- a/docs/agent-runs/README.md
++++ b/docs/agent-runs/README.md
+@@ -48,7 +48,7 @@ The orchestrator never writes or re-types a report.
+ | `status-history.md` | documentation-engineer | content pruned from `STATUS.md` |
+ | `phase-report.md` | documentation-engineer | index of every report, with its file |
+ | `handoff.md` | orchestrator | only when a cut-off left no time for `/handoff` |
+-| `gate-packet.md` | documentation-engineer | two-track gate: reports, parked, decisions |
++| `gate-packet.md` | documentation-engineer | internal two-track gate record, below |
+ | `human-gate.md` | human only | the decision (format below) |
+ | `commit.txt` | human | the accepted commit hash |
+ 
+@@ -90,6 +90,74 @@ with its agent, STATUS and file link.
+ Reports are linked, never re-typed; the orchestrator gives the human this path and a
+ short summary.
+ 
++## gate-packet.md
++
++The packet remains the internal two-track evidence record.
++Start with numbered decisions, one per line, then the exact human commands and what
++the orchestrator starts next.
++Put the reviewed scope, verified report links, open and parked items, and supporting
++details below that list.
++The orchestrator delivers the C21 brief in chat alongside the gate.
++The human can act from the chat without opening the packet.
++
++### C21 human brief
++
++Use [the recorded human decision](human-decisions-2026-11-23.md#c21-human-decision)
++at every gate, when nothing unparked remains, before a cut-off, and whenever the
++human asks for progress or what to do.
++Keep the chat complete, with short plain sentences and supporting citations.
++
++Sweep the live files first:
++
++- Cover the current phase or phases of the active track by default.
++  Cover every phase and both tracks for a whole-project request.
++  Otherwise read the other track only where its open items block or change your work.
++- Read the active phases' parked items, reports, `deferred.md` and gate packets.
++  Search earlier reports for actual actions or risks in `MANUAL ACTION REQUIRED` and
++  `RISKS` relevant to the active phase, its modules or its later AWS run.
++  Open only the matching carry-forward material.
++- Compare the active scope to the spec and rubric.
++  Flag missing graded evidence, runtime or version mismatches, output that never
++  reaches S3, and missing production wiring.
++  Check `git status` and quantify uncommitted work that could be lost.
++- Mark material items open or resolved, citing the evidence for each resolution.
++  Cover all open risks to marks, the deadline, money or finished work.
++  Leave nits out or give them one parked line without starting new work on them.
++
++Write the brief in this order:
++
++1. **What you need to do.** Number every human action and point to its section.
++2. **Bottom line.** Give full `main` and track SHAs, fast-forward status, committed
++   and uncommitted work, hours to the submission deadline in CST, phases done and
++   left, whether the work is on track, and time lost awaiting human action.
++3. **Problem and decision sections.** Rank by risk to marks or the deadline.
++   Use `## N. <plain title> · <ID> · <Decide | Approve | Run | FYI>`.
++   Explain each ID and technical term in plain language.
++   State what is wrong, with concrete facts, evidence and unproven inferences.
++   Explain the rubric or spec impact, deadlines, money, lost work and dependencies.
++   Give the simplest and cheapest correct options checked and their tradeoffs.
++   For AWS choices, verify current managed offerings and releases in AWS docs.
++   Include the recommendation, steps after approval, related gaps and a ready reply
++   line for the exact human action needed.
++4. **Commands for me, in order.** Give folder, branch, exact commands with full
++   SHAs, expected output, and what to do if the result differs.
++5. **What you do next without me, in order.** List the authorized next work.
++6. **Parked and not needing me now.** Give one plain line per item.
++7. **Not checked.** List what could not be verified.
++8. **One reply.** Give a single copyable block of the recommended decisions.
++
++Before sending, give the draft and its sweep sources to a fresh typed, read-only
++code-reviewer.
++Ask what is missing, understated or weak enough to cost marks, time, money or work.
++Revise the brief to address the findings.
++
++Save the exact same brief as a new copy under
++`~/obsidian_notes/Prompts/ScholarChain/ScholarChain - Brief YYYY-MM-DD HHMM.md`
++using CST time, one sentence per line, at most 90 characters per line and no em dashes.
++Never overwrite a prior brief.
++If the write is denied, report it in chat and follow the existing denial rule.
++The chat message is the human brief and the saved file is its copy.
++
+ ## human-gate.md
+ 
+ Written only by the human; a deny rule blocks every agent tool from writing it.
+diff --git a/docs/agents.md b/docs/agents.md
+index 58a94b1..801d7a5 100644
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -550,6 +550,14 @@ Two-track amendment (human decision of 2026-11-22, in force on ratification):
+ - Must escalate: routing ambiguity, matrix gaps, a second BLOCKED-ON on one stage, any
+   loop at round 3, to the human with the reports; in two-track mode at round 5, and
+   every escalation is parked and goes to the gate packet instead of a mid-run question.
++- Must deliver the [C21 human brief](agent-runs/README.md#c21-human-brief) in chat at
++  every gate, when nothing unparked remains, before a cut-off, and when the human asks
++  for progress or what to do.
++  Re-read the recorded decision on resume or compaction, sweep the current evidence
++  from files, and have a fresh typed, read-only code-reviewer challenge the draft
++  against those sources before sending it.
++  Address any material findings and save the same brief as a new Obsidian copy.
++  The phase evidence and human approval gates still follow their existing procedures.
+ - Enforced by (Claude Code): hook guard-ownership (main session limited to its
+   territory; git commit rules of the two-track amendment); deny on `human-gate.md`;
+   pre-commit gate; reviewer.

@@ -1,7 +1,7 @@
 package scholarchain.storage.embeddings
 
 import munit.FunSuite
-import scholarchain.core.ids.IdHash
+import scholarchain.core.ids.{IdHash, StableIds}
 import scholarchain.core.model.{LoadManifest, SemanticDocument}
 import scholarchain.core.wire.Wire
 import scholarchain.storage.dynamodb.*
@@ -67,7 +67,7 @@ class EmbeddingBatchSuite extends FunSuite:
     var receiptWrites = 0
     def get(key: TableKey): Option[StoredItem] = synchronized {
       require(!Thread.currentThread().isInterrupted, "interrupted DynamoDB call")
-      if key.sort == "embedding-work-v1" then
+      if key.sort == "embedding-work-v2" then
         workReads += 1
         if workReads == 2 && abortSecondWorkRead.nonEmpty then
           abortSecondWorkRead.get.countDown()
@@ -97,10 +97,10 @@ class EmbeddingBatchSuite extends FunSuite:
     }
     def putIfRevision(item: StoredItem, expected: Long): Boolean = synchronized {
       require(!Thread.currentThread().isInterrupted, "interrupted DynamoDB call")
-      if failFinish && item.key.sort == "embedding-work-v1" then
+      if failFinish && item.key.sort == "embedding-work-v2" then
         failFinish = false
         throw IllegalStateException("interrupted finishing work")
-      if replayFinish && item.key.sort == "embedding-work-v1" then
+      if replayFinish && item.key.sort == "embedding-work-v2" then
         replayFinish = false
         rows += item.key -> item
         false
@@ -132,7 +132,13 @@ class EmbeddingBatchSuite extends FunSuite:
         topK: Int,
         filters: Map[String, ujson.Value]
     ): VectorQueryResult =
-      VectorQueryResult(Vector.empty, Vector.empty)
+      val current = submitted.flatten.map(vector => vector.key -> vector).toMap.values
+      val matches = current.iterator
+        .filter(v => filters.forall((field, value) => v.metadata.get(field).contains(value)))
+        .map(v => VectorMatch(v.key, Some(0.1f), v.metadata))
+        .take(topK)
+        .toVector
+      VectorQueryResult(matches, Vector.empty)
 
   private class FakeEmbedder extends Embedder:
     var calls = 0
@@ -723,7 +729,7 @@ class EmbeddingBatchSuite extends FunSuite:
     assertEquals(batch.run(manifest).head.status, JobStatus.Failed)
     val identity = batch.workIdentity(document, model.version)
     assertEquals(ledger.read(TableKey.artifact(identity, "embedding")), None)
-    assertEquals(ledger.read(TableKey.artifact(identity, "embedding-work-v1")), None)
+    assertEquals(ledger.read(TableKey.artifact(identity, "embedding-work-v2")), None)
     assertEquals(model.calls, 0)
     assertEquals(port.calls, 0)
     model.version = "model-v1"
@@ -842,7 +848,7 @@ class EmbeddingBatchSuite extends FunSuite:
     )
     assertEquals(batch.run(bad).head.status, JobStatus.Failed)
     val logical = batch.workIdentity(document, modelVersion)
-    assertEquals(ledger.read(TableKey.artifact(logical, "embedding-work-v1")), None)
+    assertEquals(ledger.read(TableKey.artifact(logical, "embedding-work-v2")), None)
     assertEquals(model.calls, 0)
     assertEquals(port.calls, 0)
     val corrected = EmbeddingManifest(
@@ -857,7 +863,7 @@ class EmbeddingBatchSuite extends FunSuite:
     val bad = EmbeddingManifest(document.provenance.runId, Vector(EmbeddingJob(document, null)))
     assertEquals(batch.run(bad).head.status, JobStatus.Failed)
     val logical = batch.workIdentity(document, modelVersion)
-    assertEquals(ledger.read(TableKey.artifact(logical, "embedding-work-v1")), None)
+    assertEquals(ledger.read(TableKey.artifact(logical, "embedding-work-v2")), None)
     assertEquals(ledger.read(TableKey.artifact(logical, "embedding")), None)
     assertEquals(port.calls, 0)
     assertEquals(model.calls, 0)
@@ -970,3 +976,220 @@ class EmbeddingBatchSuite extends FunSuite:
     assertEquals(port.calls, 0)
     assertEquals(batch.runLoadManifest(manifest, 4096).head.status, JobStatus.Published)
   }
+
+  private def manifestWithRows(
+      objects: MemoryObjects,
+      values: Vector[String],
+      runId: String = document.provenance.runId
+  ): LoadManifest =
+    val base = Wire
+      .readValidated[LoadManifest](
+        java.nio.file.Files.readString(
+          java.nio.file.Path.of("tests/module-unit/core/resources/export-v1/LoadManifest.v1.json")
+        )
+      )
+      .toOption
+      .get
+    val bytes = values
+      .mkString("", "\n", "\n")
+      .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+      .toVector
+    val hash = StoredObject.contentHash(bytes)
+    val key = s"manifests/${runId.replace(':', '-')}/shard"
+    objects.rows += ("example" -> key) -> StoredObject(
+      bytes,
+      hash,
+      base.sourcePointers
+    )
+    base.copy(
+      runId = runId,
+      destination = "S3_VECTORS",
+      artifactUri = s"s3://example/$key",
+      contentHash = hash,
+      recordCount = values.size,
+      provenance = base.provenance.copy(runId = runId)
+    )
+
+  private val shard = Vector.tabulate(5) { offset =>
+    Wire.write(document.copy(windowStartYear = document.windowStartYear + offset))
+  }
+
+  test("a worker renews between batches and resumes the verified shard after a lost lease") {
+    val (batch, objects, _, vectors, model) = setup()
+    val manifest = manifestWithRows(objects, shard)
+    var before = Vector.empty[Int]
+    def renew(): Unit =
+      before :+= model.calls
+      if before.size == 2 then throw IllegalStateException("SQS lease renewal failed")
+
+    intercept[IllegalStateException] {
+      batch.runLoadManifestBatched(manifest, 16384, 10, () => renew())
+    }
+    assertEquals(before, Vector(0, 4))
+    assertEquals(model.calls, 4)
+    val result = batch.runLoadManifestBatched(manifest, 16384, 10, () => before :+= model.calls)
+    assertEquals(result.map(_.status), Vector.fill(4)(JobStatus.Skipped) :+ JobStatus.Published)
+    assertEquals(before, Vector(0, 4, 4, 4))
+    assertEquals(model.calls, 5)
+    assertEquals(vectors.submitted.map(_.size), Vector(2, 2, 1))
+  }
+
+  test("a later malformed row or duplicate logical job rejects the whole shard before work") {
+    val (batch, objects, _, vectors, model) = setup()
+    def before(): Unit = fail("must validate every row before renewing or processing")
+    val duplicate = document.copy(
+      sourceVersion = "another-source-v1",
+      documentId = SemanticDocument.stableId(
+        document.entityId,
+        "another-source-v1",
+        document.documentType,
+        document.ordinal,
+        document.textHash
+      )
+    )
+    val sources = Vector(shard.take(4) :+ Wire.write(duplicate), shard.take(4) :+ "not NDJSON")
+    sources.foreach { rows =>
+      val manifest = manifestWithRows(objects, rows)
+      intercept[IllegalArgumentException](
+        batch.runLoadManifestBatched(manifest, 16384, 10, () => before())
+      )
+    }
+    val manifest = manifestWithRows(objects, shard)
+    intercept[IllegalArgumentException](
+      batch.runLoadManifestBatched(manifest, 16384, 4, () => before())
+    )
+    assertEquals(model.calls, 0)
+    assertEquals(vectors.calls, 0)
+  }
+
+  private val secondRun = StableIds.runId(
+    "spark-export",
+    "sample-v1",
+    1,
+    IdHash.textHash("config"),
+    2,
+    Vector("snapshot:dblp:course"),
+    Vector(document.provenance.runId),
+    Map.empty
+  )
+
+  for sharedPointer <- Vector(false, true) do
+    test(s"shared semantic document stays searchable and idempotent in each run ($sharedPointer)") {
+      val (batch, objects, _, port, model) = setup(filters = Set("runId"))
+      val other = document.copy(
+        textS3Uri =
+          if sharedPointer then document.textS3Uri else "s3://example/profiles/second-run",
+        sourcePointers =
+          if sharedPointer then document.sourcePointers else Vector("s3://example/inputs/2"),
+        provenance = document.provenance.copy(runId = secondRun)
+      )
+      if !sharedPointer then
+        val previous = objects.rows("example" -> "profiles/1")
+        objects.rows += ("example" -> "profiles/second-run") -> previous.copy(
+          sourceReferences = other.sourcePointers
+        )
+      val store = VectorStore(port, "vectors", VectorPolicy(2, 4096, 2, 1, 10, 8192, Set("runId")))
+      val manifests = Vector(document, other).map { item =>
+        manifestWithRows(objects, Vector(Wire.write(item)), item.provenance.runId)
+      }
+      val results = manifests.map(batch.runLoadManifestBatched(_, 16384, 10, () => ()).head)
+      val hits = Vector(document, other).map { item =>
+        store
+          .query(
+            VectorIndex.Researcher,
+            Vector(1f, 0f),
+            3,
+            Map("runId" -> ujson.Str(item.provenance.runId))
+          )
+          .matches
+      }
+      assertEquals(hits.map(_.size), Vector(1, 1), clues(sharedPointer))
+      assertEquals(results.map(_.status), Vector(JobStatus.Published, JobStatus.Published))
+      assertNotEquals(results(0).key, results(1).key)
+      assertEquals(hits.map(_.head.key), results.flatMap(_.key))
+      assertEquals(
+        hits.map(_.head.metadata("sourcePointersHash").str),
+        Vector(document, other).map(item =>
+          VectorProvenance.sourcePointersHash(item.sourcePointers)
+        )
+      )
+      val replay = manifests.map(batch.runLoadManifestBatched(_, 16384, 10, () => ()).head)
+      assertEquals(replay.map(_.status), Vector(JobStatus.Skipped, JobStatus.Skipped))
+      assertEquals(replay.map(_.key), results.map(_.key))
+      assertEquals(model.calls, 2)
+      assertEquals(port.calls, 2)
+    }
+
+  for published <- Vector(false, true) do
+    test(s"historical receipt applies only to its original run ($published)") {
+      val (batch, _, ledger, port, model) = setup()
+      val originalRun = document.provenance.runId
+      val fields = Vector(
+        "vectors",
+        "researcher-profile-v1",
+        document.documentType.wire,
+        document.entityId,
+        document.windowStartYear.toString,
+        document.windowEndYear.toString,
+        "",
+        document.textHash,
+        modelVersion
+      )
+      val legacy = "embedding:" + IdHash.digest("scholarchain/embedding-work/v1", fields)
+      val key = TableKey.artifact(legacy, "embedding-work-v1")
+      val row = StoredItem(
+        key,
+        ujson.write(ujson.Obj("runId" -> originalRun, "attempt" -> 1, "state" -> "IN_PROGRESS")),
+        1L,
+        None
+      )
+      val physicalKey = VectorKey.deriveCurrent(
+        document.documentId,
+        document.textHash,
+        modelVersion,
+        document.textS3Uri,
+        document.windowStartYear,
+        document.windowEndYear
+      )
+      assertEquals(ledger.create(row), WriteResult.Written)
+      assertEquals(
+        ledger.claimEmbedding(legacy, document.textHash, modelVersion),
+        WriteResult.Written
+      )
+      val receipt = EmbeddingAttempt(
+        originalRun,
+        legacy,
+        document.textHash,
+        modelVersion,
+        1,
+        if published then "SUCCEEDED" else "UNKNOWN",
+        Option.when(!published)("vector response lost"),
+        document.sourcePointers,
+        storedVectorKey = physicalKey
+      )
+      assertEquals(ledger.recordEmbeddingAttempt(receipt), WriteResult.Written)
+      if published then
+        assertEquals(ledger.markEmbeddingPublished(originalRun, legacy, 1), WriteResult.Written)
+        val settled = ujson.read(row.payload)
+        settled("state") = ujson.Str("SUCCEEDED")
+        assertEquals(
+          ledger.replace(row.copy(payload = ujson.write(settled), revision = 2L), 1L),
+          WriteResult.Written
+        )
+
+      def run(doc: SemanticDocument): JobResult =
+        batch
+          .run(EmbeddingManifest(doc.provenance.runId, Vector(EmbeddingJob(doc, Map.empty))))
+          .head
+
+      val replay = run(document)
+      assertEquals(replay.status, if published then JobStatus.Skipped else JobStatus.InProgress)
+      if published then assertEquals(replay.key, Some(physicalKey))
+      assertEquals(model.calls, 0)
+      val other = run(document.copy(provenance = document.provenance.copy(runId = secondRun)))
+      assertEquals(other.status, JobStatus.Published)
+      assertNotEquals(other.key, Some(physicalKey))
+      assertEquals(port.submitted.flatten.map(_.metadata("runId").str), Vector(secondRun))
+      assertEquals(model.calls, 1)
+      assertEquals(ledger.embeddingAttempt(originalRun, legacy, 1), Some(receipt))
+    }

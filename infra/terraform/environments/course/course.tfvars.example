@@ -10,3 +10,46 @@ course_cleanup_enabled = false
 enable_private_egress = false
 enable_public_ingress = false
 ingress_ipv4_cidrs    = []
+
+# First create and approve a foundation plan with bounded_pipeline unset.
+# Stage the approved sample and revision-keyed assets in the deployed buckets.
+# Then enable private egress and select hadoop-j09 in a new saved enable plan.
+# The enable plan must contain a fully known Step Functions definition.
+# Sign only the approved run's exact release and artifact hashes.
+# bounded_pipeline = {
+#   mode            = "hadoop-j09"
+#   revision        = "<40 lowercase hexadecimal Git revision>"
+#   source_key      = "bounded/dblp/sample/dblp-sample.xml"
+#   source_etag     = "<ETag of the approved sample object, without quotes>"
+#   snapshot_label  = "sample"
+#   hadoop_jar      = "<Hadoop assembly basename>"
+#   ebs_kms_key_arn = "<approved Ohio KMS key ARN>"
+#   hadoop_graph = {
+#     source_sha256    = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
+#     jar_checksum_sha256       = "<Base64 SHA-256 of the Hadoop assembly>"
+#     publisher_checksum_sha256 = "<Base64 SHA-256 of bounded_hadoop_publication.py>"
+#     ops_checksum_sha256       = "<Base64 SHA-256 of phase12_ops.py>"
+#   }
+# }
+
+# A separately approved Spark run consumes a completed hadoop-j09 publication.
+# Set these SHA-256 values from the Hadoop execution's hadoopReadback receipt.
+# The Spark JAR needs an independently verified, create-only release upload.
+# Do not set the Hadoop inputs above in this mode.
+# bounded_pipeline = {
+#   mode            = "spark-j09"
+#   revision        = "<40 lowercase hexadecimal Spark release revision>"
+#   snapshot_label  = "sample"
+#   ebs_kms_key_arn = "<approved Ohio KMS key ARN>"
+#   spark = {
+#     jar                      = "sparkAnalytics-0.1.0-SNAPSHOT.jar"
+#     jar_checksum_sha256      = "<base64 SHA-256 of the Spark assembly>"
+#     hadoop_run_id            = "<Hadoop workflow execution name>"
+#     hadoop_j09_run_id        = "<last run ID in hadoopReadback.stageRunIds>"
+#     publication_index_sha256 = "<hadoopReadback.publicationIndexSha256>"
+#     j09_manifest_sha256      = "<hadoopReadback.j09ManifestSha256>"
+#     input_inventory_sha256   = "<hadoopReadback.inputInventorySha256>"
+#     start_year               = 1989
+#     end_year                 = 2026
+#   }
+# }

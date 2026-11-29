@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${1:-}" == "--course" ]]; then
+  shift
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  exec python3 -I -B "$script_dir/lib/course_experiment.py" "$@"
+fi
+
 # P08-B1/P08-B2: offline preflight for the deferred Phase 15 vector ingestion.
 exec python3 -I -B - "$@" <<'PY'
 import argparse

@@ -1,0 +1,35 @@
+{
+  "distinctCoauthors": 7,
+  "evidenceIds": {
+    "researcher:sc1:1972891afc9f74a563866987a176d6fb":
+      "evidence:e39e43140eb7f023774a9d27756a60ac",
+    "researcher:sc1:575e1212b313c7d54f06e7bbaf03da9e":
+      "evidence:b3eef263a86719cd8b8edbffae40377a",
+    "researcher:sc1:68023267e53786a0cdfbfff4a36270ed":
+      "evidence:5607417f38ed81d03d6a759269b7b347",
+    "researcher:sc1:8b39bf83e8a70a54f9d888ea4463e6c1":
+      "evidence:a8771d314ebc07550ec96f43170952ce",
+    "researcher:sc1:ac4b98c25ca5bd439df5a8438651627f":
+      "evidence:19e8db7f8f7b94d7b25219c28c2ac55b",
+    "researcher:sc1:b930cbc5aa0bf599794cde250760b732":
+      "evidence:11e4179203747c3d0dbb240e6096d38b",
+    "researcher:sc1:ebddbdc4a0ece1823a2cbf1ac9743952":
+      "evidence:ef44ee48c3f36ef4737a92bc9550207c",
+    "researcher:sc1:f74ed0d072e4e63a2beed8aa1d0b3ac7":
+      "evidence:a26de8bcc0b95cd8080a2b4123e091cf"
+  },
+  "queryId": "query:b51757f270b8abe1929c799a692c1361",
+  "runId": "run:f3b4907d754a7b0c69d015d4c9e3ec8f",
+  "sampleSha256": "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f",
+  "serviceJarSha256": "062db088ce0438169c103a27560bd79ac7f1d95e8e229bc2993bcafcd46167bc",
+  "snapshotId": "snapshot:dblp:sample",
+  "standIns": [
+    "S3",
+    "DynamoDB",
+    "Bedrock"
+  ],
+  "window": [
+    1989,
+    2026
+  ]
+}

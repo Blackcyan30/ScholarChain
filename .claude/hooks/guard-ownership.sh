@@ -5,6 +5,7 @@
 # 1. Territory: every path a file tool or an apply_patch text is about to create, change
 #    or delete is checked against the write territories in docs/agents.md section 2 for
 #    the calling agent; a path outside it is blocked (exit 2), naming the owner.
+#    The root target/ scratch territory also applies to explicit shell writes below.
 # 2. Deny paths (denied-action amendment, 2026-11-21): every write target, from a file
 #    tool or from a shell command, is checked against the Write and Edit deny rules in
 #    .claude/settings.json, read on every call, so the list is never kept twice.
@@ -995,6 +996,12 @@ def deny_check(full, kind, tree):
                         f" the deny rule Edit({p}) in .claude/settings.json makes"
                         " create-only." + ADDENDUM)
     if rules is not None:
+        if rel == "target" or rel.startswith("target/"):
+            # The root directory follows the same row as its contents.
+            scratch = rel if rel != "target" else "target/.scratch"
+            if "allow" not in grants(agent, scratch):
+                who = ", ".join(owners_of(scratch)) or "no role"
+                return f"{agent} may not write {rel}; root target/ scratch belongs to {who}."
         return append_check(rel, real, kind, exists, isdir, hint)
     return None
 

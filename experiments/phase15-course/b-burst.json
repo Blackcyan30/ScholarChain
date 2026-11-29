@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "state": "DRAFT",
+  "region": "us-east-2",
+  "experiment_id": "b-burst",
+  "operation": "hadoop_spark_burst",
+  "estimated_cost_usd": "3.34",
+  "execution": {
+    "commit_sha": null,
+    "run_id": null,
+    "input_manifest_sha256": null,
+    "configuration_sha256": null,
+    "started_at_utc": null,
+    "ended_at_utc": null,
+    "account": null,
+    "deployed_revision": null,
+    "approved_cost_usd": null,
+    "approval_reference": null
+  },
+  "input_registry": {
+    "path": "datasets/dataset-manifest.yaml",
+    "sha256": "312e95960de8755b50a11f5c357c36f7bd6a6ee8598ecfeeaac0911f7d5189a7"
+  },
+  "dataset_requirements": {
+    "source_snapshot": "snapshot:dblp:2026-11-01",
+    "minimum_dblp_works": 250000,
+    "maximum_dblp_works": 250000,
+    "target_graph_edges": 1000000
+  },
+  "configuration": {
+    "emr_release": "emr-spark-8.2.0",
+    "stages": [
+      "Hadoop",
+      "Spark"
+    ],
+    "scaling_policy": {
+      "allowed_modes": [
+        "emr_managed_scaling",
+        "reviewed_instance_fleet"
+      ],
+      "selected_mode": null,
+      "proof_file": "capacity.jsonl",
+      "required_events": [
+        "scale_out",
+        "scale_in"
+      ]
+    },
+    "permit_automatic_corpus_expansion": false
+  },
+  "limits": {
+    "elapsed_seconds": 18000,
+    "emr_seconds": 18000,
+    "preferred_instance_type": "m6g.xlarge",
+    "fallback_instance_type": "m5.xlarge",
+    "on_demand_primary_nodes": 1,
+    "on_demand_core_nodes": 1,
+    "simultaneous_clusters": 1,
+    "spot_task_nodes": 2,
+    "spot_task_node_hours": 4
+  },
+  "prerequisites": [
+    "approved ordered cloud subset with work count, bytes, versions and SHA-256",
+    "reviewed larger Hadoop producer and Spark J09 staging bounds",
+    "release-specific EMR instance orderability and measured storage and compute limits",
+    "sequential Hadoop and Spark, retaining all stage IDs and failed attempt receipts",
+    "verified workload-driven scale-out and scale-in policy on enriched path",
+    "separate approval for more works or written instructor approval for reduction"
+  ],
+  "evidence": {
+    "raw_path_template": "experiments/phase15-course/raw/<run-id>/",
+    "grading_archive_receipt": null,
+    "required": {
+      "run.json": [
+        "release and deployed revision",
+        "run ID",
+        "region",
+        "dataset pins",
+        "resolved configuration and limits",
+        "UTC start and end",
+        "terminal outcome"
+      ],
+      "capacity.jsonl": [
+        "requested task capacity",
+        "provisioned task capacity",
+        "released task capacity",
+        "scale-out and scale-in events",
+        "pending work",
+        "UTC timestamps"
+      ],
+      "stage-counters.jsonl": [
+        "input and output counts",
+        "coauthor edge count",
+        "task counts",
+        "wall time",
+        "shuffle",
+        "failures"
+      ],
+      "cost.json": [
+        "estimate",
+        "metered usage",
+        "observed charges when available",
+        "shared and retained allocation",
+        "outstanding resources"
+      ]
+    }
+  },
+  "results": null
+}

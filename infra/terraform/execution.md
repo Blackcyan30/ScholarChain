@@ -45,9 +45,9 @@ The worker starts only with an approved worker implementation and model ARN.
 The state machine creates no EMR cluster with `bounded_pipeline` unset.
 The only caller field is a lowercase `runId` of up to 48 characters.
 Use that same value as the Standard execution name to keep retries idempotent.
-The approved plan pins the small, uncompressed DBLP XML S3 key and expected ETag.
-The workflow checks that the object matches the approved ETag and is at most 64 MiB
-before it starts EMR.
+In Hadoop mode, the approved plan pins the small, uncompressed DBLP XML S3 key and
+expected ETag.
+The workflow checks the approved ETag and size before starting EMR.
 No source data is downloaded to a developer machine.
 
 Artifacts reside below `releases/<revision>/jobs/` and optional bootstrap below
@@ -83,21 +83,59 @@ The key policy must admit the exact EMR service and instance roles.
 EMR-managed certificates secure cluster traffic, with generated certificate material
 managed by AWS and certificate references in Secrets Manager.
 
-The initial cluster has a primary and a core `m5.xlarge` on demand.
-Managed scaling allows at most three core capacity units plus the primary.
-It runs a fixed Hadoop extractor with one reducer and bounded XML record and split sizes.
-Optional Spark arguments are fixed in the approved plan.
-`@HADOOP_OUTPUT@` and `@SPARK_OUTPUT@` expand to the per-run staging prefixes.
-Confirm the Phase 6 runner contract and Hadoop/Spark binary compatibility before use.
-No complete end-to-end graph publication has been verified on EMR.
+Each bounded cluster has an on-demand primary and an on-demand core `m5.xlarge`.
+The legacy J01 extractor retains its separate managed scaling bound.
+The `hadoop-j09` and `spark-j09` modes use fixed capacity.
+The Hadoop sequence runs on EMR 7.14.0 and publishes a checksum-verified J09 closure.
+
+`spark-j09` is a separate invocation after the signed Hadoop run has completed.
+Take the earlier workflow's run name, final J09 stage run ID, and three digests from
+`hadoopReadback`:
+`publicationIndexSha256`, `j09ManifestSha256`, and `inputInventorySha256`.
+Set them in the [course variable example][course-vars] for the new signed plan.
+Before changing shared EMR grants, deploy with pipeline starts disabled and the current
+Hadoop configuration.
+Use the new Spark configuration in a separate plan that keeps starts disabled.
+Deploy verifies the launch deny is effective and there are no active executions or
+project clusters before it changes those grants.
+Enable Spark starts in a separate reviewed plan after those grants are in place.
+The Spark assembly must already have its full-object SHA-256 at the exact immutable
+release key.
+The Spark launch checks the JAR and earlier Hadoop seal before creating a cluster.
+The job checks the manifest and inventory bytes, uses HDFS for staging, then publishes
+to `pipeline-work/<Spark workflow run>/spark/` in the dedicated graph bucket.
+S3A checks for directory markers before listing part files.
+The Spark role can list the course's curated and graph buckets so [missing markers
+return HTTP 404][s3-head-object].
+Its curated object reads still target the selected J09 closure.
+[EMR Spark 8.2.0 lists Spark 4.1.3 and Scala 2.13.17][emr-spark-820].
+The pinned Hadoop publisher's J09 inventory has no external decision-file entries.
+The sample launch path has a 64 MiB, 256-object input bound and needs a separate
+readiness check for larger studies.
+
+Local rehearsal runs both release assemblies and the real Hadoop publication
+validator against file-backed Hadoop and S3 stand-ins.
+It uses the rendered Spark class and arguments and verifies that Spark refuses the
+sealed Hadoop input after a part is changed.
+Set `SC_TERRAFORM` to the pinned Terraform binary and source `toolchain/env.sh` first.
+
+```bash
+SC_RUN_SPARK_REPLAY=1 python3 -B -m unittest scripts.tests.test_bounded_workflow_render
+```
 
 The workflow records the cluster ID immediately, then polls readiness with a bound.
 Success and handled failure paths terminate the cluster explicitly.
 If the launch acknowledgment is lost, the workflow avoids a duplicate launch.
 Idle auto-termination is the fallback after an abandoned execution.
 The platform result contains `runId`, `clusterId` and `logUri`.
-After a successful job it also returns the observed `manifestS3Uri` and its
-`evidencePrefix` under curated `pipeline-work/<runId>/hadoop/`.
+The runner verifies cluster termination and file checksums before recording success
+for either sealed mode.
+The Spark receipt verifies version 4 of the export, including the output seal,
+the load manifests, the CSV graph and typed researcher metrics.
+The CSV check covers endpoint types, collaboration years, windows, counts and weights.
+The metric check binds each row to its researcher, graph neighborhood and source works.
+It records the observed runtime versions.
+Managed launch and S3 publication still need separately approved AWS verification.
 The capacity and time bounds apply to each workflow invocation.
 Run one cost-bearing invocation at a time under the human approval workflow.
 
@@ -126,10 +164,14 @@ The $25 cumulative limit and the next live cost estimate are human gate evidence
 [S3 conditional write enforcement][s3-conditional-writes]
 
 [emr-workflow]: https://docs.aws.amazon.com/step-functions/latest/dg/connect-emr.html
+[emr-spark-820]:
+  https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-spark820-release.html
+[course-vars]: environments/course/course.tfvars.example
 [emr-encryption]:
   https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-encryption-enable.html
 [s3-conditional-writes]:
   https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html
+[s3-head-object]: https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html
 [sfn-update]:
 https://docs.aws.amazon.com/step-functions/latest/apireference/API_UpdateStateMachine.html
 [dynamo-metrics]:

@@ -32,6 +32,30 @@ final case class VectorPolicy(
   )
 
 object VectorKey:
+  private[vectors] val RunScopedPrefix = "vector:v3:"
+
+  /** Scope physical keys independently of the text object's address and metadata schema. */
+  def deriveForRun(
+      documentId: String,
+      textHash: String,
+      modelVersion: String,
+      textS3Uri: String,
+      windowStartYear: Int,
+      windowEndYear: Int,
+      runId: String
+  ): String =
+    require(StableIds.isRunId(runId), "invalid vector run ID")
+    val previous = deriveCurrent(
+      documentId,
+      textHash,
+      modelVersion,
+      textS3Uri,
+      windowStartYear,
+      windowEndYear
+    )
+    RunScopedPrefix + hashFields(Vector("scholarchain/vector/v3", previous, runId))
+
+  /** Historical window-aware key retained for validating already indexed records. */
   def deriveCurrent(
       documentId: String,
       textHash: String,
@@ -42,14 +66,9 @@ object VectorKey:
   ): String =
     require(windowStartYear <= windowEndYear, "invalid window")
     val legacy = derive(documentId, textHash, modelVersion, textS3Uri)
-    val digest = MessageDigest.getInstance("SHA-256")
-    Vector("scholarchain/vector/v2", legacy, windowStartYear.toString, windowEndYear.toString)
-      .foreach { field =>
-        val bytes = field.getBytes(StandardCharsets.UTF_8)
-        digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.length).array())
-        digest.update(bytes)
-      }
-    "vector:" + digest.digest().map(b => f"${b & 0xff}%02x").mkString
+    "vector:" + hashFields(
+      Vector("scholarchain/vector/v2", legacy, windowStartYear.toString, windowEndYear.toString)
+    )
 
   def derive(
       documentId: String,
@@ -63,13 +82,16 @@ object VectorKey:
       modelVersion != null && modelVersion.trim.nonEmpty && ExportHashFields.valid(modelVersion)
     )
     require(textS3Uri != null && ExportHashFields.valid(textS3Uri) && textS3Uri.nonEmpty)
+    "vector:" + hashFields(Vector(documentId, textHash, modelVersion, textS3Uri))
+
+  private def hashFields(fields: Vector[String]): String =
     val digest = MessageDigest.getInstance("SHA-256")
-    Vector(documentId, textHash, modelVersion, textS3Uri).foreach { field =>
+    fields.foreach { field =>
       val bytes = field.getBytes(StandardCharsets.UTF_8)
       digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.length).array())
       digest.update(bytes)
     }
-    "vector:" + digest.digest().map(b => f"${b & 0xff}%02x").mkString
+    java.util.HexFormat.of().formatHex(digest.digest())
 
 final case class VectorInput(
     document: SemanticDocument,
@@ -78,13 +100,14 @@ final case class VectorInput(
     attributes: Map[String, String]
 ):
   def key: String =
-    VectorKey.deriveCurrent(
+    VectorKey.deriveForRun(
       document.documentId,
       document.textHash,
       modelVersion,
       document.textS3Uri,
       document.windowStartYear,
-      document.windowEndYear
+      document.windowEndYear,
+      document.provenance.runId
     )
 
 final case class StoredVector(
@@ -313,6 +336,7 @@ final class VectorStore(port: VectorPort, val bucket: String, policy: VectorPoli
           "documentType",
           "embeddingModel",
           "vectorSchemaVersion",
+          "runId",
           "windowStartYear",
           "windowEndYear"
         )
@@ -326,6 +350,10 @@ final class VectorStore(port: VectorPort, val bucket: String, policy: VectorPoli
     result.matches.foreach { hit =>
       try
         VectorMetadata.validate(index, hit)
+        require(
+          filters.get("runId").forall(run => hit.metadata.get("runId").contains(run)),
+          "query hit is outside the requested run"
+        )
         matches += hit
       catch
         case NonFatal(e) =>

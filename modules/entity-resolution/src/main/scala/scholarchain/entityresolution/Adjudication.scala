@@ -6,7 +6,7 @@ import scala.util.Using
 import scala.util.control.NonFatal
 import scholarchain.core.config.EntityResolutionConfig
 import scholarchain.core.ids.IdHash
-import scholarchain.core.model.{CandidateKind, MatchCandidate, MatchOutcome, SourceType}
+import scholarchain.core.model.{MatchCandidate, MatchOutcome, SourceType}
 import scholarchain.core.wire.Wire
 import upickle.core.{Abort, ArrVisitor, ObjVisitor, Visitor}
 
@@ -100,8 +100,8 @@ object AdjudicationRequest:
         )
       ),
       "exactWork" -> ujson.Arr.from(
-        Vector(candidate.leftId, candidate.rightId)
-          .flatMap(id => exactWork.bySubject.getOrElse(id, Vector.empty))
+        orderedEvidence
+          .flatMap(e => exactWork.bySubject.getOrElse(e.work.workId, Vector.empty))
           .map(Wire.write(_))
           .distinct
           .sorted
@@ -251,12 +251,20 @@ object AdjudicationReply:
         def visitEnd(index: Int): ujson.Value = obj.visitEnd(index)
 
 /** Local runners omit this port. A supplied port still observes the policy's eligibility guard. */
-final class Adjudicator(
+final class Adjudicator private[entityresolution] (
     prompt: AdjudicationPrompt,
     modelVersion: String,
     port: AdjudicationPort,
-    cache: AdjudicationCache
+    cache: AdjudicationCache,
+    acquireCallPermit: () => Boolean
 ):
+  def this(
+      prompt: AdjudicationPrompt,
+      modelVersion: String,
+      port: AdjudicationPort,
+      cache: AdjudicationCache
+  ) = this(prompt, modelVersion, port, cache, () => true)
+
   require(modelVersion.trim.nonEmpty, "model version is required")
 
   /** Score the current source selection before deciding whether a model or cached review applies.
@@ -280,7 +288,7 @@ final class Adjudicator(
       Left("external author keys cannot establish a source mention slot")
     else
       policy.evaluate(candidate, run, selected, exactWork).map { result =>
-        val eligible = candidate.kind == CandidateKind.Work && result.adjudicationEligible &&
+        val eligible = result.adjudicationEligible &&
           result.path == MatchPath.Probabilistic && result.decision.decision == MatchOutcome.Unresolved &&
           result.decision.features.get("matchScore").exists(policy.inAdjudicationBand)
         if eligible then adjudicate(policy, candidate, result, selected, exactWork)
@@ -305,15 +313,17 @@ final class Adjudicator(
     )
     val verified = cache
       .getOrFetch(key) {
-        val raw = try port.complete(prompt, request.json)
-        catch case NonFatal(_) => Left("model transport failure")
-        raw.left.map(_ => "ADJUDICATION_TRANSPORT_FAILURE").flatMap { text =>
-          AdjudicationReply
-            .read(text, request)
-            .left
-            .map(_ => "INVALID_ADJUDICATION_REPLY")
-            .map(_ => text)
-        }
+        if !acquireCallPermit() then Left("ADJUDICATION_CALL_LIMIT_REACHED")
+        else
+          val raw = try port.complete(prompt, request.json)
+          catch case NonFatal(_) => Left("model transport failure")
+          raw.left.map(_ => "ADJUDICATION_TRANSPORT_FAILURE").flatMap { text =>
+            AdjudicationReply
+              .read(text, request)
+              .left
+              .map(_ => "INVALID_ADJUDICATION_REPLY")
+              .map(_ => text)
+          }
       }
       .flatMap(text =>
         AdjudicationReply.read(text, request).left.map(_ => "INVALID_ADJUDICATION_REPLY")

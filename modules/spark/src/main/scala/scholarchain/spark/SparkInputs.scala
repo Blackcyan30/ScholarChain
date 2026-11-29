@@ -68,6 +68,18 @@ private[spark] final case class DecisionArtifact(uri: String, sha256: String)
 private[spark] object SparkInputs extends Serializable:
   import SparkRecords.decode
   private val MaximumDecisionFiles = 4096
+  val ConsumedPartitions = Vector(
+    "works",
+    "mentions",
+    "authorship",
+    "teams",
+    "pairs",
+    "topics",
+    "institutions",
+    "metadata",
+    "affiliations",
+    "decisions"
+  )
 
   private def selectDecisionArtifacts(
       sc: SparkContext,
@@ -95,16 +107,16 @@ private[spark] object SparkInputs extends Serializable:
       require(artifacts.map(_.uri).distinct.size == artifacts.size, "duplicate decision artifact")
       artifacts
 
-  private def readDecisionArtifacts(
+  private def readDecisionPaths(
       sc: SparkContext,
-      artifacts: Vector[DecisionArtifact],
+      inputPaths: Vector[String],
       partitions: Int
   ): RDD[MatchDecision] =
-    if artifacts.isEmpty then sc.emptyRDD[MatchDecision]
+    if inputPaths.isEmpty then sc.emptyRDD[MatchDecision]
     else
       val configuration = new JobConf(sc.hadoopConfiguration)
-      val paths = artifacts.map { artifact =>
-        val uri = URI.create(artifact.uri)
+      val paths = inputPaths.map { path =>
+        val uri = URI.create(path)
         // Hadoop treats even a concrete input file path as a glob expression.
         val literal = uri.getPath.flatMap { c =>
           if "\\*?{[".contains(c) then s"\\$c" else c.toString
@@ -135,16 +147,24 @@ private[spark] object SparkInputs extends Serializable:
       sc: SparkContext,
       directory: String,
       decisionPaths: Vector[String],
-      partitions: Int
+      partitions: Int,
+      manifestSha256: Option[String] = None,
+      verifiedDecisions: Option[Vector[StagedDecision]] = None
   ): SparkInputs =
     val root = new Path(directory)
     val fs = root.getFileSystem(sc.hadoopConfiguration)
     require(fs.exists(new Path(root, "_SUCCESS")), s"incomplete J09 input at $root")
     val manifestPath = new Path(root, "_run-manifest.json")
-    require(fs.getFileStatus(manifestPath).getLen <= 1024 * 1024, "oversized J09 run manifest")
-    val bytes = fs.open(manifestPath)
-    val manifest = try decode[RunManifest](String(bytes.readAllBytes(), UTF_8))
-    finally bytes.close()
+    val manifestLimit = 1024 * 1024
+    val stream = fs.open(manifestPath)
+    val bytes = try stream.readNBytes(manifestLimit + 1)
+    finally stream.close()
+    require(bytes.length <= manifestLimit, "oversized J09 run manifest")
+    manifestSha256.foreach { expected =>
+      val actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+      require(actual == expected, s"J09 manifest SHA-256 mismatch at $manifestPath")
+    }
+    val manifest = decode[RunManifest](String(bytes, UTF_8))
     require(
       manifest.jobName == "J09-graph-candidate-export" &&
         manifest.parameters.get("policyVersion").contains("graph-export-v2"),
@@ -153,6 +173,7 @@ private[spark] object SparkInputs extends Serializable:
     require(fs.exists(new Path(root, "works")), "missing J09 works partition")
 
     def partition[T: ClassTag](name: String, parse: String => T, source: T => Provenance): RDD[T] =
+      require(ConsumedPartitions.contains(name), s"undeclared J09 partition $name")
       val path = new Path(new Path(root, name), "part-*")
       if Option(fs.globStatus(path)).exists(_.nonEmpty) then
         sc.textFile(path.toString, partitions).map { line =>
@@ -162,8 +183,13 @@ private[spark] object SparkInputs extends Serializable:
         }
       else sc.emptyRDD[T]
 
-    val artifacts = selectDecisionArtifacts(sc, decisionPaths.sorted, partitions)
-    val external = readDecisionArtifacts(sc, artifacts, partitions)
+    val (artifacts, externalPaths) = verifiedDecisions match
+      case Some(verified) =>
+        (verified.map(_.artifact), verified.map(_.path.toUri.toASCIIString))
+      case None =>
+        val selected = selectDecisionArtifacts(sc, decisionPaths.sorted, partitions)
+        (selected, selected.map(_.uri))
+    val external = readDecisionPaths(sc, externalPaths, partitions)
     val inlineDecisions = partition[MatchDecision]("decisions", decode[MatchDecision], _.provenance)
     SparkInputs(
       manifest,

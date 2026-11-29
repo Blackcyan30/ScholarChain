@@ -57,14 +57,23 @@ final class ObjectIntegrityException(message: String) extends IllegalStateExcept
 
 object StoredObject:
   def contentHash(bytes: Vector[Byte]): String =
-    "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes.toArray))
+    contentHash(bytes.toArray)
 
-  def checked(bytes: Vector[Byte], hash: String, sources: Vector[String]): StoredObject =
+  private[storage] def contentHash(bytes: Array[Byte]): String =
+    "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+  private[storage] def checkHash(bytes: Vector[Byte], hash: String): Unit =
     if bytes == null || hash == null || hash != contentHash(bytes) then
       throw ObjectIntegrityException("object content hash mismatch")
+
+  private[storage] def checkSources(sources: Vector[String]): Unit =
     if sources == null || sources.isEmpty || sources.exists(s => s == null || s.trim.isEmpty) ||
       sources.distinct.size != sources.size
     then throw ObjectIntegrityException("invalid object source references")
+
+  def checked(bytes: Vector[Byte], hash: String, sources: Vector[String]): StoredObject =
+    checkHash(bytes, hash)
+    checkSources(sources)
     StoredObject(bytes, hash, sources)
 
 trait ObjectStore:
@@ -109,14 +118,21 @@ final class ImmutableObjects(store: ObjectStore):
 
 /** Caller supplies an already configured client. No credentials are constructed here. */
 object S3ObjectStore:
-  private[s3] def decodeSources(value: String): Vector[String] =
+  private[storage] def decodeSources(value: String): Vector[String] =
+    val bytes = try Base64.getDecoder.decode(value)
+    catch
+      case scala.util.control.NonFatal(_) =>
+        throw ObjectIntegrityException("invalid source metadata")
+    decodeSourcesJson(bytes)
+
+  private[storage] def decodeSourcesJson(bytes: Array[Byte]): Vector[String] =
     try
-      val bytes = Base64.getDecoder.decode(value)
       val decoder = StandardCharsets.UTF_8
         .newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)
       val decoded = decoder.decode(ByteBuffer.wrap(bytes)).toString
+      checkUnicodeEscapes(decoded)
       val values = ujson.read(decoded).arr.map(_.str).toVector
       if values.exists(s => !ExportHashFields.valid(s)) then
         throw ObjectIntegrityException("invalid source metadata")
@@ -124,6 +140,20 @@ object S3ObjectStore:
     catch
       case scala.util.control.NonFatal(_) =>
         throw ObjectIntegrityException("invalid source metadata")
+
+  private def checkUnicodeEscapes(json: String): Unit =
+    // ujson 4.4.3 accepts some non-hex digits in Unicode escapes.
+    // Skip the escaped character so a literal backslash cannot start a second escape.
+    var slash = json.indexOf('\\')
+    while slash >= 0 && slash < json.length - 1 do
+      val afterMarker = slash + 2
+      val next =
+        if json.charAt(slash + 1) == 'u' then
+          val end = afterMarker + 4
+          val _ = HexFormat.fromHexDigits(json, afterMarker, end)
+          end
+        else afterMarker
+      slash = json.indexOf('\\', next)
 
 final class S3ObjectStore(client: S3Client) extends ObjectStore:
   private def encode(values: Vector[String]): String =

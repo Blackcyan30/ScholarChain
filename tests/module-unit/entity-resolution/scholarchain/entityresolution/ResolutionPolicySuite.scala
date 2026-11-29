@@ -390,6 +390,13 @@ class ResolutionPolicySuite extends FunSuite:
       low.evaluate(c, run, Vector(SubjectEvidence(bound))).toOption.get
     assertEquals(agreed.path, MatchPath.ExactId)
     assertEquals(agreed.decision.decision, MatchOutcome.Accepted)
+
+    val third = work(x.sourceRecordId, names = Vector("Sam Lee", "Sam Lee", "Ada Wu")).authors(2)
+    val crowded =
+      bound.copy(authors = bound.authors :+ third.copy(orcid = bound.authors.head.orcid))
+    val ambiguous = low.evaluate(c, run, Vector(SubjectEvidence(crowded))).fold(fail(_), identity)
+    assertEquals(ambiguous.decision.decision, MatchOutcome.Unresolved)
+    assert(!ambiguous.adjudicationEligible)
   }
 
   test("probabilistic work acceptance requires contextual corroboration") {
@@ -441,7 +448,10 @@ class ResolutionPolicySuite extends FunSuite:
     assertEquals(separateResult.path, MatchPath.Probabilistic)
     assertEqualsDouble(separateResult.decision.features("matchScore"), 0.8785, 0.000001)
     assertEquals(separateResult.decision.decision, MatchOutcome.Unresolved)
-    assertEquals(separateResult.decision.reasonCodes, Vector("RESEARCHER_ACCEPTANCE_PARKED"))
+    assertEquals(
+      separateResult.decision.reasonCodes,
+      Vector("RESEARCHER_ACCEPTANCE_PARKED", "INSUFFICIENT_EVIDENCE")
+    )
     assert(!separateResult.adjudicationEligible)
 
     def withOrcid(evidence: SubjectEvidence, position: Int, orcid: String): SubjectEvidence =
@@ -496,7 +506,7 @@ class ResolutionPolicySuite extends FunSuite:
     assertEquals(result.decision.reasonCodes, Vector("MATCH_DOI"))
   }
 
-  test("P05-B3 parks researcher acceptance for bibliographic copies without a shared ID") {
+  test("P05-B3 binds same-publication context for bibliographic copies without a shared ID") {
     val names = Vector("Sam Lee", "Sam Lee", "Ada Wu")
     val doi = "10.1234/a"
     val dblp = work("conf/test/Homonyms", names = names)
@@ -511,7 +521,10 @@ class ResolutionPolicySuite extends FunSuite:
     val researcherResult = score(pair, x, y)
     assertEqualsDouble(researcherResult.decision.features("matchScore"), 0.8785, 0.000001)
     assertEquals(researcherResult.decision.decision, MatchOutcome.Unresolved)
-    assertEquals(researcherResult.decision.reasonCodes, Vector("RESEARCHER_ACCEPTANCE_PARKED"))
+    assertEquals(
+      researcherResult.decision.reasonCodes,
+      Vector("RESEARCHER_ACCEPTANCE_PARKED", "SAME_PUBLICATION_CONTEXT")
+    )
 
     val broaderBand =
       ResolutionPolicy(config.copy(acceptThreshold = 0.95, llmBandMin = 0.80, llmBandMax = 0.90))
@@ -520,7 +533,7 @@ class ResolutionPolicySuite extends FunSuite:
     assert(!inBand.adjudicationEligible)
   }
 
-  test("P05-B3 automatically accepts corroborated researcher identity on separate works".ignore) {
+  test("P05-B3 accepts or adjudicates corroborated researcher identity on separate works") {
     val x = work("conf/test/A", doi = Some("10.1234/study-a"))
     val y =
       work("10.1234/study-b", SourceType.Crossref, title = "Independent study of scholarly graphs")
@@ -533,4 +546,163 @@ class ResolutionPolicySuite extends FunSuite:
     )
     assertEquals(result.path, MatchPath.Probabilistic)
     assertEquals(result.decision.decision, MatchOutcome.Accepted)
+    val broaderBand =
+      ResolutionPolicy(config.copy(acceptThreshold = 0.95, llmBandMin = 0.80, llmBandMax = 0.90))
+    val bound =
+      Vector(SubjectEvidence(x, citations = citations), SubjectEvidence(y, citations = citations))
+    val unresolved = broaderBand.evaluate(pair, run, bound).toOption.get
+    assertEquals(unresolved.decision.decision, MatchOutcome.Unresolved)
+    assert(unresolved.adjudicationEligible)
+
+    val unverified = bound.updated(0, bound.head.copy(work = x.copy(doi = None)))
+    val ambiguous = policy.evaluate(pair, run, unverified).toOption.get
+    assertEquals(ambiguous.decision.decision, MatchOutcome.Unresolved)
+    assert(!broaderBand.evaluate(pair, run, unverified).toOption.get.adjudicationEligible)
+  }
+
+  test("P05-B3 coauthor corroboration requires compatible and unambiguous source slots") {
+    val x = work("conf/test/PeerA", doi = Some("10.1234/study-a"))
+    val y = work(
+      "10.1234/study-b",
+      SourceType.Crossref,
+      title = "Independent study of scholarly graphs"
+    )
+    val citations = Some(Set(a.workId, b.workId))
+    def subject(w: WorkRecord, orcid: String, peerName: String = "Sam Lee"): SubjectEvidence =
+      val peer = w
+        .authors(1)
+        .copy(
+          rawName = peerName,
+          normalizedName = Normalization.name(peerName),
+          orcid = Some(orcid),
+          openAlexAuthorId = Some("A42")
+        )
+      SubjectEvidence(w.copy(authors = w.authors.updated(1, peer)), citations = citations)
+    val c = candidate(
+      x,
+      y,
+      CandidateKind.Researcher,
+      features = Vector(MatchFeature("coauthorOverlap", 1))
+    )
+    val first = subject(x, "0000-0002-1825-0097")
+    val conflicted = subject(y, "0000-0002-0564-5719")
+    val result = score(c, first, conflicted)
+    assertEquals(result.decision.decision, MatchOutcome.Unresolved)
+    assertEquals(result.decision.features("coauthorOverlap"), 0.0)
+    assertEquals(result.decision.features("input.coauthorOverlap"), 1.0)
+    val band =
+      ResolutionPolicy(config.copy(acceptThreshold = 0.95, llmBandMin = 0.60, llmBandMax = 0.90))
+    assert(!band.evaluate(c, run, Vector(first, conflicted)).toOption.get.adjudicationEligible)
+
+    val confirmed = score(c, first, subject(y, "0000-0002-1825-0097", "Samuel Lee"))
+    assertEquals(confirmed.decision.features("coauthorOverlap"), 1.0)
+    assertEquals(confirmed.decision.decision, MatchOutcome.Accepted)
+
+    val repeated =
+      work("conf/test/PeerA", names = Vector("Sofia García", "Sam Lee", "Sam Lee"), doi = x.doi)
+    val ambiguous = score(
+      c,
+      SubjectEvidence(repeated, citations = citations),
+      SubjectEvidence(y, citations = citations)
+    )
+    assertEquals(ambiguous.decision.features("coauthorOverlap"), 0.0)
+    assertEquals(ambiguous.decision.decision, MatchOutcome.Unresolved)
+  }
+
+  test("a selected researcher identifier on an opposite coauthor cannot corroborate a match") {
+    val orcid = "0000-0002-1825-0097"
+    val x = work("conf/test/SlotA", doi = Some("10.1234/study-a"), orcid = Some(orcid))
+    val y =
+      work("10.1234/study-b", SourceType.Crossref, title = "Independent study of scholarly graphs")
+    val wrongSlot = y.copy(authors = y.authors.updated(1, y.authors(1).copy(orcid = Some(orcid))))
+    val citations = Some(Set(a.workId, b.workId))
+    val pair = candidate(x, y, CandidateKind.Researcher)
+    val subjects = Vector(
+      SubjectEvidence(x, citations = citations),
+      SubjectEvidence(wrongSlot, citations = citations)
+    )
+    val default = policy.evaluate(pair, run, subjects).fold(fail(_), identity)
+    val band =
+      ResolutionPolicy(config.copy(acceptThreshold = 0.95, llmBandMin = 0.60, llmBandMax = 0.90))
+    val wide = band.evaluate(pair, run, subjects).fold(fail(_), identity)
+    var calls = 0
+    val port: AdjudicationPort = (_, _) =>
+      calls += 1
+      Left("unexpected researcher adjudication")
+    val adjudicator =
+      Adjudicator(AdjudicationPrompt.bundled, "test-model", port, AdjudicationCache.inMemory())
+    val adjudicated = adjudicator.resolve(band, pair, run, subjects).fold(fail(_), identity)
+    assert(band.inAdjudicationBand(wide.decision.features("matchScore")))
+    assertEquals(
+      (default.decision.decision, wide.adjudicationEligible, calls),
+      (MatchOutcome.Unresolved, false, 0)
+    )
+    assertEquals(adjudicated, wide)
+    assertEquals(default.decision.features("coauthorOverlap"), 0.0)
+    assert(default.decision.reasonCodes.contains("AUTHOR_IDENTIFIER_BOUND_TO_OTHER_SLOT"))
+
+    val noConflict = subjects.updated(1, subjects(1).copy(work = y))
+    val plausible = policy.evaluate(pair, run, noConflict).fold(fail(_), identity)
+    assertEquals(plausible.path, MatchPath.Probabilistic)
+    assertEquals(plausible.decision.decision, MatchOutcome.Accepted)
+
+    val sameSlot = y.copy(authors = y.authors.updated(0, y.authors(0).copy(orcid = Some(orcid))))
+    val exact = policy
+      .evaluate(pair, run, subjects.updated(1, subjects(1).copy(work = sameSlot)))
+      .fold(fail(_), identity)
+    assertEquals(exact.path, MatchPath.ExactId)
+    assertEquals(exact.decision.decision, MatchOutcome.Accepted)
+
+    val names = Vector("Sofia García", "Sam Lee", "Ada Wu")
+    def withIndependentContext(w: WorkRecord, peerOrcid: Option[String]): WorkRecord =
+      val mentions = work(w.sourceRecordId, w.source, w.title, names, doi = w.doi).authors
+      val selected = w.authors(0).copy(institutionIds = Vector("institution:openalex:I42"))
+      val peer = mentions(1).copy(orcid = peerOrcid, openAlexAuthorId = Some("A42"))
+      w.copy(authors = Vector(selected, peer, mentions(2)))
+    val richContext = Vector(
+      SubjectEvidence(withIndependentContext(x, None), citations = citations),
+      SubjectEvidence(withIndependentContext(y, Some(orcid)), citations = citations)
+    )
+    val high = policy.evaluate(pair, run, richContext).fold(fail(_), identity)
+    assertEqualsDouble(high.decision.features("coauthorOverlap"), 1.0 / 3.0, 0.000001)
+    assert(high.decision.features("matchScore") >= config.acceptThreshold)
+    assertEquals(high.decision.decision, MatchOutcome.Unresolved)
+    assert(!high.adjudicationEligible)
+  }
+
+  test("a shared ORCID on two source byline slots cannot accept a researcher pair") {
+    val orcid = "0000-0002-1825-0097"
+    val x = work("conf/test/DuplicateOrcidA", orcid = Some(orcid))
+    val y = work("10.1234/study-b", SourceType.Crossref, orcid = Some(orcid))
+    val ambiguous = y.copy(authors = y.authors.updated(1, y.authors(1).copy(orcid = Some(orcid))))
+    val pair = candidate(x, y, CandidateKind.Researcher)
+    var calls = 0
+    val port: AdjudicationPort = (_, _) =>
+      calls += 1
+      Left("unexpected researcher adjudication")
+    val adjudicator =
+      Adjudicator(AdjudicationPrompt.bundled, "test-model", port, AdjudicationCache.inMemory())
+
+    def predict(right: WorkRecord): BatchPrediction =
+      ResolutionBatch
+        .run(
+          policy,
+          run,
+          Vector(x, right),
+          Vector(pair),
+          adjudicator = Some(adjudicator),
+          adjudicationEnabled = true
+        )
+        .fold(fail(_), _.predictions.head)
+
+    val result = predict(ambiguous)
+    assertEquals(result.decision.decision, MatchOutcome.Unresolved)
+    assertEquals(result.path, PredictionPath.ExactId)
+    assert(result.decision.reasonCodes.contains("AUTHOR_IDENTIFIER_BOUND_TO_OTHER_SLOT"))
+    assert(!result.adjudicationEligible)
+
+    val clean = predict(y)
+    assertEquals(clean.decision.decision, MatchOutcome.Accepted)
+    assertEquals(clean.path, PredictionPath.ExactId)
+    assertEquals(calls, 0)
   }

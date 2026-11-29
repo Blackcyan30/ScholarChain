@@ -1,0 +1,113 @@
+Phase 13 offline release rehearsal output
+
+Revision: d0fb346e15e779ca0de72ca9b5b84f4924f08ffd
+Lines inside BEGIN and END are verbatim from the named sources.
+These records cover local checks and loopback stand-ins.
+
+Source: target/release-d0fb346-clean-check.txt
+Selection: Terraform verdict, operation and Scala totals, final check verdict.
+BEGIN CLEAN CHECK
+Success! The configuration is valid.
+Ran 143 tests in 61.836s
+OK (skipped=2)
+[info] Passed: Total 152, Failed 0, Errors 0, Passed 152
+[info] Passed: Total 128, Failed 0, Errors 0, Passed 128
+[info] Passed: Total 29, Failed 0, Errors 0, Passed 29
+[info] Passed: Total 139, Failed 0, Errors 0, Passed 139
+[info] Passed: Total 14, Failed 0, Errors 0, Passed 14
+[info] Passed: Total 108, Failed 0, Errors 0, Passed 108, Ignored 1
+[info] Passed: Total 56, Failed 0, Errors 0, Passed 56
+[info] Passed: Total 73, Failed 0, Errors 0, Passed 73
+[info] Passed: Total 772, Failed 0, Errors 0, Passed 772, Ignored 2
+[success] Total time: 328 s (0:05:28.0), completed Nov 24, 2026, 5:25:22 PM
+==> release: offline check passed
+END CLEAN CHECK
+
+Source: target/release-d0fb346-package.txt
+Selection: final four package lines.
+BEGIN PACKAGE
+#8 writing image sha256:8e20138eb186dfb761667b4fe369d5bf6e8a9014b0da9f776c0fee1f41086dd9 done
+#8 naming to docker.io/library/scholarchain-services:d0fb346e15e779ca0de72ca9b5b84f4924f08ffd done
+#8 DONE 0.1s
+==> release: package verified at scripts/target/release/d0fb346e15e779ca0de72ca9b5b84f4924f08ffd
+END PACKAGE
+
+Source: exact detached release checkout's package.json.
+Selection: complete local package manifest.
+BEGIN PACKAGE MANIFEST
+{
+  "commit": "d0fb346e15e779ca0de72ca9b5b84f4924f08ffd",
+  "image": {
+    "configDigest": "sha256:8e20138eb186dfb761667b4fe369d5bf6e8a9014b0da9f776c0fee1f41086dd9",
+    "manifestDigest": null,
+    "platform": "linux/arm64",
+    "tag": "scholarchain-services:d0fb346e15e779ca0de72ca9b5b84f4924f08ffd"
+  },
+  "jars": [
+    {
+      "bytes": 11359041,
+      "component": "hadoop",
+      "path": "jobs/hadoop-0.1.0-SNAPSHOT.jar",
+      "sha256": "093ba8dc853a76ae29372788c3cc84b3f32ce2456dba0694f4969f0f38706f97"
+    },
+    {
+      "bytes": 23839263,
+      "component": "entityResolution",
+      "path": "jobs/entityResolution-0.1.0-SNAPSHOT.jar",
+      "sha256": "41207e3a0c12bc0bb10cf348e96afbdb728f888cc4ee840abd72496cf824e704"
+    },
+    {
+      "bytes": 10976225,
+      "component": "sparkAnalytics",
+      "path": "jobs/sparkAnalytics-0.1.0-SNAPSHOT.jar",
+      "sha256": "c9bd906115ea839592feeecaf179996d357bc3cdf46f0da82bdb3ccc42375687"
+    },
+    {
+      "bytes": 38452300,
+      "component": "services",
+      "path": "services/services-0.1.0-SNAPSHOT.jar",
+      "sha256": "062db088ce0438169c103a27560bd79ac7f1d95e8e229bc2993bcafcd46167bc"
+    }
+  ],
+  "schemaVersion": 1
+}
+END PACKAGE MANIFEST
+
+Source: local Docker image inspection.
+Selection: platform, configured user and local image configuration ID.
+BEGIN IMAGE INSPECTION
+linux/arm64 10001:10001 sha256:8e20138eb186dfb761667b4fe369d5bf6e8a9014b0da9f776c0fee1f41086dd9
+END IMAGE INSPECTION
+
+Source: target/release-d0fb346-smoke.txt
+Selection: complete offline smoke output and receipt.
+BEGIN SMOKE
+==> release: run packaged collaboration smoke with loopback stand-ins
+==> release: verified smoke receipt scripts/target/smoke/d0fb346e15e779ca0de72ca9b5b84f4924f08ffd/offline-smoke.json
+{
+  "commit": "d0fb346e15e779ca0de72ca9b5b84f4924f08ffd",
+  "evidenceId": "evidence:062a161a574f8576fedd8979974e6129",
+  "jdkVersion": "17.0.21.1.2",
+  "mode": "offline-local-stand-ins",
+  "packageManifestSha256": "d56a7d6606ac5b1aadeb14a0e20883d32f43680452409c25caa17d542faeb79b",
+  "schemaVersion": 1,
+  "serviceJarSha256": "062db088ce0438169c103a27560bd79ac7f1d95e8e229bc2993bcafcd46167bc",
+  "status": "succeeded"
+}
+END SMOKE
+
+Source: archive-evidence.sh verify against the recorded manifest SHA-256.
+Selection: complete archive verification receipt.
+BEGIN ARCHIVE VERIFICATION
+{"commit": "d0fb346e15e779ca0de72ca9b5b84f4924f08ffd", "dashboards": [], "manifestSha256": "3e6da203420a246df973e2ba318289e31ecb9332a47c033f4543e2bcd0ec686d", "outcome": "succeeded", "runId": "offline-release-rehearsal", "schemaVersion": 1}
+END ARCHIVE VERIFICATION
+
+Revision: 87eb0993ac530910a3a1f5b65154730b4c0ab4f4
+Source: target/release-87eb099-provider-free-ops.txt
+Selection: four-line unittest footer from the later provider-free operations check.
+BEGIN NEWER OPERATIONS CHECK
+----------------------------------------------------------------------
+Ran 158 tests in 64.972s
+
+OK (skipped=3)
+END NEWER OPERATIONS CHECK

@@ -18,6 +18,8 @@ private[spark] final case class GraphRecords(
 private[spark] object GraphRecords extends Serializable:
   import SparkRecords.{Policy, checked, provenance}
 
+  val GraphRunIdProperty = "graphRunId"
+
   def researcherLabels(
       graph: CanonicalGraph,
       hash: HashPartitioner
@@ -84,7 +86,10 @@ private[spark] object GraphRecords extends Serializable:
     val context = graph.works.sparkContext
     val nodes = context
       .union(Seq(researcherNodes, workNodes, mentions, topics, institutions, venues))
-      .map(node => node.nodeId -> checked(node))
+      .map { node =>
+        val exported = node.copy(properties = node.properties.updated(GraphRunIdProperty, runId))
+        exported.nodeId -> checked(exported)
+      }
       .partitionBy(hash)
       .persist(StorageLevel.MEMORY_AND_DISK)
 

@@ -81,6 +81,48 @@ class NeptuneSuite extends FunSuite:
     assertEquals(calls, 0)
   }
 
+  test("a verifier without prefix evidence cannot submit the Spark CSV source") {
+    val fixture =
+      Files.readString(Paths.get("tests/module-unit/core/resources/export-v1/LoadManifest.v1.json"))
+    val root = "s3://example/graph/test-run"
+    val manifest = Wire
+      .readValidated[LoadManifest](fixture)
+      .toOption
+      .get
+      .copy(
+        artifactUri = s"$root/replay/neptune/",
+        recordCount = 0,
+        sourcePointers = Vector(s"$root/replay/neptune-files.ndjson")
+      )
+    val graph = GraphBatch(Vector.empty, Vector.empty, Vector.empty, Vector.empty)
+    val verifier = new ArtifactVerifier:
+      def verify(m: LoadManifest): VerifiedArtifact =
+        VerifiedArtifact(m.artifactUri, m.contentHash, m.recordCount, graph)
+    val prefixObjects = Vector("edges-part-00000.csv", "vertices-part-00000.csv", "extra.csv")
+    var loaded = Vector.empty[String]
+    import software.amazon.awssdk.services.neptunedata.NeptunedataClient
+    import software.amazon.awssdk.services.neptunedata.model.{
+      StartLoaderJobRequest,
+      StartLoaderJobResponse
+    }
+    val client = new NeptunedataClient:
+      override def serviceName(): String = "fake"
+      override def close(): Unit = ()
+      override def startLoaderJob(request: StartLoaderJobRequest): StartLoaderJobResponse =
+        assertEquals(request.source(), manifest.artifactUri)
+        loaded = prefixObjects
+        StartLoaderJobResponse.builder().payload(java.util.Map.of("loadId", "test")).build()
+    val ledger = new SubmissionLedger:
+      def claim(m: LoadManifest): Claim = Claim.Acquired
+      def submitted(m: LoadManifest, response: Map[String, String]): Unit = ()
+      def unknown(m: LoadManifest): Unit = ()
+    val coordinator = LoadCoordinator(NeptuneAdapter(client), verifier, ledger)
+    val refused =
+      scala.util.Try(coordinator.submit(manifest, graph, LoaderConfig("role", "region")))
+    assertEquals(loaded, Vector.empty[String])
+    assert(refused.failed.toOption.exists(_.isInstanceOf[IllegalArgumentException]))
+  }
+
   test("empty loader job identifier records unknown and never submitted") {
     val fixture =
       Files.readString(Paths.get("tests/module-unit/core/resources/export-v1/LoadManifest.v1.json"))

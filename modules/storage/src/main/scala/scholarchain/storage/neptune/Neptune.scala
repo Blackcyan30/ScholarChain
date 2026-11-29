@@ -1,5 +1,9 @@
 package scholarchain.storage.neptune
 
+import scala.jdk.CollectionConverters.*
+import scala.jdk.OptionConverters.*
+import scala.util.control.NonFatal
+
 import scholarchain.core.ids.{ExportHashFields, StableIds}
 import scholarchain.core.model.{
   CoauthorEdge,
@@ -13,8 +17,10 @@ import scholarchain.core.validation.Validation
 import software.amazon.awssdk.services.neptunedata.NeptunedataClient
 import software.amazon.awssdk.services.neptunedata.model.{
   ExecuteOpenCypherQueryRequest,
+  Mode,
   StartLoaderJobRequest
 }
+import software.amazon.awssdk.services.s3.S3Client
 
 final class ReadQuery private[neptune] (
     val statement: String,
@@ -124,7 +130,8 @@ final class NeptuneAdapter(client: NeptunedataClient):
 
   private[neptune] def submitVerified(
       manifest: LoadManifest,
-      config: LoaderConfig
+      config: LoaderConfig,
+      mode: Mode
   ): java.util.Map[String, String] =
     require(
       Validation.errors(manifest).isEmpty && manifest.destination == "NEPTUNE",
@@ -136,6 +143,7 @@ final class NeptuneAdapter(client: NeptunedataClient):
       .format("csv")
       .s3BucketRegion(config.region)
       .iamRoleArn(config.roleArn)
+      .mode(mode)
       .failOnError(true)
       .userProvidedEdgeIds(true)
       .build()
@@ -145,17 +153,33 @@ final class NeptuneAdapter(client: NeptunedataClient):
 enum Claim:
   case Acquired, InProgress, Submitted, Unknown, Conflict
 
+private[neptune] trait SubmissionAttempt:
+  def submitted(response: Map[String, String]): Unit
+  def unknown(): Unit
+  def releaseUnsent(): Unit
+
 trait SubmissionLedger:
   def claim(manifest: LoadManifest): Claim
   def submitted(manifest: LoadManifest, response: Map[String, String]): Unit
   def unknown(manifest: LoadManifest): Unit
+
+  private[neptune] def reserve(manifest: LoadManifest): Either[Claim, SubmissionAttempt] =
+    claim(manifest) match
+      case Claim.Acquired =>
+        Right(new SubmissionAttempt:
+          def submitted(response: Map[String, String]): Unit =
+            SubmissionLedger.this.submitted(manifest, response)
+          def unknown(): Unit = SubmissionLedger.this.unknown(manifest)
+          def releaseUnsent(): Unit = unknown())
+      case unavailable => Left(unavailable)
 
 /** This port must bind decoded graph records to the immutable bytes at the supplied URI. */
 final case class VerifiedArtifact(
     uri: String,
     contentHash: String,
     recordCount: Long,
-    graph: GraphBatch
+    graph: GraphBatch,
+    private[neptune] val source: Option[VerifiedNeptuneSource] = None
 )
 trait ArtifactVerifier:
   def verify(manifest: LoadManifest): VerifiedArtifact
@@ -163,6 +187,31 @@ trait ArtifactVerifier:
 enum SubmitOutcome:
   case Submitted, InProgress, AlreadySubmitted, Unknown, Conflict
 
+object LoadCoordinator:
+  /** Production Spark loads use the pinned publication and its dedicated CSV prefix. */
+  def forSparkExport(
+      neptune: NeptunedataClient,
+      s3: S3Client,
+      exportUri: String,
+      publicationIndexHash: String,
+      ledger: SubmissionLedger
+  ): LoadCoordinator =
+    LoadCoordinator(
+      sparkLoader(neptune),
+      S3NeptuneArtifactVerifier(s3, exportUri, publicationIndexHash),
+      ledger
+    )
+
+  private[neptune] def sparkLoader(neptune: NeptunedataClient): NeptuneAdapter =
+    require(neptune != null, "missing Neptune client")
+    val configuration = neptune.serviceClientConfiguration().overrideConfiguration()
+    require(
+      configuration.retryStrategy().toScala.exists(_.maxAttempts() == 1),
+      "Neptune loader client must be configured for exactly one SDK attempt"
+    )
+    NeptuneAdapter(neptune)
+
+/** Explicit verifier injection is also available for isolated fixture loaders. */
 final class LoadCoordinator(
     adapter: NeptuneAdapter,
     verifier: ArtifactVerifier,
@@ -175,20 +224,45 @@ final class LoadCoordinator(
     )
     val actual = verifier.verify(manifest)
     require(
-      actual.uri == manifest.artifactUri && actual.contentHash == manifest.contentHash &&
-        actual.recordCount == manifest.recordCount && actual.graph == expected &&
-        actual.recordCount == expected.nodes.size.toLong + expected.edges.size.toLong,
+      actual.graph == expected,
       "artifact does not match manifest and graph"
     )
-    ledger.claim(manifest) match
-      case Claim.InProgress => SubmitOutcome.InProgress
-      case Claim.Submitted  => SubmitOutcome.AlreadySubmitted
-      case Claim.Unknown    => SubmitOutcome.Unknown
-      case Claim.Conflict   => SubmitOutcome.Conflict
-      case Claim.Acquired   =>
+    submitVerified(manifest, actual, config)
+
+  private[neptune] def submitVerified(
+      manifest: LoadManifest,
+      actual: VerifiedArtifact,
+      config: LoaderConfig,
+      mode: Mode = Mode.AUTO
+  ): SubmitOutcome =
+    require(
+      actual.uri == manifest.artifactUri && actual.contentHash == manifest.contentHash &&
+        actual.recordCount == manifest.recordCount &&
+        actual.recordCount == actual.graph.nodes.size.toLong + actual.graph.edges.size.toLong,
+      "artifact does not match manifest and graph"
+    )
+    val source = actual.source
+    require(
+      !actual.uri.stripSuffix("/").endsWith("/replay/neptune") ||
+        source.exists(s => s.uri == actual.uri && s.contentHash == actual.contentHash),
+      "Spark export requires exact Neptune prefix verification"
+    )
+    ledger.reserve(manifest) match
+      case Left(Claim.InProgress) => SubmitOutcome.InProgress
+      case Left(Claim.Submitted)  => SubmitOutcome.AlreadySubmitted
+      case Left(Claim.Unknown)    => SubmitOutcome.Unknown
+      case Left(Claim.Conflict)   => SubmitOutcome.Conflict
+      case Left(Claim.Acquired)   => throw IllegalStateException("claim is missing its receipt")
+      case Right(attempt)         =>
+        try source.foreach(_.confirmCurrent())
+        catch
+          case NonFatal(failure) =>
+            // An inventory failure occurs before the SDK call, so this claim can be released.
+            try attempt.releaseUnsent()
+            catch case NonFatal(release) if release ne failure => failure.addSuppressed(release)
+            throw failure
         try
-          import scala.jdk.CollectionConverters.*
-          val result = adapter.submitVerified(manifest, config).asScala.toMap
+          val result = adapter.submitVerified(manifest, config, mode).asScala.toMap
           val validId = result
             .get("loadId")
             .exists(id =>
@@ -197,12 +271,12 @@ final class LoadCoordinator(
                   .exists(c => c.isWhitespace || Character.isISOControl(c))
             )
           if validId then
-            ledger.submitted(manifest, result)
+            attempt.submitted(result)
             SubmitOutcome.Submitted
           else
-            ledger.unknown(manifest)
+            attempt.unknown()
             SubmitOutcome.Unknown
         catch
-          case scala.util.control.NonFatal(_) =>
-            ledger.unknown(manifest)
+          case NonFatal(_) =>
+            attempt.unknown()
             SubmitOutcome.Unknown

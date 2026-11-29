@@ -200,6 +200,11 @@ private[read] object ReadDocuments:
       values.size <= 64 && values.distinct == values && values.forall(identifier)
     def versions(values: Map[String, String]): Boolean =
       values.size <= 32 && values.forall((name, version) => identifier(name) && identifier(version))
+    def modelVersions(values: Map[String, String]): Boolean =
+      values.size <= 32 && values.forall((name, version) =>
+        identifier(name) && version != null && version.length <= 160 &&
+          version.matches("[A-Za-z0-9][A-Za-z0-9_.:/@#-]*")
+      )
     val validAudit = plan.queryId == input.queryId && text(plan.question, 4096) &&
       plan.seedEntityIds.size <= 64 &&
       plan.seedEntityIds.forall(text(_, 256)) && plan.parameters.size <= 32 &&
@@ -210,7 +215,7 @@ private[read] object ReadDocuments:
       ) && identifiers(audit.queryTemplateIds) && identifiers(audit.indexes) &&
       audit.scoreComponents.size <= 64 && audit.scoreComponents.forall(score =>
         identifier(score.name) && score.score.isFinite && score.weight.isFinite
-      ) && versions(audit.promptVersions) && versions(audit.modelVersions) &&
+      ) && versions(audit.promptVersions) && modelVersions(audit.modelVersions) &&
       audit.metadataFilters.size <= 32 && audit.retrievalModes.distinct == audit.retrievalModes
     val validAnswer = answer.queryId == input.queryId && answer.claims.size <= 128 &&
       answer.evidenceIds.size <= 128 && answer.evidenceIds.forall(bundleIds) &&

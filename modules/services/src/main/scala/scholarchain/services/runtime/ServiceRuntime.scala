@@ -100,9 +100,27 @@ object ServiceRuntime:
       cursorKey: Array[Byte],
       settings: ServiceRuntimeSettings = ServiceRuntimeSettings()
   ): ServiceApplication =
+    queryApplication(
+      execution,
+      store,
+      authorization,
+      operations,
+      settings,
+      Some(graph -> cursorKey)
+    )
+
+  private[runtime] def queryApplication(
+      execution: AuditedQueryExecution,
+      store: DynamoStore,
+      authorization: Authorization,
+      operations: Operations,
+      settings: ServiceRuntimeSettings,
+      graph: Option[(GraphReader, Array[Byte])] = None
+  ): ServiceApplication =
     val readers = new ReadExecutor(settings.readWorkers, settings.readQueue, "archive")
     val writers = new ReadExecutor(settings.readWorkers, settings.readQueue, "publish")
-    val graphReads = new ReadExecutor(settings.graphWorkers, settings.graphQueue, "graph")
+    val graphReads =
+      graph.map(_ => new ReadExecutor(settings.graphWorkers, settings.graphQueue, "graph"))
     val archive = new QueryArchive(store)
     lazy val queries: QueryService = new QueryService(
       new PublishingQueryExecution(
@@ -119,24 +137,19 @@ object ServiceRuntime:
       queries.close()
       readers.close()
       writers.close()
-      graphReads.close()
+      graphReads.foreach(_.close())
 
     try
       val reads =
         new QueryReadService(archive, queries.artifactState, readers, settings.readTimeoutMs)
-      val graphApi = new GraphReadService(
-        graph,
-        graphReads,
-        cursorKey,
-        settings.graphTimeoutMs,
-        circuitFailureThreshold = settings.graphCircuitFailureThreshold,
-        circuitResetMs = settings.graphCircuitResetMs
-      )
+      val graphApi = graph.zip(graphReads).map { case ((reader, cursorKey), executor) =>
+        graphService(reader, executor, cursorKey, settings)
+      }
       val dispatcher = new ApiDispatcher(
-        queries,
-        reads,
+        Some(queries),
+        Some(reads),
         graphApi,
-        reads,
+        Some(reads),
         componentAccess(authorization, settings),
         operations,
         settings.http
@@ -146,6 +159,48 @@ object ServiceRuntime:
       case NonFatal(error) =>
         close()
         throw error
+
+  private[runtime] def graphApplication(
+      graph: GraphReader,
+      authorization: Authorization,
+      operations: Operations,
+      cursorKey: Array[Byte],
+      settings: ServiceRuntimeSettings
+  ): ServiceApplication =
+    val graphReads = new ReadExecutor(settings.graphWorkers, settings.graphQueue, "graph")
+    try
+      val graphApi = graphService(graph, graphReads, cursorKey, settings)
+      new ServiceApplication(
+        new ApiDispatcher(
+          None,
+          None,
+          Some(graphApi),
+          None,
+          authorization,
+          operations,
+          settings.http
+        ),
+        () => graphReads.close()
+      )
+    catch
+      case NonFatal(error) =>
+        graphReads.close()
+        throw error
+
+  private def graphService(
+      graph: GraphReader,
+      graphReads: ReadExecutor,
+      cursorKey: Array[Byte],
+      settings: ServiceRuntimeSettings
+  ): GraphReadService =
+    new GraphReadService(
+      graph,
+      graphReads,
+      cursorKey,
+      settings.graphTimeoutMs,
+      circuitFailureThreshold = settings.graphCircuitFailureThreshold,
+      circuitResetMs = settings.graphCircuitResetMs
+    )
 
   private[runtime] def evidenceApplication(
       store: DynamoStore,

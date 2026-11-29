@@ -15,7 +15,7 @@ import scholarchain.core.model.{
 }
 import scholarchain.core.validation.Validation
 import scholarchain.core.wire.StrictJson.read as readJson
-import scholarchain.storage.neptune.VerifiedArtifact
+import scholarchain.storage.neptune.{GraphBatch, VerifiedArtifact}
 import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration
 import software.amazon.awssdk.core.document.Document
 import software.amazon.awssdk.services.neptunedata.NeptunedataClient
@@ -61,6 +61,20 @@ final class VerifiedGraphPathSupportReader(
     "verified graph exceeds the path support record limit"
   )
 
+  private val indexed = new IndexedGraphPathSupportReader(manifest.runId, graph, _ => artifact.uri)
+
+  def read(
+      scope: GraphScope,
+      edgeIds: Vector[String],
+      timeoutMillis: Int
+  ): Either[QueryIssue, Vector[PathEdgeSupport]] = indexed.read(scope, edgeIds, timeoutMillis)
+
+private[runtime] final class IndexedGraphPathSupportReader(
+    runId: String,
+    graph: GraphBatch,
+    workSource: String => String
+) extends PathSupportReader:
+
   private val coauthors = graph.coauthors.map { edge =>
     edge.edgeId -> (edge, PathFinder.retainedPublicationIds(edge))
   }.toMap
@@ -81,7 +95,7 @@ final class VerifiedGraphPathSupportReader(
       edgeIds.size > QueryBounds.MaxPathDepth * QueryBounds.MaxGraphLimit ||
       edgeIds.distinct != edgeIds || !edgeIds.forall(StableIds.isCoauthorEdgeId)
     then Left(QueryIssue.InvalidRequest("invalid path support selection"))
-    else if scope.runId != manifest.runId then
+    else if scope.runId != runId then
       Left(QueryIssue.Unsupported("path support is unavailable for the selected graph run"))
     else
       val records = Vector.newBuilder[PathEdgeSupport]
@@ -96,7 +110,7 @@ final class VerifiedGraphPathSupportReader(
           if scope.matches(relation.provenance, edge.windowStartYear, edge.windowEndYear)
         yield PathEdgeSupport(
           edge,
-          retained.map(workId => PathPublication(works(workId), artifact.uri)),
+          retained.map(workId => PathPublication(works(workId), workSource(workId))),
           relation
         )
         support match

@@ -1,22 +1,27 @@
 package scholarchain.spark
 
+import java.io.RandomAccessFile
+import java.net.URI
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.HexFormat
+import java.util.zip.GZIPOutputStream
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
+import scala.util.Using
 
 import munit.FunSuite
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.fs.{Path as HadoopPath}
+import org.apache.hadoop.io.{NullWritable, Text}
 import org.apache.parquet.hadoop.ParquetFileReader
 import org.apache.parquet.hadoop.util.HadoopInputFile
 import org.apache.parquet.schema.Type.Repetition.{OPTIONAL, REQUIRED}
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.{BINARY, INT32, INT64}
 import org.apache.parquet.schema.GroupType
-import org.apache.spark.HashPartitioner
+import org.apache.spark.{HashPartitioner, SparkException}
 import org.apache.spark.sql.SparkSession
 
 import scholarchain.core.ids.{IdHash, Normalization, StableIds}
@@ -125,6 +130,8 @@ final class SparkExportSuite extends FunSuite:
     val directory = Files.createDirectory(root.resolve(name))
     write(directory.resolve("works"), works)
     write(directory.resolve("mentions"), works.flatMap(_.authors))
+    val snapshots = works.flatMap(_.provenance.snapshotId).distinct.sorted
+    val inputRuns = works.map(_.provenance.runId).distinct.sorted
     val parameters = Map("policyVersion" -> "graph-export-v2")
     val digest = IdHash.textHash(name)
     val runId = StableIds.runId(
@@ -133,8 +140,8 @@ final class SparkExportSuite extends FunSuite:
       1,
       digest,
       1,
-      Vector(snapshot),
-      Vector(inputRun),
+      snapshots,
+      inputRuns,
       parameters
     )
     val run = RunManifest(
@@ -144,8 +151,8 @@ final class SparkExportSuite extends FunSuite:
       1,
       digest,
       1,
-      Vector(snapshot),
-      Vector(inputRun),
+      snapshots,
+      inputRuns,
       parameters
     )
     Files.writeString(directory.resolve("_run-manifest.json"), Wire.write(run), UTF_8)
@@ -171,6 +178,55 @@ final class SparkExportSuite extends FunSuite:
 
   private def decisions(file: Path, values: MatchDecision*): Path =
     Files.writeString(file, values.map(Wire.write(_)).mkString("", "\n", "\n"), UTF_8)
+
+  private def cloudSpec(input: Path, selected: Vector[Path] = Vector.empty): SparkExportMain.Spec =
+    def checksum(path: Path): String = sha(path).stripPrefix("sha256:")
+    val inventory = root.resolve(s"${input.getFileName}-inventory.json")
+    val rows = Using.resource(Files.walk(input)) { paths =>
+      paths.iterator.asScala
+        .filter(p => Files.isRegularFile(p))
+        .map { file =>
+          ujson.Obj("path" -> input.relativize(file).toString, "sha256" -> checksum(file))
+        }
+        .toVector
+    }
+    Files.writeString(
+      inventory,
+      ujson.write(
+        ujson.Obj(
+          "schemaVersion" -> 1,
+          "j09" -> ujson.Arr.from(rows),
+          "decisions" -> ujson.Arr.from(selected.map { file =>
+            ujson.Obj("uri" -> file.toUri.toASCIIString, "sha256" -> checksum(file))
+          })
+        )
+      ),
+      UTF_8
+    )
+    SparkExportMain.Spec(
+      input.toUri.toASCIIString,
+      "hdfs:///cloud-staging",
+      "fixture",
+      window,
+      2,
+      "test",
+      decisionPaths = selected.map(_.toUri.toASCIIString),
+      publishRoot = Some("s3://fixture/pipeline-work/cloud-test/spark/"),
+      j09ManifestSha256 = Some(checksum(input.resolve("_run-manifest.json"))),
+      inputInventory = Some(inventory.toUri.toASCIIString),
+      inputInventorySha256 = Some(checksum(inventory))
+    )
+
+  private def cloudRun(
+      spec: SparkExportMain.Spec,
+      staging: Path,
+      published: Path
+  ): SparkExportMain.Result = SparkExportMain.runCloud(
+    spark,
+    spec,
+    new HadoopPath(staging.toUri),
+    new HadoopPath(published.toUri)
+  )
 
   private def runExport(
       directory: Path,
@@ -569,6 +625,490 @@ final class SparkExportSuite extends FunSuite:
     assertEquals(provenance.getRepetition, REQUIRED)
     assertEquals(provenance.getType("sourceRecordIds").getRepetition, REQUIRED)
     assertEquals(provenance.getType("snapshotId").getRepetition, OPTIONAL)
+  }
+
+  test("exported vertices carry graph membership without reusing the legacy export") {
+    val upstreamRun = "run:" + "e" * 32
+    val upstream = Provenance(
+      SourceType.OpenAlex,
+      Vector("W1000000001"),
+      Some("snapshot:openalex:spark-test"),
+      upstreamRun,
+      Some("openalex-parse-v1"),
+      None
+    )
+    val sourceId = upstream.sourceRecordIds.head
+    val topicId = "topic:openalex:T10001"
+    val institutionId = "institution:openalex:I1000000001"
+    val workId = StableIds.workId(SourceType.OpenAlex, sourceId).toOption.get
+    val base = work("conf/test/Enriched", 2011, "A")
+    val mention = base.authors.head.copy(
+      mentionId = StableIds.mentionId(SourceType.OpenAlex, sourceId, 0),
+      workId = workId,
+      institutionIds = Vector(institutionId),
+      provenance = upstream
+    )
+    val enriched = base.copy(
+      workId = workId,
+      source = SourceType.OpenAlex,
+      sourceRecordId = sourceId,
+      venueId = Some("venue:openalex:S1000000001"),
+      authors = Vector(mention),
+      provenance = upstream
+    )
+    val topicLabel = "Storage, \"Distributed\""
+    val topicSource = upstream.copy(sourceRecordIds = Vector("T10001"))
+    val institutionSource = upstream.copy(sourceRecordIds = Vector("I1000000001"))
+    val input = fixture("graph-membership", Vector(enriched))
+    write(
+      input.resolve("topics"),
+      Vector(Topic(topicId, topicLabel, Normalization.label(topicLabel), None, topicSource))
+    )
+    write(
+      input.resolve("institutions"),
+      Vector(Institution(institutionId, "Example University", None, Some("US"), institutionSource))
+    )
+    write(
+      input.resolve("metadata"),
+      Vector(
+        SourceWorkMetadata(
+          workId,
+          SourceType.OpenAlex,
+          sourceId,
+          Vector.empty,
+          Vector(topicId),
+          None,
+          upstream
+        )
+      )
+    )
+
+    val outputRoot = root.resolve("graph-membership-output")
+    val spec = SparkExportMain.Spec(
+      input.toString,
+      outputRoot.toString,
+      "fixture",
+      window,
+      2,
+      "p06-analytics-v1"
+    )
+    // Freeze the pre-membership manifest for this exact J09 input and resolved configuration.
+    val legacyManifest = Using.resource(
+      getClass.getResourceAsStream("/pre-graph-membership-run-manifest.json")
+    )(file => read[RunManifest](String(file.readAllBytes(), UTF_8)))
+    val inputManifest = read[RunManifest](Files.readString(input.resolve("_run-manifest.json")))
+    assertEquals(legacyManifest.inputRunIds, Vector(inputManifest.runId))
+    def earlierManifest(version: String): RunManifest =
+      val parameters = legacyManifest.parameters.updated("exportFormatVersion", version)
+      val digest = IdHash.textHash(
+        ujson.write(ujson.Obj.from(parameters.toVector.sorted.map((k, v) => k -> ujson.Str(v))))
+      )
+      val runId = StableIds.runId(
+        legacyManifest.jobName,
+        legacyManifest.codeVersion,
+        legacyManifest.configVersion,
+        digest,
+        legacyManifest.attempt,
+        legacyManifest.inputSnapshotIds,
+        legacyManifest.inputRunIds,
+        parameters
+      )
+      legacyManifest.copy(runId = runId, configDigest = digest, parameters = parameters)
+    val earlier = Vector("2", "3").map(earlierManifest)
+    val legacyNodes = Vector(
+      GraphNode(topicId, NodeClass.Topic, topicLabel, Map.empty, topicSource),
+      GraphNode(
+        institutionId,
+        NodeClass.Institution,
+        "Example University",
+        Map.empty,
+        institutionSource
+      )
+    )
+    def seedEarlierExport(run: RunManifest, nodes: Vector[GraphNode]): Vector[Path] =
+      val suffix = s"run_id=${run.runId.stripPrefix("run:")}/window=2010-2012"
+      val base = s"s3://fixture/spark/$suffix"
+      val output = outputRoot.resolve(suffix)
+      val graph = output.resolve("replay/graph")
+      write(graph, nodes)
+      val graphPart = graph.resolve("part-00000")
+      val load = LoadManifest(
+        run.runId,
+        "S3",
+        s"$base/replay/graph/part-00000",
+        sha(graphPart),
+        2L,
+        Vector(inputManifest.runId),
+        SparkRecords.provenance(run.runId, inputManifest.runId)
+      )
+      Vector(
+        graphPart,
+        Files.writeString(output.resolve("_run-manifest.json"), Wire.write(run) + "\n"),
+        Files.writeString(output.resolve("_load-manifests.ndjson"), Wire.write(load) + "\n"),
+        Files.writeString(output.resolve("_counters.json"), "{\"nodes\":6}\n"),
+        Files.createFile(output.resolve("_SUCCESS"))
+      )
+    val legacyFiles = seedEarlierExport(legacyManifest, legacyNodes) ++
+      earlier.flatMap { manifest =>
+        val nodes = legacyNodes.map(n => n.copy(properties = Map("graphRunId" -> manifest.runId)))
+        seedEarlierExport(manifest, nodes)
+      }
+    val legacyHashes = legacyFiles.map(sha)
+
+    val result = SparkExportMain.run(spark, spec)
+    val exportRun = result.runManifest.runId
+    assertNotEquals(exportRun, legacyManifest.runId)
+    assert(earlier.forall(_.runId != exportRun))
+    assertNotEquals(result.runManifest.configDigest, legacyManifest.configDigest)
+    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("4"))
+    assertEquals(result.runManifest.inputRunIds, legacyManifest.inputRunIds)
+    assertEquals(result.runManifest.codeVersion, legacyManifest.codeVersion)
+    assertNotEquals(exportRun, upstreamRun)
+    val nodes = replay(result, "GraphNode").map(read[GraphNode]).map(n => n.nodeId -> n).toMap
+    assertEquals(nodes.size, 6)
+    assertEquals(nodes(topicId).provenance, topicSource)
+    assertEquals(nodes(institutionId).provenance, institutionSource)
+    assertEquals(nodes(workId).provenance.runId, exportRun)
+    assertEquals(nodes(workId).properties.get("year"), Some("2011"))
+
+    val output = Path.of(result.outputPath)
+    val vertexFiles = Using.resource(Files.list(output.resolve("replay/neptune"))) { files =>
+      files.iterator.asScala.filter(_.getFileName.toString.startsWith("vertices-")).toVector
+    }
+    val csv = spark.read
+      .option("header", "true")
+      .option("escape", "\"")
+      .option("mode", "FAILFAST")
+      .csv(vertexFiles.map(_.toString)*)
+    val rows = csv.take(7).map(row => csv.columns.zip(row.toSeq).toMap).toVector
+    assertEquals(rows.size, 6)
+    assertEquals(rows.map(_("~id").toString).toSet, nodes.keySet)
+    val membership = rows.map { row =>
+      val node = nodes(row("~id").toString)
+      assertEquals(row("displayName:String(single)"), node.label)
+      assertEquals(row("runId:String(single)"), node.provenance.runId)
+      assertEquals(
+        ujson.read(row("sourceRecordIds:String(single)").toString).arr.toVector,
+        node.provenance.sourceRecordIds.map(ujson.Str(_))
+      )
+      node.properties.get("graphRunId") -> row.get("graphRunId:String(single)").map(_.toString)
+    }
+    assertEquals(membership.distinct, Vector(Some(exportRun) -> Some(exportRun)))
+    val vertexHashes = vertexFiles.map(sha)
+    assertEquals(SparkExportMain.run(spark, spec), result)
+    assertEquals(vertexFiles.map(sha), vertexHashes)
+    assertEquals(legacyFiles.map(sha), legacyHashes)
+  }
+
+  test("cloud publication exposes verified files under the workflow prefix") {
+    val w = work("conf/test/PublishedPair", 2011, "A", "B")
+    val input = fixture("cloud-input", Vector(w))
+    val workPart = input.resolve("works/part-00000")
+    Using.resource(
+      new GZIPOutputStream(Files.newOutputStream(workPart.resolveSibling("part-00000.gz")))
+    ) { out =>
+      Files.copy(workPart, out)
+    }
+    Files.delete(workPart)
+    val link = decision(w.authors.head.mentionId, researcher(w.authors.head), MatchOutcome.Accepted)
+    val accepted = decisions(root.resolve("cloud-accepted.jsonl"), link)
+    val staging = root.resolve("cloud-staging")
+    val published = root.resolve("cloud-published")
+    val prefix = "s3://fixture/pipeline-work/cloud-test/spark"
+    val spec = cloudSpec(input, Vector(accepted))
+    def runExport() = cloudRun(spec, staging, published)
+    val result = runExport()
+    val runPart = s"run_id=${result.runManifest.runId.stripPrefix("run:")}"
+    val output = published.resolve(runPart).resolve("window=2010-2012")
+    assertEquals(result.baseUri, s"$prefix/$runPart/window=2010-2012")
+    assertEquals(result.runManifest.parameters.get("exportFormatVersion"), Some("4"))
+    assert(Files.isRegularFile(output.resolve("_SUCCESS")))
+    val publicationIndex = output.resolve("_publication-index.ndjson")
+    val publicationHash = sha(publicationIndex)
+    val metricsPrefix = s"${result.baseUri}/replay/runtime-metrics/part-"
+    val metricShards = result.manifests.filter(_.artifactUri.startsWith(metricsPrefix))
+    assert(metricShards.nonEmpty, "missing runtime metric shards")
+    assertEquals(
+      Files.readString(output.resolve("_SUCCESS"), UTF_8),
+      s"$publicationHash\n"
+    )
+    val index = Files
+      .readAllLines(publicationIndex, UTF_8)
+      .asScala
+      .map(ujson.read(_))
+      .map { row =>
+        row("path").str -> s"sha256:${row("sha256").str}"
+      }
+      .toMap
+    val manifestsPath = output.resolve("_load-manifests.ndjson")
+    assertEquals(index("_load-manifests.ndjson"), sha(manifestsPath))
+    val publishedManifests = Files
+      .readAllLines(manifestsPath, UTF_8)
+      .asScala
+      .map(read[LoadManifest])
+      .toVector
+    assertEquals(publishedManifests.filter(_.artifactUri.startsWith(metricsPrefix)), metricShards)
+    val metrics = metricShards.flatMap { manifest =>
+      val path = manifest.artifactUri.stripPrefix(result.baseUri + "/")
+      val shard = output.resolve(path)
+      assertEquals(manifest.destination, "S3")
+      assertEquals(manifest.runId, result.runManifest.runId)
+      assertEquals(manifest.contentHash, sha(shard))
+      assertEquals(index(path), manifest.contentHash)
+      val rows = Files.readAllLines(shard, UTF_8).asScala.map(read[ResearcherMetrics]).toVector
+      assertEquals(rows.size.toLong, manifest.recordCount)
+      rows
+    }
+    assertEquals(metrics.map(_.researcherId).sorted, w.authors.map(researcher).sorted)
+    assertEquals(result.counters("runtime-metrics"), metrics.size.toLong)
+    assertEquals(result.counters("runtime-metrics"), result.counters("researcher-metrics"))
+    metrics.foreach { row =>
+      assertEquals(row.publicationCount, 1L)
+      assertEquals(row.distinctCoauthorCount, 1L)
+      assertEquals(row.maximumTeamWorkIds, Vector(w.workId))
+      assertEquals((row.windowStartYear, row.windowEndYear), (2010, 2012))
+      assertEquals(row.provenance.runId, result.runManifest.runId)
+      assertEquals(row.provenance.policyVersion, Some("researcher-graph-analytics-v1"))
+    }
+    val selected = ujson.read(result.runManifest.parameters("decisionArtifacts")).arr.head
+    assertEquals(selected("uri").str, accepted.toUri.toASCIIString)
+    assertEquals(selected("sha256").str, sha(accepted))
+    assert(result.runManifest.inputRunIds.contains(decisionRun))
+    assertEquals(result.runManifest.parameters("sparkVersion"), spark.version)
+    Vector("scalaVersion", "javaVersion", "hadoopVersion").foreach { name =>
+      assert(result.runManifest.parameters(name).nonEmpty)
+    }
+    result.manifests.filter(_.destination != "NEPTUNE").foreach { manifest =>
+      assert(manifest.artifactUri.startsWith(result.baseUri + "/"))
+      val artifact = output.resolve(manifest.artifactUri.stripPrefix(result.baseUri + "/"))
+      assertEquals(sha(artifact), manifest.contentHash)
+    }
+    assertEquals(runExport(), result)
+    assertEquals(sha(publicationIndex), publicationHash)
+    Files.delete(output.resolve(metricShards.head.artifactUri.stripPrefix(result.baseUri + "/")))
+    intercept[IllegalArgumentException](runExport())
+    Files.delete(output.resolve("_SUCCESS"))
+    val error = intercept[IllegalArgumentException](runExport())
+    assert(error.getMessage.contains("incomplete cloud export"))
+    assert(!Files.exists(output.resolve("_SUCCESS")))
+  }
+
+  test("native publication preserves every maximum-team work in a real researcher profile") {
+    val orcids = Vector("0000-0002-1825-0097", "0000-0002-1694-233X")
+    val works = Vector.tabulate(36) { i =>
+      val row = work(f"conf/sigmod/Researcher65$i%02d", 2011, "A", "B")
+      row.copy(authors = row.authors.zip(orcids).map((a, id) => a.copy(orcid = Some(id))))
+    }
+    val input = fixture("cloud-profile-input", works)
+    val links = works.tail.flatMap(_.authors.zip(works.head.authors)).map { (mention, anchor) =>
+      decision(mention.mentionId, anchor.mentionId, MatchOutcome.Accepted)
+    }
+    val selected = decisions(root.resolve("cloud-profile-links.ndjson"), links*)
+    val result = runExport(input, root.resolve("cloud-profile-stage"), selected)
+    val stage = Path.of(result.outputPath)
+    val profiles = parts(stage.resolve("replay/vector-jobs"))
+      .flatMap(file => Files.readAllLines(file, UTF_8).asScala.map(read[SemanticDocument]))
+      .filter(_.documentType == DocumentType.ResearcherProfile)
+    assertEquals(profiles.size, 2)
+    val published = root.resolve("cloud-profile-published")
+    val metadata = Set("_run-manifest.json", "_load-manifests.ndjson", "_counters.json")
+    Using.resource(new CloudExportPublicationSuite.MetadataFileSystem) { local =>
+      local.initialize(URI.create("file:///"), new Configuration())
+      val target = new HadoopPath(published.toUri)
+      CloudExportPublication.publish(
+        local,
+        new HadoopPath(stage.toUri),
+        local,
+        target,
+        metadata,
+        result.baseUri
+      )
+      profiles.foreach { profile =>
+        val name = profile.textS3Uri.stripPrefix(result.baseUri + "/")
+        val expectedWorks = works.map(_.workId).toSet
+        assertEquals(profile.sourcePointers.filter(_.startsWith("work:")).toSet, expectedWorks)
+        val companion = published.resolve(s"$name.sources.json")
+        val json = ujson.read(Files.readString(companion, UTF_8))
+        assertEquals(json.arr.map(_.str).toVector, profile.sourcePointers)
+        assertEquals(
+          local.attributes(new HadoopPath(target, name)),
+          Map("sha256" -> profile.textHash, "sources-sha256" -> sha(companion))
+        )
+      }
+      CloudExportPublication.verify(local, target, metadata, result.baseUri)
+    }
+  }
+
+  test("one Spark partition exports more than 1024 embedding jobs as bounded shards") {
+    val input = fixture(
+      "vector-shard-limit",
+      Vector.tabulate(513)(i => work(s"conf/test/Vector$i", 2011, s"Vector researcher $i"))
+    )
+    val published = root.resolve("vector-shard-published")
+    val result = cloudRun(
+      cloudSpec(input).copy(partitions = 1),
+      root.resolve("vector-shard-stage"),
+      published
+    )
+    val output = published
+      .resolve(s"run_id=${result.runManifest.runId.stripPrefix("run:")}")
+      .resolve("window=2010-2012")
+    val index = Files
+      .readAllLines(output.resolve("_publication-index.ndjson"), UTF_8)
+      .asScala
+      .map(ujson.read(_))
+      .map(row => row("path").str -> s"sha256:${row("sha256").str}")
+      .toMap
+    val vectorShards = result.manifests.filter(_.destination == "S3_VECTORS")
+    assert(
+      vectorShards.forall(_.recordCount <= 1024),
+      clues(vectorShards.map(_.recordCount))
+    )
+    assertEquals(vectorShards.map(_.recordCount).sorted, Vector(2L, 1024L))
+    val documents = vectorShards.flatMap { manifest =>
+      val path = manifest.artifactUri.stripPrefix(result.baseUri + "/")
+      val file = output.resolve(path)
+      assert(Files.size(file) <= 8L * 1024 * 1024)
+      assertEquals(sha(file), manifest.contentHash)
+      assertEquals(index(path), manifest.contentHash)
+      val rows = Files.readAllLines(file, UTF_8).asScala.map(read[SemanticDocument]).toVector
+      assertEquals(rows.size.toLong, manifest.recordCount)
+      rows.map(_.documentId)
+    }
+    assertEquals(documents.size, 1026)
+    assertEquals(documents.distinct.sorted, documents)
+  }
+
+  private def writeVectorRows(output: Path, lineBytes: Vector[Int]): Unit =
+    spark.sparkContext
+      .parallelize(lineBytes, 1)
+      .map { size =>
+        val start = "{\"payload\":\""
+        val end = "\"}"
+        val payloadBytes = size - start.length - end.length - 1
+        val value = start + ("界" * (payloadBytes / 3)) + (" " * (payloadBytes % 3)) + end
+        NullWritable.get() -> new Text(value)
+      }
+      .saveAsNewAPIHadoopFile(
+        output.toString,
+        classOf[NullWritable],
+        classOf[Text],
+        classOf[BoundedVectorShardOutputFormat]
+      )
+
+  test("vector shards count UTF-8 bytes and allow the exact inclusive limit") {
+    val output = root.resolve("vector-shard-byte-limit")
+    val half = 4 * 1024 * 1024
+    writeVectorRows(output, Vector(half, half, half))
+    assertEquals(parts(output).map(Files.size).sorted, Vector(half.toLong, 2L * half))
+  }
+
+  test("a single oversized UTF-8 vector row fails before publication") {
+    val output = root.resolve("vector-shard-oversized-row")
+    val error = intercept[SparkException] {
+      writeVectorRows(output, Vector(8 * 1024 * 1024 + 1))
+    }
+    val causes = Iterator.iterate[Throwable](error)(_.getCause).takeWhile(_ != null)
+    assert(causes.exists { cause =>
+      Option(cause.getMessage).exists(_.contains("single vector job exceeds 8388608 UTF-8 bytes"))
+    })
+    assert(!Files.exists(output.resolve("_SUCCESS")))
+  }
+
+  test("cloud publication rejects a mismatched J09 manifest before writing output") {
+    val input = fixture("cloud-pinned-input", Vector(work("conf/test/Pinned", 2011, "A")))
+    val staging = root.resolve("cloud-pinned-staging")
+    val published = root.resolve("cloud-pinned-output")
+    val spec = cloudSpec(input).copy(j09ManifestSha256 = Some("0" * 64))
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, staging, published)
+    }
+    assert(error.getMessage.contains("J09 manifest SHA-256 mismatch"))
+    assert(!Files.exists(published))
+  }
+
+  test("cloud publication rejects a changed J09 part under the same manifest") {
+    val w = work("conf/test/ReplacedJ09", 2011, "A")
+    val input = fixture("cloud-replaced-j09", Vector(w))
+    val spec = cloudSpec(input)
+    write(input.resolve("works"), Vector(w.copy(year = Some(2012))))
+    val published = root.resolve("cloud-replaced-j09-output")
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, root.resolve("cloud-replaced-j09-stage"), published)
+    }
+    assert(error.getMessage.contains("works/part-00000"))
+    assert(error.getMessage.contains("SHA-256 mismatch"))
+    assert(!Files.exists(published))
+  }
+
+  test("cloud publication rejects changed decision bytes with the same provenance") {
+    val w = work("conf/test/ReplacedDecision", 2011, "A")
+    val input = fixture("cloud-replaced-decision", Vector(w))
+    val link = decision(w.authors.head.mentionId, researcher(w.authors.head), MatchOutcome.Accepted)
+    val accepted = decisions(root.resolve("cloud-replaced-accepted.jsonl"), link)
+    val spec = cloudSpec(input, Vector(accepted))
+    decisions(accepted, link.copy(confidence = 0.8))
+    val published = root.resolve("cloud-replaced-decision-output")
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, root.resolve("cloud-replaced-decision-stage"), published)
+    }
+    assert(error.getMessage.contains(accepted.getFileName.toString))
+    assert(error.getMessage.contains("SHA-256 mismatch"))
+    assert(!Files.exists(published))
+  }
+
+  test("cloud publication fails on an unlisted consumed object") {
+    val w = work("conf/test/Unlisted", 2011, "A")
+    val input = fixture("cloud-unlisted", Vector(w))
+    val spec = cloudSpec(input)
+    Files.copy(input.resolve("works/part-00000"), input.resolve("works/part-00001"))
+    val published = root.resolve("cloud-unlisted-output")
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, root.resolve("cloud-unlisted-stage"), published)
+    }
+    assert(error.getMessage.contains("unlisted J09 part"))
+    assert(!Files.exists(published))
+  }
+
+  test("cloud publication rejects duplicate, traversal and oversized inventory selections") {
+    val input = fixture("cloud-malformed", Vector(work("conf/test/Malformed", 2011, "A")))
+    val spec = cloudSpec(input)
+    val inventory = Path.of(URI.create(spec.inputInventory.get))
+    val original = Files.readString(inventory)
+    val published = root.resolve("cloud-malformed-output")
+    val staging = root.resolve("cloud-malformed-stage")
+    def reject(extraRows: Vector[ujson.Value], expected: String): Unit =
+      val document = ujson.read(original)
+      document("j09").arr ++= extraRows
+      Files.writeString(inventory, ujson.write(document), UTF_8)
+      val pinned = spec.copy(inputInventorySha256 = Some(sha(inventory).stripPrefix("sha256:")))
+      val error = intercept[IllegalArgumentException](cloudRun(pinned, staging, published))
+      assert(error.getMessage.contains(expected))
+      assert(!Files.exists(published))
+
+    reject(Vector(ujson.read(original)("j09").arr.head), "duplicate path")
+    reject(
+      Vector(ujson.Obj("path" -> "works/../outside", "sha256" -> ("0" * 64))),
+      "invalid J09 part path"
+    )
+    reject(
+      Vector.fill(256)(ujson.Obj("path" -> "works/part-12345", "sha256" -> ("0" * 64))),
+      "too many cloud input objects"
+    )
+  }
+
+  test("cloud publication rejects a source file that grows beyond the staging byte cap") {
+    val input = fixture("cloud-oversized", Vector(work("conf/test/Oversized", 2011, "A")))
+    val spec = cloudSpec(input)
+    Using.resource(new RandomAccessFile(input.resolve("works/part-00000").toFile, "rw")) {
+      _.setLength(64L * 1024L * 1024L + 1L)
+    }
+    val published = root.resolve("cloud-oversized-output")
+    val error = intercept[IllegalArgumentException] {
+      cloudRun(spec, root.resolve("cloud-oversized-stage"), published)
+    }
+    assert(error.getMessage.contains("cloud input exceeds byte limit"))
+    assert(!Files.exists(published))
   }
 
   test("the export enriches collaboration metrics on a triangle with a tail and isolates") {

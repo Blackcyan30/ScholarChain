@@ -1,0 +1,78 @@
+Phase 11 local verification output extracts
+
+Lines between BEGIN and END are verbatim.
+The extracts omit unrelated output and include local evidence only.
+
+Source: target/p11-p12-provenance-metrics-final-check.txt
+Selection: nine pass summaries and final elapsed line from the queued check.
+BEGIN QUEUED CHECK
+[info] Passed: Total 29, Failed 0, Errors 0, Passed 29
+[info] Passed: Total 56, Failed 0, Errors 0, Passed 56
+[info] Passed: Total 73, Failed 0, Errors 0, Passed 73
+[info] Passed: Total 152, Failed 0, Errors 0, Passed 152
+[info] Passed: Total 108, Failed 0, Errors 0, Passed 108, Ignored 1
+[info] Passed: Total 14, Failed 0, Errors 0, Passed 14
+[info] Passed: Total 772, Failed 0, Errors 0, Passed 772, Ignored 2
+[info] Passed: Total 128, Failed 0, Errors 0, Passed 128
+[info] Passed: Total 139, Failed 0, Errors 0, Passed 139
+[success] Total time: 330 s (0:05:30.0), completed Nov 24, 2026, 5:05:42 PM
+END QUEUED CHECK
+
+Source: target/release-4dd7b99-package.txt
+Selection: final five lines of package verification at the detached revision.
+BEGIN RELEASE PACKAGE
+#8 exporting layers 0.1s done
+#8 writing image sha256:b6c39eec72652117eb5d65abfee78de0a4580106277901506060a8d939685ed5 done
+#8 naming to docker.io/library/scholarchain-services:4dd7b997eaea48562c3204bf4a68a668e36763b1 done
+#8 DONE 0.1s
+==> release: package verified at scripts/target/release/4dd7b997eaea48562c3204bf4a68a668e36763b1
+END RELEASE PACKAGE
+
+Source: target/release-4dd7b99-smoke.txt
+Selection: complete packaged smoke output from the detached release.
+BEGIN RELEASE SMOKE
+query: verified claim, matching evidence evidence:02c50faf82d4d9a4d3c77d4827546324, idempotent replay
+evidence: the separate packaged role reads the same stored evidence
+graph: scoped node and two authenticated cursor pages from the Neptune stand-in
+worker: published nine unique vectors across a redelivery and acknowledged once
+fused: retrieved graph metrics and the worker's run-scoped semantic vector
+vector-only: retrieved descriptive evidence and abstained from graph ranking
+invalid graph configuration: exited before listening
+mismatched publication hash: exited before listening
+END RELEASE SMOKE
+
+Source: local archive verification from the detached release checkout.
+Selection: complete verification receipt.
+BEGIN ARCHIVE VERIFICATION
+{"commit": "4dd7b997eaea48562c3204bf4a68a668e36763b1", "dashboards": [], "manifestSha256": "681787f633eb5b296a02ddcc918c5857fabc445f0c55cf00fe118f067d25a314", "outcome": "succeeded", "runId": "offline-package-smoke", "schemaVersion": 1}
+END ARCHIVE VERIFICATION
+
+Source: packaged smoke replay at the service repair checkpoint.
+Selection: complete stdout from the unchanged service assembly, exit 0.
+JAR SHA-256: 6bca8e37373387a61d415943c7df15945dd21018ff76653199fd5fc9f3017cea
+BEGIN SERVICE REPAIR SMOKE
+query: verified claim, matching evidence evidence:062a161a574f8576fedd8979974e6129, idempotent replay
+evidence: the separate packaged role reads the same stored evidence
+graph: scoped node and two authenticated cursor pages from the Neptune stand-in
+Neptune telemetry: one redacted duration and error count per SDK query
+worker: published nine unique vectors across a redelivery and acknowledged once
+fused: retrieved graph metrics and the worker's run-scoped semantic vector
+vector-only: retrieved descriptive evidence and abstained from graph ranking
+invalid graph configuration: exited before listening
+mismatched publication hash: exited before listening
+foreign snapshot with the right publication hash: exited before listening
+END SERVICE REPAIR SMOKE
+
+Source: ../inbox/20261124T223307Z-infra-engineer-P11-CLEANUP-DISPATCH-R2.md
+Selection: test result lines from the uncommitted cleanup author's report.
+BEGIN CLEANUP AUTHOR REPORT
+TEST RESULTS: `python3 -B -m unittest scripts.tests.test_course_cleanup
+scripts.tests.test_course_cleanup_cli` passed all 34 tests.
+The new regressions produced two failures and one error before the repair.
+END CLEANUP AUTHOR REPORT
+
+Source: ../inbox/20261124T224447Z-infra-engineer-P13-CLEAN-CHECK-SMOKE.md
+Selection: failure evidence line from the clean-check repair author's report.
+BEGIN CLEAN CHECK AUTHOR REPORT
+The missing scratch directory and both Docker digest regressions failed before repair.
+END CLEAN CHECK AUTHOR REPORT

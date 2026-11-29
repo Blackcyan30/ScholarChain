@@ -177,6 +177,21 @@ class GuardOwnershipShellTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
 
 
+    def test_root_build_scratch_has_one_owner(self):
+        target = "target/hook-gate/receipt.txt"
+        self.check([f"printf x > {target}"], 0, agent="")
+        self.check([f"printf x > {target}"], 2, agent="factory-engineer")
+        allowed = self.hook({"file_path": target}, agent="", tool="Write")
+        denied = self.hook({"file_path": target}, agent="infra-engineer", tool="Write")
+        self.assertEqual(0, allowed.returncode, allowed.stderr)
+        self.assertEqual(2, denied.returncode, denied.stderr)
+
+    def test_scratch_shell_exception_is_documented(self):
+        matrix = (REPO / "docs/agents.md").read_text()
+        scope_note = "Explicit shell writes to root `target/` scratch follow its territory"
+        self.assertTrue(scope_note in matrix, "Section 2 must state the scratch exception")
+
+
 class GuardOwnershipGitTest(unittest.TestCase):
     """Two-track amendment: who may commit, on which branch, and what is never run."""
 
@@ -442,6 +457,13 @@ class GuardOwnershipGitTest(unittest.TestCase):
                     "git remote show origin", "git stash", "git stash list",
                     "git tag -f v1", "git restore notes.md", "git ls-remote origin",
                     "git show-branch", "git init /tmp/x"], 0)
+
+    def test_inspection_does_not_change_git_permissions(self):
+        self.check(["git add -- scripts/cleanup.sh"], 0)
+        self.check(["git add -- scripts/cleanup.sh"], 2, agent="infra-engineer")
+        self.check(["git diff -- scripts/cleanup.sh", "git config --get core.hooksPath"],
+                   0, agent="code-reviewer")
+        self.check(["git config core.hooksPath some/path"], 2)
 
     def test_hook_has_no_single_quote_inside_its_python(self):
         text = HOOK.read_text()

@@ -74,6 +74,93 @@ variable "course_cleanup_enabled" {
   }
 }
 
+variable "course_window_retirement_enabled" {
+  description = "Enable a separately approved ephemeral course retirement window."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.course_window_retirement_enabled || (
+      var.ephemeral && var.environment == "course" && !var.course_cleanup_enabled
+    )
+    error_message = "Automatic window retirement requires an ephemeral course and human cleanup disabled."
+  }
+}
+
+variable "course_window_admission" {
+  description = "Allow exactly one named workflow execution to begin before this UTC deadline."
+  type = object({
+    run_id    = string
+    launch_by = string
+  })
+  default = null
+
+  validation {
+    condition = var.course_window_admission == null ? true : (
+      var.course_window_retirement_enabled &&
+      can(regex("^[a-z0-9][a-z0-9-]{0,47}$", var.course_window_admission.run_id)) &&
+      can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", var.course_window_admission.launch_by)) &&
+      can(timecmp(var.course_window_admission.launch_by, var.course_window_admission.launch_by))
+    )
+    error_message = "Provide one exact run ID and valid launch-by UTC timestamp only for an approved retirement window."
+  }
+}
+
+variable "course_retire_nat" {
+  description = "Retire the course NAT, EIP and private egress routes while retaining public network wiring."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.course_retire_nat || (
+      var.enable_private_egress && (var.course_cleanup_enabled || var.course_window_retirement_enabled)
+    )
+    error_message = "Retire configured NAT only in approved course cleanup or an approved retirement window."
+  }
+}
+
+variable "course_unlock_neptune_deletion" {
+  description = "Allow Neptune deletion only after separate human-approved preparation."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.course_unlock_neptune_deletion || (var.course_cleanup_enabled && var.enable_neptune)
+    error_message = "Human Neptune preparation requires configured Neptune and approved course cleanup."
+  }
+}
+
+variable "course_window_neptune_deletion_waiver" {
+  description = "Opt into a pre-approved Neptune deletion-protection waiver for the approved retirement window."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.course_window_neptune_deletion_waiver || (
+      var.course_window_retirement_enabled && var.enable_neptune && var.course_window_admission != null
+    )
+    error_message = "The Neptune waiver requires configured Neptune and an exact approved run window."
+  }
+}
+
+variable "course_retire_neptune" {
+  description = "Retire the Neptune writer and cluster, retaining the encrypted final snapshot and network groups."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.course_retire_neptune || (
+      var.enable_neptune && (var.course_unlock_neptune_deletion || var.course_window_neptune_deletion_waiver)
+    )
+    error_message = "Neptune retirement requires a separate unlock or the approved window waiver."
+  }
+}
+
 variable "budget_notification_email" {
   description = "Optional AWS Budgets notification contact for a dedicated course account."
   type        = string

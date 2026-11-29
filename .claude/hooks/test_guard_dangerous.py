@@ -147,5 +147,86 @@ class GuardMaskNeverHidesCodeTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
 
 
+class GuardInspectionTest(unittest.TestCase):
+    def check(self, cases, expected):
+        for command in cases:
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    [HOOK], input=json.dumps({"tool_input": {"command": command}}),
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_cleanup_review_and_staging_pass(self):
+        self.check([
+            "git add -- scripts/cleanup.sh scripts/lib/phase12_parked_cleanup.py",
+            "git -C . --no-pager diff -- scripts/cleanup.sh",
+            "git show HEAD:scripts/cleanup.sh",
+            "git grep usage -- scripts/cleanup.sh",
+            "git grep --only-matching usage -- scripts/cleanup.sh",
+            "cat scripts/cleanup.sh",
+            "sed -n '1,80p' scripts/cleanup.sh",
+            "rg -n 'usage' scripts/cleanup.sh",
+            "nl -ba scripts/cleanup.sh",
+        ], 0)
+
+    def test_cleanup_execution_stays_blocked(self):
+        self.check([
+            "./scripts/cleanup.sh",
+            "bash ./scripts/cleanup.sh",
+            "source scripts/cleanup.sh",
+            "bash -c 'scripts/cleanup.sh'",
+            "git add -- scripts/cleanup.sh && bash scripts/cleanup.sh",
+            "rg --pre bash usage scripts/cleanup.sh",
+            "rg --pr'e' bash usage scripts/cleanup.sh",
+            "git grep --open-files-in-pager=cat usage -- scripts/cleanup.sh",
+            "git grep --open=cat usage -- scripts/cleanup.sh",
+            "git grep --op=cat usage -- scripts/cleanup.sh",
+            "git grep -Ocat usage -- scripts/cleanup.sh",
+            'rg "$(bash scripts/cleanup.sh)" docs',
+            "rg -n usage scripts/cleanup.sh | env bash",
+            "cat scripts/cleanup.sh | bash",
+            "sed -n '1,80p' scripts/cleanup.sh -e '1e bash scripts/cleanup.sh'",
+        ], 2)
+
+    def test_git_config_queries_pass_and_mutation_stays_blocked(self):
+        self.check([
+            "git config --get core.hooksPath",
+            "git -C . config --local --get-all core.hooksPath",
+            "git config get core.hooksPath",
+            "git config 'core.hooksPath'",
+        ], 0)
+        self.check([
+            "git config core.hooksPath some/path",
+            "git config --unset core.hooksPath",
+            "git config set core.hooksPath some/path",
+            "git -c core.hooksPath=some/path status",
+            "git config --get core.hooksPath && git config core.hooksPath some/path",
+        ], 2)
+
+    def test_secret_search_patterns_pass_and_file_reads_stay_blocked(self):
+        self.check([
+            "rg -n each.key infra/terraform",
+            "rg -g '*.tf' each.key infra/terraform",
+            "rg --glob='*.tf' each.key infra/terraform",
+            "rg each.key -g '*.tf' infra/terraform",
+            "rg each.key --glob='*.tf' infra/terraform",
+            "grep -n -e .env docs/agents.md",
+            "rg -F -- 'credentials.json' docs",
+            "rg -n --regexp=secrets/ docs",
+        ], 0)
+        self.check([
+            "cat '.env'",
+            "rg -n needle '.env'",
+            "rg -g '*.tf' each.key '.env'",
+            "rg each.key '.env' -g '*.tf'",
+            "grep -e needle 'example.key'",
+            "rg --regexp=needle 'credentials.json'",
+            "rg --regexp= '.env'",
+            "grep -f '.env' docs/agents.md",
+            "rg -n needle < '.env'",
+        ], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
