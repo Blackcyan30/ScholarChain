@@ -4,6 +4,7 @@ The stubs sit first on PATH in a temporary directory; no network, no AWS. The fa
 store is a folder, the call log is a file, so the tests can assert order and content.
 Run: python3 -B -m unittest discover -s tests/module-unit/datasets -p 'test_fetch_dblp_subset.py'
 """
+import base64
 import gzip
 import hashlib
 import json
@@ -32,16 +33,27 @@ path() { printf '%s/%s' "$STUB_STORE" "$(printf '%s' "${1#s3://}" | tr '/=' '__'
 case "$1 $2" in
   "s3 cp")
     if [[ "$4" == "-" ]]; then cat "$(path "$3")"
-    elif [[ "$3" == "-" ]]; then
-      if [[ -n "${STUB_UPLOAD_FAIL:-}" ]]; then cat >/dev/null; exit 1; fi
-      cat > "$(path "$4")"
+    elif [[ "$3" == "-" ]]; then echo "multipart stream upload is forbidden" >&2; exit 98
     else cp "$3" "$(path "$4")"; fi ;;
-  "s3 mv") mv "$(path "$3")" "$(path "$4")" ;;
-  "s3 rm") rm -f "$(path "$3")" ;;
+  "s3api put-object")
+    [[ -n "${STUB_PUT_FAIL:-}" && "$*" != *manifest.json* ]] && exit 1
+    [[ -n "${STUB_MANIFEST_FAIL:-}" && "$*" == *manifest.json* ]] && exit 1
+    key=""; body=""; sha=""; inm=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in --key) key="$2" ;; --body) body="$2" ;; --checksum-sha256) sha="$2" ;; --if-none-match) inm="$2" ;; esac
+      shift
+    done
+    if [[ "$key" == dblp-subset/* && "$inm" != "*" ]]; then
+      echo "AccessDenied: dblp-subset/* writes need If-None-Match *" >&2; exit 97
+    fi
+    cp "$body" "$(path "s3://bkt/$key")"
+    printf '%s' "$sha" > "$(path "s3://bkt/$key").sha" ;;
   "s3api head-object")
     bucket="$4"; key="$6"
     if [[ "$key" == *.xml.gz ]]; then echo "${STUB_SRC_SIZE:-1116142729}"
-    elif [[ -n "${STUB_HEAD_SIZE:-}" ]]; then echo "$STUB_HEAD_SIZE"
+    elif [[ "$*" == *--checksum-mode* ]]; then
+      f="$(path "s3://$bucket/$key")"
+      printf '%s\t%s\t%s\n' "${STUB_HEAD_SUM:-$(cat "$f.sha")}" "${STUB_HEAD_TYPE:-FULL_OBJECT}" "$(wc -c < "$f" | tr -d ' ')"
     else wc -c < "$(path "s3://$bucket/$key")" | tr -d ' '; fi ;;
   *) echo "unexpected aws call: $*" >&2; exit 99 ;;
 esac
@@ -75,7 +87,8 @@ class FetchScriptTests(unittest.TestCase):
             f.write_text(body); f.chmod(0o755)
         self.log = t / "calls.log"; self.log.write_text("")
         self.fixture = t / "fixture.gz"; self.fixture.write_bytes(self.big)
-        self.env = {**os.environ, "PATH": f"{self.stubs}:{os.environ['PATH']}",
+        self.scratch = t / "scratch"; self.scratch.mkdir()
+        self.env = {**os.environ, "SCHOLARCHAIN_SCRATCH_DIR": str(self.scratch), "PATH": f"{self.stubs}:{os.environ['PATH']}",
                     "RAW_BUCKET": "bkt", "SCHOLARCHAIN_CLOUD_JOB": "1",
                     "STUB_LOG": str(self.log), "STUB_STORE": str(self.store),
                     "STUB_FIXTURE": str(self.fixture)}
@@ -95,8 +108,6 @@ class FetchScriptTests(unittest.TestCase):
         return self.store / f"bkt_{key}".replace("/", "_").replace("=", "_")
 
     def assert_nothing_promoted(self):
-        self.assertFalse(self.obj(XML_KEY).exists())
-        self.assertFalse(self.obj(XML_KEY + ".staging").exists())
         self.assertFalse(any("manifest.json" in c for c in self.calls()))
 
     # refusals -------------------------------------------------------------------------
@@ -156,13 +167,26 @@ class FetchScriptTests(unittest.TestCase):
         self.assertEqual(man["sha256"], hashlib.sha256(xml).hexdigest())
         self.assertEqual(man["subset_rule"], "integrated-100k")
         self.assertEqual(xml.count(b"<article "), 102000)
-        self.assertFalse(self.obj(XML_KEY + ".staging").exists())
         calls = self.calls()
-        # order: upload to staging, size check, promote, and the manifest last of all
-        self.assertTrue(calls[-1].startswith("aws s3 cp ") and calls[-1].endswith(
-            "integrated-100k.manifest.json"), calls[-1])
-        self.assertIn("aws s3 mv", calls[-2])
-        self.assertIn("head-object", calls[-3])
+        # order: one put-object to the final key, head-object, and the manifest last of all
+        last = calls[-1]
+        self.assertTrue(last.startswith("aws s3api put-object "), last)
+        self.assertIn("--key " + XML_KEY[:-4] + ".manifest.json", last)
+        self.assertIn("--if-none-match *", last)
+        self.assertIn("--checksum-algorithm SHA256", last)
+        self.assertIn("head-object", calls[-2])
+        self.assertIn("--checksum-mode ENABLED", calls[-2])
+        put = calls[-3]
+        self.assertIn("aws s3api put-object", put)
+        self.assertIn("--checksum-algorithm SHA256", put)
+        self.assertIn("--if-none-match *", put)
+        self.assertIn("--key " + XML_KEY, put)
+        b64 = base64.b64encode(hashlib.sha256(xml).digest()).decode()
+        self.assertIn("--checksum-sha256 " + b64, put)
+        self.assertEqual(self.obj(XML_KEY + ".sha").read_text(), b64)
+        self.assertFalse(any(".staging" in c or "s3 mv" in c or "s3 rm" in c for c in calls))
+        self.assertEqual(sum("put-object" in c for c in calls), 2)
+        self.assertEqual(list(self.scratch.iterdir()), [])   # scratch file removed
 
     def test_https_run_ignores_reader_exit_on_early_stop(self):
         # curl cut by the producer closing the pipe ends non-zero; the run must still pass.
@@ -183,29 +207,71 @@ class FetchScriptTests(unittest.TestCase):
         self.check_success(r)
         self.assertFalse(any(c.startswith("curl ") for c in self.calls()))
 
-    # failures remove the staging object ----------------------------------------------
+    # failures write nothing and leave no scratch file -----------------------------------
 
-    def test_short_input_removes_staging_and_writes_no_manifest(self):
+    def assert_clean_failure(self, r):
+        self.assertNotEqual(r.returncode, 0)
+        self.assert_nothing_promoted()
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_short_input_uploads_nothing(self):
         self.fixture.write_bytes(self.short)
         r = self.run_script("--run", "--bound", "integrated-100k")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("staging object removed", r.stderr)
-        self.assertTrue(any(c.startswith("aws s3 rm") and c.endswith(".xml.staging")
-                            for c in self.calls()))
-        self.assert_nothing_promoted()
+        self.assert_clean_failure(r)
+        self.assertIn("nothing written to S3", r.stderr)
+        self.assertFalse(any("put-object" in c for c in self.calls()))
 
-    def test_upload_failure_removes_staging(self):
-        r = self.run_script("--run", "--bound", "integrated-100k", STUB_UPLOAD_FAIL="1")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("staging object removed", r.stderr)
-        self.assert_nothing_promoted()
+    def test_put_failure_writes_no_manifest(self):
+        r = self.run_script("--run", "--bound", "integrated-100k", STUB_PUT_FAIL="1")
+        self.assert_clean_failure(r)
+        self.assertIn("put-object", r.stderr)
 
-    def test_uploaded_size_mismatch_removes_staging(self):
-        r = self.run_script("--run", "--bound", "integrated-100k", STUB_HEAD_SIZE="7")
+    def test_manifest_failure_after_xml_names_key_and_remedy(self):
+        r = self.run_script("--run", "--bound", "integrated-100k", STUB_MANIFEST_FAIL="1")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("differs from the produced", r.stderr)
-        self.assertFalse(any("aws s3 mv" in c for c in self.calls()))
-        self.assert_nothing_promoted()
+        self.assertIn(XML_KEY, r.stderr)
+        self.assertIn("new snapshot label", r.stderr)
+        self.assertIn("human-only cleanup", r.stderr)
+        self.assertTrue(self.obj(XML_KEY).exists())
+
+    def test_non_full_object_checksum_type_writes_no_manifest(self):
+        r = self.run_script("--run", "--bound", "integrated-100k", STUB_HEAD_TYPE="COMPOSITE")
+        self.assert_clean_failure(r)
+        self.assertIn("head-object returned", r.stderr)
+
+    def test_checksum_mismatch_writes_no_manifest(self):
+        r = self.run_script("--run", "--bound", "integrated-100k", STUB_HEAD_SUM="AAAA")
+        self.assert_clean_failure(r)
+
+    def test_output_above_scratch_cap_is_refused(self):
+        r = self.run_script("--run", "--bound", "integrated-100k",
+                            SCHOLARCHAIN_SUBSET_MAX_BYTES="1000")
+        self.assert_clean_failure(r)
+        self.assertIn("exceeds 1000 bytes", r.stderr)
+        self.assertFalse(any("put-object" in c for c in self.calls()))
+
+    def test_bound_above_single_put_limit_is_refused(self):
+        r = self.run_script("--run", "--bound", "integrated-100k",
+                            SCHOLARCHAIN_SUBSET_MAX_BYTES=str(5 * 1024**3 + 1))
+        self.assert_clean_failure(r)
+        self.assertIn("5 GiB single PutObject limit", r.stderr)
+        self.assertEqual([c for c in self.calls() if c.startswith("curl")], [])
+
+    def test_each_bound_is_its_accepted_floor_plus_two_percent(self):
+        import re
+        text = (ROOT / "datasets" / "dataset-manifest.yaml").read_text()
+        block = text[text.index("        bounds:\n"):]
+        bounds = dict(re.findall(r"^ {10}([a-z]+-\d+k): (\d+)$", block.split("bound_margin")[0], re.M))
+        floors = dict(re.findall(r"^ {10}([a-z]+-\d+k): (\d+)$",
+                                 block.split("accepted_floors:")[1].split("\n        ")[0] + "\n"
+                                 if False else block.split("accepted_floors:\n")[1], re.M))
+        self.assertEqual(bounds, {"integrated-100k": "102000", "burst-250k": "255000"})
+        self.assertEqual({k: floors[k] for k in bounds}, {"integrated-100k": "100000", "burst-250k": "250000"})
+        for name, works in bounds.items():
+            self.assertGreaterEqual(int(works), int(floors[name]) * 1.02, name)
+        script = SCRIPT.read_text()
+        for name, works in bounds.items():
+            self.assertIn(f"{name}) works={works};", script)
 
 
 if __name__ == "__main__":
