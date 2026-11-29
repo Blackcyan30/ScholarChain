@@ -229,6 +229,7 @@ final class QueryService private[query] (
             // RUNNING was acknowledged before the result write began. Only storage can
             // decide whether that write or deadline expiration will win the revision.
             val pending = initial.session.copy(state = JobState.RUNNING)
+            if publication.detached() then record()
             Right(ApiSuccess.Accepted(QueryResponses.accepted(pending)))
           case Left(error) => Left(error)
 
@@ -255,7 +256,7 @@ final class QueryService private[query] (
           if expired then Left(ApiError.Timeout)
           else
             control.call(control.limit(deadline)) {
-              if publication.begin() then finish(active, result)
+              if publication.begin() then finish(active, result, Some(publication))
               else Left(ApiError.Timeout)
             }
       }
@@ -353,12 +354,16 @@ final class QueryService private[query] (
 
   private def finish(
       row: SessionRow,
-      result: Either[ApiError, ujson.Obj]
+      result: Either[ApiError, ujson.Obj],
+      publication: Option[QueryPublication] = None
   ): Either[ApiError, SessionRow] =
     val terminal = terminalSession(row.session, result)
     sessions.replace(row, terminal).flatMap {
       case true =>
         recordAsynchronous(terminal)
+        if terminal.mode == QueryMode.Synchronous && isCountable(terminal) &&
+          publication.exists(_.failureStored())
+        then record()
         Right(SessionRow(terminal, row.revision + 1L))
       case false => requireRow(lookup(row.session.queryId, row.session.scope))
     }
@@ -409,8 +414,11 @@ final class QueryService private[query] (
     * written. A synchronous failure is counted by the dispatcher in the response that carries it.
     */
   private def recordAsynchronous(row: QuerySession): Unit =
-    if row.mode == QueryMode.Asynchronous && row.state == JobState.FAILED &&
-      row.error.status >= 500
-    then
-      try metrics.record(Vector(Metric(MetricSink.Names.ApiErrors, 1, "Count")))
-      catch case NonFatal(_) => ()
+    if row.mode == QueryMode.Asynchronous && isCountable(row) then record()
+
+  private def isCountable(row: QuerySession): Boolean =
+    row.state == JobState.FAILED && row.error.status >= 500
+
+  private def record(): Unit =
+    try metrics.record(Vector(Metric(MetricSink.Names.ApiErrors, 1, "Count")))
+    catch case NonFatal(_) => ()
