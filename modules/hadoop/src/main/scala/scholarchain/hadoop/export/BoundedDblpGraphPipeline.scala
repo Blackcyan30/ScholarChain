@@ -28,7 +28,11 @@ import scholarchain.hadoop.team.{CoauthorPairExpansionJob, PublicationTeamJob}
 
 /** Verified single-file DBLP ingress for bounded Hadoop runs using cluster job configuration. */
 object BoundedDblpGraphPipeline:
-  private val SourceLimit = 64L * 1024 * 1024
+  /** Default bound, kept for the committed sample and older launchers. */
+  val DefaultSourceLimit: Long = 64L * 1024 * 1024
+
+  /** Hard ceiling for any run's signed input bound. */
+  val MaxSourceLimit: Long = 512L * 1024 * 1024
   private val MetadataLimit = 1024 * 1024
   private val Dataset = "dblp"
   private val DriverPolicy = "bounded-dblp-graph-v1"
@@ -39,8 +43,13 @@ object BoundedDblpGraphPipeline:
       outputBase: Path,
       snapshotLabel: String,
       codeVersion: String,
-      reducers: Int = 2
+      reducers: Int = 2,
+      maxInputBytes: Long = DefaultSourceLimit
   ):
+    require(
+      maxInputBytes > 0 && maxInputBytes <= MaxSourceLimit,
+      s"max input bytes must be between 1 and $MaxSourceLimit"
+    )
     require(sourceSha256.matches("[0-9a-f]{64}"), "invalid source SHA-256")
     require(reducers > 0 && codeVersion.trim.nonEmpty, "reducers and code version are required")
 
@@ -103,18 +112,34 @@ object BoundedDblpGraphPipeline:
   private def pinInput(spec: Spec, conf: Configuration, fs: FileSystem, output: Path): Path =
     val sourceFs = spec.input.getFileSystem(conf)
     val raw = sourceFs.getFileStatus(spec.input)
-    require(raw.isFile && raw.getLen > 0 && raw.getLen <= SourceLimit, "invalid bounded DBLP input")
+    require(raw.isFile && raw.getLen > 0, "invalid bounded DBLP input")
+    require(
+      raw.getLen <= spec.maxInputBytes,
+      s"bounded DBLP input of ${raw.getLen} bytes exceeds the ${spec.maxInputBytes} byte bound"
+    )
     val sourceDir = new Path(output, "_bounded-source")
     fs.mkdirs(sourceDir)
     val pinned = new Path(sourceDir, s"${spec.sourceSha256}.xml")
     if fs.exists(pinned) then
-      verifySource(sourceFs, raw.getPath, spec.sourceSha256, OutputStream.nullOutputStream())
-      verifySource(fs, pinned, spec.sourceSha256, OutputStream.nullOutputStream())
+      verifySource(
+        sourceFs,
+        raw.getPath,
+        spec.sourceSha256,
+        OutputStream.nullOutputStream(),
+        spec.maxInputBytes
+      )
+      verifySource(
+        fs,
+        pinned,
+        spec.sourceSha256,
+        OutputStream.nullOutputStream(),
+        spec.maxInputBytes
+      )
     else
       val pending = new Path(sourceDir, "input.pending")
       try
         Using.resource(fs.create(pending, true)) { out =>
-          verifySource(sourceFs, raw.getPath, spec.sourceSha256, out)
+          verifySource(sourceFs, raw.getPath, spec.sourceSha256, out, spec.maxInputBytes)
         }
         require(fs.rename(pending, pinned), s"could not publish verified DBLP input at $pinned")
       finally if fs.exists(pending) then fs.delete(pending, false)
@@ -124,7 +149,8 @@ object BoundedDblpGraphPipeline:
       fs: FileSystem,
       path: Path,
       expected: String,
-      output: OutputStream
+      output: OutputStream,
+      limit: Long
   ): Unit =
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = new Array[Byte](64 * 1024)
@@ -133,7 +159,7 @@ object BoundedDblpGraphPipeline:
       var n = input.read(buffer)
       while n >= 0 do
         total += n
-        require(total <= SourceLimit, s"bounded DBLP input exceeds $SourceLimit bytes")
+        require(total <= limit, s"bounded DBLP input exceeds $limit bytes")
         digest.update(buffer, 0, n)
         output.write(buffer, 0, n)
         n = input.read(buffer)
@@ -439,10 +465,10 @@ object BoundedDblpGraphPipeline:
     val required = Set("input", "source-sha256", "output-base", "snapshot-label", "code-version")
     require(
       required.subsetOf(options.keySet) && options.keySet.subsetOf(
-        required ++ Set("reducers", "result-file")
+        required ++ Set("reducers", "result-file", "max-input-bytes")
       ) && args.length == 2 * options.size,
       "expected --input --source-sha256 --output-base --snapshot-label --code-version " +
-        "[--reducers] [--result-file]"
+        "[--reducers] [--result-file] [--max-input-bytes]"
     )
     val resultFile = options.get("result-file").map(freshResultPath)
     val spec = Spec(
@@ -451,7 +477,8 @@ object BoundedDblpGraphPipeline:
       new Path(options("output-base")),
       options("snapshot-label"),
       options("code-version"),
-      options.get("reducers").fold(2)(_.toInt)
+      options.get("reducers").fold(2)(_.toInt),
+      options.get("max-input-bytes").fold(DefaultSourceLimit)(_.toLong)
     )
     val verified = runVerified(spec, new Configuration(), resultFile)
     resultFile.foreach(path => publishResult(path, spec, verified))
