@@ -2137,6 +2137,37 @@ class PhysicalVerificationTest(unittest.TestCase):
         with self.assertRaisesRegex(ops.OperationError, "limits are not both zero"):
             provider.verify_capacity({"graph"})
 
+    def test_companion_status_refuses_a_symlink_planted_in_staging(self):
+        # P14-SWEEP-INFRA item 4: the status write must never follow a planted link out of staging.
+        for planted in ("file", "directory"):
+            with self.subTest(planted=planted), TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                request = SimpleNamespace(approval=approval(), archive_dir=root / "scripts/target/evidence" / COMMIT / RUN)
+                source = root / "scripts/target/staging" / COMMIT / RUN
+                source.mkdir(parents=True)
+                outside = root / "outside"
+                outside.mkdir()
+                victim = outside / "companion-status.json"
+                victim.write_text("keep")
+                if planted == "file":
+                    (source / "grading").mkdir()
+                    (source / window.COMPANION_STATUS).symlink_to(victim)
+                else:
+                    (source / "grading").symlink_to(outside, target_is_directory=True)
+
+                def companions(_request, _outcome, _source, statuses=None):
+                    statuses.append({"path": "grading/smoke.json", "status": "missing"})
+                    return []
+
+                provider = window.AwsWindowProvider.__new__(window.AwsWindowProvider)
+                with patch.object(window.ops, "ROOT", root), patch.object(window.release_tools, "ROOT", root), \
+                        patch.object(window, "_companion_evidence", side_effect=companions), \
+                        patch.object(window.subprocess, "run") as camera:
+                    with self.assertRaisesRegex(ops.OperationError, "symbolic link"):
+                        provider.capture_archive(request, "succeeded", {})
+                camera.assert_not_called()
+                self.assertEqual(victim.read_text(), "keep")
+
     def test_camera_wrapper_builds_fixed_argv_and_proof_before_sealing(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

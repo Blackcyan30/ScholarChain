@@ -633,6 +633,9 @@ resource "aws_sfn_state_machine" "bounded" {
     aws_iam_role_policy.emr_bootstrap,
     aws_iam_role_policy.emr_ec2_pass,
     aws_iam_role_policy.emr_storage_key,
+    # CreateCluster names it through a local (so key retirement leaves the definition unchanged),
+    # which carries no implicit dependency.
+    aws_emr_security_configuration.bounded,
     aws_iam_role_policy_attachment.emr_service,
     aws_iam_role_policy_attachment.emr_ec2,
     aws_s3_bucket_policy.lake_tls["raw"],

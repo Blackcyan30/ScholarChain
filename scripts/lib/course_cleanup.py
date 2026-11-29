@@ -352,6 +352,9 @@ def authorize_cleanup(plan, *, target, plan_sha256, approval, reviewed_deletions
     _validate_protected(target.account, protected)
     _require(before.protected == protected, "before inventory differs from protected identities")
     protected_ids = set(asdict(protected).values())
+    # A KMS key's physical deletion ID is its key ID (UUID), the protected identity its ARN: match both.
+    protected_ids |= {value.rsplit("/", 1)[1] for value in protected_ids
+                      if isinstance(value, str) and value.startswith("arn:aws:kms:")}
     _require(not any(item.physical_id in protected_ids for item in deletions),
              "cleanup would delete a protected identity")
 

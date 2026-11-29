@@ -1230,8 +1230,16 @@ class AwsWindowProvider(readback.AwsRetirementReadback):
         companions = _companion_evidence(request, outcome, source, statuses)
         if statuses:
             status_path = source / COMPANION_STATUS
-            status_path.parent.mkdir(parents=True, exist_ok=True)
-            status_path.write_bytes(release_tools.encode_json({"schemaVersion": 1, "companions": statuses}))
+            ops.require(not status_path.parent.is_symlink() and not status_path.is_symlink(),
+                        "companion status staging must not be a symbolic link")
+            status_path.parent.mkdir(exist_ok=True)
+            ops.require(not status_path.parent.is_symlink(), "companion status staging must not be a symbolic link")
+            try:
+                descriptor = os.open(status_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+            except OSError:
+                raise ops.OperationError("companion status staging is unwritable or a symbolic link") from None
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(release_tools.encode_json({"schemaVersion": 1, "companions": statuses}))
             companions.append({"kind": "release-metadata", "path": COMPANION_STATUS})
         run_path = source / "run-window.json"
         contents = release_tools.encode_json(run_evidence(request.approval, outcome, run))

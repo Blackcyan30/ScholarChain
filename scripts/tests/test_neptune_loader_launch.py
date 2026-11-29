@@ -3,7 +3,9 @@
 ECS, CloudWatch Logs, Terraform and Git are stand-ins; every receipt the launcher writes is read
 back by the real watcher (`window_teardown.verify_loader`)."""
 
+from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -113,6 +115,8 @@ class Cloud:
                 fault = self.transient.pop(0)
                 if fault == "missing":
                     return {"tasks": [], "failures": [{"arn": arn, "reason": "MISSING"}]}
+                if fault == "unreachable":  # connect error or read timeout: CLI exit 255, no AWS code
+                    raise ops.OperationError("aws failed with exit 255")
                 raise ops.AwsCommandError(fault)
             assert flag("--cluster") == ECS_CLUSTER
             task = self.tasks[arn]
@@ -122,7 +126,10 @@ class Cloud:
             return {"tasks": [{key: value for key, value in task.items() if not key.startswith("_")}],
                     "failures": []}
         if (service, command) == ("logs", "get-log-events") and self.log_faults:
-            raise ops.AwsCommandError(self.log_faults.pop(0))
+            fault = self.log_faults.pop(0)
+            if fault == "unreachable":
+                raise ops.OperationError("aws timed out after 30s")
+            raise ops.AwsCommandError(fault)
         if (service, command) == ("logs", "get-log-events"):
             assert flag("--log-group-name") == LOG_GROUP
             stream = flag("--log-stream-name")
@@ -347,6 +354,60 @@ class LauncherTest(unittest.TestCase):
         cloud.transient = []
         self.assertEqual(self.launch(cloud), 0)
         self.assertEqual(cloud.count("run-task"), 1)
+
+    def test_an_unreachable_aws_cli_after_a_recorded_run_task_is_transient_never_refused(self):
+        # P14-SWEEP-INFRA item 1: exit 255 or a timeout raises OperationError, not AwsCommandError.
+        cloud = Cloud("verified")
+        cloud.transient = ["unreachable", "missing", "unreachable"]
+        cloud.log_faults = ["unreachable"]
+        self.assertEqual(self.launch(cloud), 0)
+        self.assertEqual(cloud.count("run-task"), 1)
+        self.assertEqual(self.watch(cloud)["outcome"], "succeeded")
+        self.setUp()
+        cloud = Cloud("verified")
+        cloud.transient = ["unreachable"] * 20
+        self.assertEqual(self.launch(cloud, wait_seconds=60), 4)
+        self.assertTrue(self.evidence.with_suffix(".task-1.json").is_file())
+        cloud.transient = []
+        self.assertEqual(self.launch(cloud), 0)
+        self.assertEqual(cloud.count("run-task"), 1)
+
+    def test_a_malformed_reply_after_a_recorded_run_task_is_held_and_resumable(self):
+        cloud = Cloud("verified")
+        original = cloud.aws
+
+        def garbled(service, command, *args, **kwargs):
+            reply = original(service, command, *args, **kwargs)
+            if command == "describe-tasks" and reply["tasks"] and reply["tasks"][0]["lastStatus"] == "STOPPED":
+                reply = json.loads(json.dumps(reply))
+                reply["tasks"][0]["stoppedAt"] = "not-a-time"
+            return reply
+
+        cloud.aws = garbled
+        self.assertEqual(self.launch(cloud), 4)
+        self.assertTrue(self.evidence.with_suffix(".task-1.json").is_file())
+        self.assertFalse(self.evidence.exists())
+        cloud.aws = original
+        self.assertEqual(self.launch(cloud), 0)
+        self.assertEqual(cloud.count("run-task"), 1)
+
+    def test_a_task_aged_out_of_describe_tasks_is_a_clear_operator_stop_never_a_rerun(self):
+        # P14-SWEEP-INFRA item 2: ECS keeps a stopped task visible for about an hour only.
+        cloud = Cloud("verified", stops_after=10_000)
+        self.assertEqual(self.launch(cloud, wait_seconds=60), 4)
+        self.clock += timedelta(hours=3)
+        cloud.transient = ["missing"] * 1000
+        for _ in range(2):
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                self.assertEqual(self.launch(cloud), 4)
+            message = stderr.getvalue()
+            self.assertIn("aged out of DescribeTasks", message)
+            self.assertNotIn("rerun the launcher", message)
+            self.assertIn("loader/neptune-loader/" + TASKS[0].rsplit("/", 1)[1], message)
+            self.assertIn("outcome=verified", message)
+        self.assertEqual(cloud.count("run-task"), 1)
+        self.assertFalse(self.evidence.exists())
 
     def test_an_unavailable_task_listing_between_attempts_is_held_not_refused(self):
         cloud = Cloud("pending", "verified")

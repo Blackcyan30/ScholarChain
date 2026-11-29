@@ -8,8 +8,9 @@ checks the watcher's seal, calls ECS RunTask once with an idempotency token, rec
 durably in `loader.task-N.json`, waits for the task to stop and rewrites `loader.json` (every
 attempt, in order) atomically. It re-runs only after a `pending` outcome. An unclear RunTask result
 writes no receipt entry and is never resubmitted; a later invocation resumes a recorded task
-without a second RunTask. Exit codes: 0 verified load, 3 still pending, 4 held or terminal failure,
-1 refused before any launch.
+without a second RunTask; any AWS CLI or response fault after a recorded RunTask is held, never
+refused. A recorded task that has aged out of DescribeTasks is an operator stop, never a rerun.
+Exit codes: 0 verified load, 3 still pending, 4 held or terminal failure, 1 refused before any launch.
 """
 
 import argparse
@@ -40,6 +41,9 @@ RERUN_SECONDS = 20
 LOG_READS = 6
 MAX_ATTEMPTS = 20
 MAX_WAIT_SECONDS = 3600
+# RunTask's eventual consistency lasts seconds and ECS lists a stopped task for about an hour, so a
+# recorded task still MISSING this long after its attempt record has aged out of DescribeTasks.
+AGED_OUT = timedelta(minutes=15)
 # RunTask errors that prove no task was created; anything else is an unclear result.
 DEFINITIVE_REFUSALS = frozenset({
     "AccessDeniedException", "InvalidParameterException", "ClientException", "ClusterNotFoundException",
@@ -185,6 +189,18 @@ def task_record(loader, number):
     return loader.evidence.with_suffix(f".task-{number}.json")
 
 
+def recorded_run_task(loader):
+    """True once any attempt of this window recorded a RunTask result (a task ARN)."""
+    prefix = f"{loader.evidence.stem}.task-"
+    return any(entry.startswith(prefix) and entry.endswith(".json") for entry in os.listdir(loader.evidence.parent))
+
+
+def aged_after(loader, number):
+    """The moment after which a MISSING answer for attempt `number` means the task aged out."""
+    record = release_tools.json_object(release_tools.limited_bytes(loader.attempt(number)), "loader attempt record")
+    return window._stamp(record.get("createdAt"), "loader attempt createdAt") + AGED_OUT
+
+
 def read_receipt(approval):
     loader = approval.loader
     if not os.path.lexists(loader.evidence):
@@ -222,9 +238,13 @@ def outcome(entry):
     return "terminal"
 
 
+def log_stream(launch, task_arn):
+    return f"{launch['logPrefix']}/{CONTAINER}/{task_arn.rsplit('/', 1)[1]}"
+
+
 def loader_document(target, launch, task_arn):
     """The one outcome document the container printed, copied verbatim, or None when unclear."""
-    stream = f"{launch['logPrefix']}/{CONTAINER}/{task_arn.rsplit('/', 1)[1]}"
+    stream = log_stream(launch, task_arn)
     try:
         reply = target.aws("logs", "get-log-events", "--log-group-name", launch["logGroup"],
                            "--log-stream-name", stream, "--start-from-head", "--limit", "1000")
@@ -244,21 +264,40 @@ def loader_document(target, launch, task_arn):
     return (found[0] if len(found) == 1 else None), len(found) > 1
 
 
-def finish(target, approval, launch, task_arn, deadline, sleep, monotonic):
+def aged_out(target, launch, task_arn):
+    """The operator stop for a recorded task ECS no longer lists, with the durable log evidence."""
+    try:
+        document, ambiguous = loader_document(target, launch, task_arn)
+    except ops.OperationError:
+        document, ambiguous = None, False
+    seen = ("more than one outcome document" if ambiguous else "no outcome document" if document is None
+            else f"outcome={document.get('outcome')} loadId={document.get('loadId')}")
+    return Held(f"loader task {task_arn} aged out of DescribeTasks, so its stop facts are gone; the launcher "
+                "never relaunches it and every invocation gives this same answer. Operator stop: settle the "
+                f"window by hand from the loader log {launch['logGroup']} {log_stream(launch, task_arn)} "
+                f"({seen}) and the Neptune load status")
+
+
+def finish(target, approval, launch, task_arn, deadline, sleep, monotonic, now, aged_at):
     """Wait for the task to stop and build its receipt entry; an expired wait leaves the attempt open."""
     loader = approval.loader
     while True:
         # DescribeTasks is eventually consistent right after RunTask, and the CLI makes one attempt
-        # (AWS_MAX_ATTEMPTS=1): a MISSING answer or an AWS error is waited out, never resubmitted.
+        # (AWS_MAX_ATTEMPTS=1): a MISSING answer, an AWS error or an unreachable CLI (connect
+        # error, read timeout, exit 255) is waited out, never resubmitted.
         task, transient = None, None
         try:
             reply = target.aws("ecs", "describe-tasks", "--cluster", loader.cluster_arn, "--tasks", task_arn)
         except ops.AwsCommandError as error:
             transient = error.code
+        except ops.OperationError:
+            transient = "unreachable"
         else:
             tasks = reply.get("tasks") if isinstance(reply, dict) else None
             failures = reply.get("failures") if isinstance(reply, dict) else None
             if tasks == [] and failures == [{"arn": task_arn, "reason": "MISSING"}]:
+                if now() >= aged_at:
+                    raise aged_out(target, launch, task_arn)
                 transient = "MISSING"
             else:
                 held(isinstance(tasks, list) and len(tasks) == 1 and tasks[0].get("taskArn") == task_arn,
@@ -284,8 +323,8 @@ def finish(target, approval, launch, task_arn, deadline, sleep, monotonic):
         for read in range(LOG_READS):
             try:
                 document, ambiguous = loader_document(target, launch, task_arn)
-            except ops.AwsCommandError as error:
-                ops.step(f"loader log not readable yet ({error.code})")
+            except ops.OperationError as error:
+                ops.step(f"loader log not readable yet ({getattr(error, 'code', 'unreachable')})")
                 document, ambiguous = None, False
             if document is not None or ambiguous:
                 break
@@ -373,6 +412,12 @@ def launch(args, target, *, now=_now, sleep=time.sleep, monotonic=time.monotonic
     except Held as error:
         print(f"==> loader launch held: {error}", file=sys.stderr, flush=True)
         return EXIT_HELD
+    except (ops.OperationError, release_tools.ReleaseError) as error:
+        if not recorded_run_task(loader):
+            raise  # refused before any launch
+        print(f"==> loader launch held: {error}; a RunTask is recorded, so rerun the launcher, which resumes "
+              "it and never sends a second RunTask", file=sys.stderr, flush=True)
+        return EXIT_HELD
 
 
 def attempts(target, approval, launch_spec, deadline, now, sleep, monotonic):
@@ -394,7 +439,8 @@ def attempts(target, approval, launch_spec, deadline, now, sleep, monotonic):
             held(recorded.get("attempt") == records and isinstance(recorded.get("taskArn"), str)
                  and {key: recorded.get(key) for key in approval.keys()} == approval.keys(),
                  f"loader task record {records} belongs to another window")
-            entry = finish(target, approval, launch_spec, recorded["taskArn"], deadline, sleep, monotonic)
+            entry = finish(target, approval, launch_spec, recorded["taskArn"], deadline, sleep, monotonic, now,
+                           aged_after(loader, records))
             write_receipt(approval, {**document, "attempts": [*entries, entry]})
             continue
         held(records == len(entries), "loader attempt records and receipt entries disagree")
@@ -416,7 +462,8 @@ def attempts(target, approval, launch_spec, deadline, now, sleep, monotonic):
             write_receipt(approval, {**document, "attempts": [
                 *entries, {"launch": None, "task": None, "loader": None}]})
             return EXIT_HELD
-        entry = finish(target, approval, launch_spec, task_arn, deadline, sleep, monotonic)
+        entry = finish(target, approval, launch_spec, task_arn, deadline, sleep, monotonic, now,
+                       aged_after(loader, number))
         write_receipt(approval, {**document, "attempts": [*entries, entry]})
 
 

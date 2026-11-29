@@ -963,5 +963,17 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
                 self.render(rejected)
 
 
+
+class WorkflowDependencyTest(unittest.TestCase):
+    def test_the_state_machine_waits_for_the_emr_security_configuration(self):
+        # P14-SWEEP-INFRA item 5: CreateCluster names the configuration through a local, which
+        # carries no dependency, so a first apply could publish a workflow whose clusters fail.
+        source = (COURSE / "workflow.tf").read_text()
+        body = source.split('resource "aws_sfn_state_machine" "bounded" {', 1)[1].split("\n}\n", 1)[0]
+        depends = body.split("  depends_on = [", 1)[1].split("\n  ]", 1)[0]
+        self.assertIn("SecurityConfiguration = local.pipeline_security_configuration", source)
+        self.assertIn("aws_emr_security_configuration.bounded,", depends.split())
+
+
 if __name__ == "__main__":
     unittest.main()
