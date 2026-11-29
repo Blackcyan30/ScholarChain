@@ -19,12 +19,14 @@
   },
   "input_registry": {
     "path": "datasets/dataset-manifest.yaml",
-    "sha256": "312e95960de8755b50a11f5c357c36f7bd6a6ee8598ecfeeaac0911f7d5189a7"
+    "sha256": "b534074611a625ca29fb3537d671be3f8632ec9725a0fcf7e28a9b94f8ebf248"
   },
   "dataset_requirements": {
     "source_snapshot": "snapshot:dblp:2026-11-01",
+    "dblp_bound_label": "integrated-100k",
+    "accepted_works_floor": 100000,
     "minimum_dblp_works": 100000,
-    "maximum_dblp_works": 100000,
+    "maximum_dblp_works": 102000,
     "minimum_distinct_text_chunks": 10000,
     "maximum_distinct_text_chunks": 10000,
     "enrichment": [

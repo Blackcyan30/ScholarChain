@@ -11,9 +11,9 @@ python3 -B -m unittest discover -s experiments/phase15-course
 
 | Draft | Planned workload | Elapsed bound | Line estimate |
 | --- | --- | ---: | ---: |
-| [Integrated](integrated.json) | 100,000 works and 10,000 distinct chunks | 5 h | $3.69 |
-| [A](a-baseline.json) | The same 100,000 works at minimum EMR capacity | 3 h | $1.50 |
-| [B](b-burst.json) | 250,000 works, target 1 million coauthor edges | 5 h | $3.34 |
+| [Integrated](integrated.json) | Up to 102,000 works (floor 100,000) and 10,000 distinct chunks | 5 h | $3.69 |
+| [A](a-baseline.json) | The same subset (up to 102,000 works, floor 100,000) at minimum EMR capacity | 3 h | $1.50 |
+| [B](b-burst.json) | Up to 255,000 works (floor 250,000), target 1 million coauthor edges | 5 h | $3.34 |
 | [C](c-embedding-backlog.json) | 1,000 chunks in 20 queued shards of 50 | 1 h | $0.45 |
 | [D](d-query-load.json) | 600 POSTs at 1, 10, 50, and 100 clients | 45 min | $0.75 |
 | [E](e-retrieval-modes.json) | 30 cases in three modes, <=900 reads | 30 min | $0.30 |
@@ -33,7 +33,7 @@ See the [reviewed offline handoff][handoff] for terms, cost estimates, and gaps.
   digest, ordered dataset manifest digest, S3 object versions and sizes, and approval.
   Record the pinned source snapshot and exact counts and bytes per selected dataset.
   Prepare the bounded corpus cloud-side after approval.
-- Run the 100,000-work subset before B's larger cohort.
+- Run the 100,000-floor subset before B's larger cohort.
   B uses at most two additional Spot task nodes and four Spot node-hours total.
   Bind its reviewed scaling mode and record both capacity changes in `capacity.jsonl`.
   If B misses the edge threshold, keep the outcome and reconcile the next run's bound.
