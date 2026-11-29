@@ -19,8 +19,10 @@ from test_phase12_ops import ACCOUNT, COMMIT, GATE, ops
 
 
 ROOT = ops.ROOT
-BUILD_STAGING_JAR = ops.build_staging_jar
+BUILD_STAGING_JAR = ops.build_staging_jars
 JAR_NAME = "hadoop-0.1.0-SNAPSHOT.jar"
+# G3 (P14-T2): the Spark assembly the spark-j09 workflow reads is staged in the same signed manifest.
+SPARK_JAR_NAME = "sparkAnalytics-0.1.0-SNAPSHOT.jar"
 RAW_KEY = "bounded/dblp/sample/dblp-sample.xml"
 SAMPLE = "datasets/samples/dblp/dblp-sample.xml"
 SAMPLE_SHA = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
@@ -88,6 +90,8 @@ class HadoopStagingTests(unittest.TestCase):
         self.common_dir.mkdir()
         self.jar = self.root / JAR_NAME
         self.write_jar(self.jar, b"fresh assembly")
+        self.spark_jar = self.root / SPARK_JAR_NAME
+        self.write_spark_jar(self.spark_jar, b"fresh spark assembly")
         self.args = SimpleNamespace(
             environment="course", account=ACCOUNT, profile="approved-course", resume=False,
             manifest=self.root / "manifest.json", dry_run=True, human_gate=None, receipt=None,
@@ -97,7 +101,7 @@ class HadoopStagingTests(unittest.TestCase):
         self.dirty = ""
         for name, kwargs in (("ROOT", {"new": self.root}),
                              ("git", {"side_effect": self.git}),
-                             ("build_staging_jar", {"side_effect": self.build})):
+                             ("build_staging_jars", {"side_effect": self.build})):
             mocked = patch.object(ops, name, **kwargs)
             mocked.start()
             self.addCleanup(mocked.stop)
@@ -108,12 +112,20 @@ class HadoopStagingTests(unittest.TestCase):
             archive.writestr("scholarchain/hadoop/graphoutput/BoundedDblpGraphPipeline.class", driver)
             archive.writestr("scala/Predef.class", b"test")
 
+    @staticmethod
+    def write_spark_jar(jar, driver):
+        with ZipFile(jar, "w") as archive:
+            archive.writestr("scholarchain/spark/SparkExportMain.class", driver)
+            archive.writestr("scala/Predef.class", b"test")
+
     def build(self, commit, scratch):
         self.assertEqual(commit, COMMIT)
         assembly = scratch / "release/target/jobs" / JAR_NAME
         assembly.parent.mkdir(parents=True)
         shutil.copyfile(self.jar, assembly)
-        return assembly
+        spark = assembly.parent / SPARK_JAR_NAME
+        shutil.copyfile(self.spark_jar, spark)
+        return assembly, spark
 
     @staticmethod
     def blob(path):
@@ -151,7 +163,7 @@ APPROVED-STAGING-AWS-ACCOUNT: {ACCOUNT}
 APPROVED-STAGING-AWS-PROFILE: approved-course
 APPROVED-STAGING-MANIFEST-SHA256: {digest}
 APPROVED-STAGING-ATTEMPT-ID: staging-1
-APPROVED-STAGING-PUT-OBJECTS: sample,hadoopJar,publisher,ops
+APPROVED-STAGING-PUT-OBJECTS: sample,hadoopJar,publisher,ops,sparkJar
 STAGING-COST-ESTIMATE-USD: 0.01
 APPROVED-STAGING-LIMIT-USD: 0.10
 STAGING-BUDGET-REMAINING-USD: 25.00
@@ -164,7 +176,7 @@ STAGING-BUDGET-REMAINING-USD: 25.00
     def actions(self):
         return [request[1] for request in self.target.requests]
 
-    def test_dry_run_is_deterministic_locally_and_binds_the_exact_four_destinations(self):
+    def test_dry_run_is_deterministic_locally_and_binds_the_exact_five_destinations(self):
         ops.stage_hadoop(self.args, self.target)
         first = self.args.manifest.read_bytes()
         self.args.manifest = self.root / "repeat.json"
@@ -181,9 +193,11 @@ STAGING-BUDGET-REMAINING-USD: 25.00
         self.assertEqual([(item["bucket"].rsplit("-", 1)[-1], item["key"]) for item in objects], [
             ("raw", RAW_KEY), ("artifact", prefix + JAR_NAME),
             ("artifact", prefix + "bounded_hadoop_publication.py"),
-            ("artifact", prefix + "phase12_ops.py"),
+            ("artifact", prefix + "phase12_ops.py"), ("artifact", prefix + SPARK_JAR_NAME),
         ])
-        files = [self.root / SAMPLE, self.jar, *(self.root / path for path in SCRIPT_PATHS)]
+        self.assertEqual([item["objectId"] for item in objects], ["sample", "hadoopJar", "publisher", "ops", "sparkJar"])
+        self.assertEqual(document["schemaVersion"], 3)
+        files = [self.root / SAMPLE, self.jar, *(self.root / path for path in SCRIPT_PATHS), self.spark_jar]
         for item, local in zip(objects, files):
             content = local.read_bytes()
             self.assertEqual(item["bucket"], document["bucketPrefix"] + (
@@ -210,6 +224,10 @@ STAGING-BUDGET-REMAINING-USD: 25.00
         self.jar.write_bytes(b"not an assembly")
         with self.assertRaisesRegex(ops.OperationError, "Hadoop assembly"):
             ops.stage_hadoop(self.args, self.target)
+        self.write_jar(self.jar, b"fresh assembly")
+        self.spark_jar.write_bytes(b"not an assembly")
+        with self.assertRaisesRegex(ops.OperationError, "Spark assembly"):
+            ops.stage_hadoop(self.args, self.target)
         self.assertEqual(self.actions(), [])
         self.assertFalse(self.args.manifest.exists())
 
@@ -230,13 +248,17 @@ STAGING-BUDGET-REMAINING-USD: 25.00
 
     def test_signed_manifest_cannot_authorize_different_local_bytes(self):
         manifest = self.approve()
-        digest = manifest["objects"][1]["sha256"]
-        cached = self.common_dir / "scholarchain-hadoop-staging/builds" / COMMIT / digest / JAR_NAME
-        with ZipFile(cached, "a") as archive:
-            archive.writestr("new-entry", b"different jar bytes")
-        with self.assertRaisesRegex(ops.OperationError, "differ from the approved manifest"):
-            ops.stage_hadoop(self.args, self.target)
-        self.assertEqual(self.actions(), [])
+        for index, name in ((1, JAR_NAME), (4, SPARK_JAR_NAME)):
+            with self.subTest(name=name):
+                digest = manifest["objects"][index]["sha256"]
+                cached = self.common_dir / "scholarchain-hadoop-staging/builds" / COMMIT / digest / name
+                original = cached.read_bytes()
+                with ZipFile(cached, "a") as archive:
+                    archive.writestr("new-entry", b"different jar bytes")
+                with self.assertRaisesRegex(ops.OperationError, "differ from the approved manifest"):
+                    ops.stage_hadoop(self.args, self.target)
+                self.assertEqual(self.actions(), [])
+                cached.write_bytes(original)
 
     def test_wrong_identity_wrong_region_and_preexisting_mismatch_fail_before_any_put(self):
         manifest = self.approve()
@@ -272,31 +294,31 @@ STAGING-BUDGET-REMAINING-USD: 25.00
             ops.stage_hadoop(self.args, self.target)
         self.assertNotIn("put-object", self.actions())
 
-    def test_four_conditional_uploads_receive_fresh_independent_readback_and_replay_is_read_only(self):
+    def test_five_conditional_uploads_receive_fresh_independent_readback_and_replay_is_read_only(self):
         manifest = self.approve()
         ops.stage_hadoop(self.args, self.target)
         self.assertEqual(self.actions(), ["get-caller-identity", "head-bucket", "head-bucket"] +
-                         ["head-object"] * 4 + ["put-object", "head-object"] * 4)
+                         ["head-object"] * 5 + ["put-object", "head-object"] * 5)
         receipt = self.receipt()
         self.assertEqual(receipt["status"], "VERIFIED")
         self.assertEqual(receipt["sourceETag"], manifest["objects"][0]["expectedETag"])
-        self.assertEqual([item["disposition"] for item in receipt["objects"]], ["CREATED"] * 4)
+        self.assertEqual([item["disposition"] for item in receipt["objects"]], ["CREATED"] * 5)
         self.assertEqual(receipt["manifestSha256"], hashlib.sha256(self.args.manifest.read_bytes()).hexdigest())
-        self.assertEqual((receipt["attemptId"], receipt["putAttempts"]), ("staging-1", 4))
+        self.assertEqual((receipt["attemptId"], receipt["putAttempts"]), ("staging-1", 5))
         self.assertEqual(receipt["budgetRemainingUsd"], "25.00")
         self.target.requests.clear()
         self.args.receipt = self.root / "replay.json"
         self.args.resume = True
         ops.stage_hadoop(self.args, self.target)
         self.assertNotIn("put-object", self.actions())
-        self.assertEqual([item["disposition"] for item in self.receipt()["objects"]], ["EXISTING"] * 4)
+        self.assertEqual([item["disposition"] for item in self.receipt()["objects"]], ["EXISTING"] * 5)
         self.assertEqual((self.receipt()["mode"], self.receipt()["putAttempts"]), ("RESUME", 0))
 
     def test_racing_conditional_put_is_accepted_only_after_matching_head(self):
         self.approve()
         self.target.before_put = lambda key, record: self.target.objects.update({key: record})
         ops.stage_hadoop(self.args, self.target)
-        self.assertEqual([item["disposition"] for item in self.receipt()["objects"]], ["EXISTING"] * 4)
+        self.assertEqual([item["disposition"] for item in self.receipt()["objects"]], ["EXISTING"] * 5)
 
     def test_repeated_resume_stops_before_sts_or_s3_even_with_new_receipt_paths(self):
         self.approve()
@@ -305,7 +327,7 @@ STAGING-BUDGET-REMAINING-USD: 25.00
         self.args.resume = True
         self.args.receipt = self.root / "resume-1.json"
         ops.stage_hadoop(self.args, self.target)
-        reads = ["get-caller-identity", "head-bucket", "head-bucket"] + ["head-object"] * 4
+        reads = ["get-caller-identity", "head-bucket", "head-bucket"] + ["head-object"] * 5
         self.assertEqual(self.actions(), reads)
         for number in (2, 3):
             self.args.receipt = self.root / f"resume-{number}.json"
@@ -340,7 +362,7 @@ STAGING-BUDGET-REMAINING-USD: 25.00
         with patch.object(self.target, "identify", side_effect=identify_after_duplicate):
             ops.stage_hadoop(self.args, self.target)
         self.assertEqual(self.actions().count("get-caller-identity"), 1)
-        self.assertEqual(self.actions().count("put-object"), 4)
+        self.assertEqual(self.actions().count("put-object"), 5)
 
     def test_inflight_resume_preserves_the_only_readback_after_an_accepted_put_times_out(self):
         last = self.approve()["objects"][-1]["key"]
@@ -362,14 +384,14 @@ STAGING-BUDGET-REMAINING-USD: 25.00
         self.target.before_put = pause_at_last_put
         with self.assertRaisesRegex(ops.OperationError, "timed out"):
             ops.stage_hadoop(self.args, self.target)
-        self.assertEqual((self.receipt()["status"], self.receipt()["putAttempts"]), ("INCOMPLETE", 4))
+        self.assertEqual((self.receipt()["status"], self.receipt()["putAttempts"]), ("INCOMPLETE", 5))
         before_resume = len(self.target.requests)
         ops.stage_hadoop(resume, self.target)
         readback = json.loads(resume.receipt.read_text())
         self.assertEqual((readback["status"], readback["putAttempts"]), ("VERIFIED", 0))
         self.assertEqual(self.actions()[before_resume:],
-                         ["get-caller-identity", "head-bucket", "head-bucket"] + ["head-object"] * 4)
-        self.assertEqual(self.actions().count("put-object"), 4)
+                         ["get-caller-identity", "head-bucket", "head-bucket"] + ["head-object"] * 5)
+        self.assertEqual(self.actions().count("put-object"), 5)
 
     def test_stage_activity_lock_is_visible_to_a_separate_cli_process(self):
         lease = self.root / "shared-activity.lock"
@@ -402,7 +424,7 @@ with open(path, "a") as competing:
         self.args.resume = True
         with self.assertRaisesRegex(ops.OperationError, "missing staging upload claim"):
             ops.stage_hadoop(self.args, self.target)
-        self.gate = self.gate.replace("staging-1", "read-only-2").replace("sample,hadoopJar,publisher,ops", "none")
+        self.gate = self.gate.replace("staging-1", "read-only-2").replace("sample,hadoopJar,publisher,ops,sparkJar", "none")
         self.args.resume = False
         with self.assertRaisesRegex(ops.OperationError, "permits only --resume"):
             ops.stage_hadoop(self.args, self.target)
@@ -411,7 +433,7 @@ with open(path, "a") as competing:
         with self.assertRaisesRegex(ops.OperationError, "staging incomplete"):
             ops.stage_hadoop(self.args, self.target)
         self.assertEqual(self.actions(), ["get-caller-identity", "head-bucket", "head-bucket"] +
-                         ["head-object"] * 4)
+                         ["head-object"] * 5)
         self.assertEqual((self.receipt()["approvedPutObjects"], self.receipt()["putAttempts"]), ([], 0))
 
     def test_different_sample_etag_with_exact_checksum_and_length_blocks_writes(self):
@@ -444,7 +466,7 @@ with open(path, "a") as competing:
         stale.parent.mkdir(parents=True)
         self.write_jar(stale, b"stale driver without result-file")
         stale_bytes = stale.read_bytes()
-        with patch.object(ops, "build_staging_jar", new=BUILD_STAGING_JAR):
+        with patch.object(ops, "build_staging_jars", new=BUILD_STAGING_JAR):
             with patch.object(ops, "command", side_effect=ops.OperationError("exact build unavailable")):
                 with self.assertRaisesRegex(ops.OperationError, "exact build unavailable"):
                     ops.stage_hadoop(self.args, self.target)
@@ -452,7 +474,7 @@ with open(path, "a") as competing:
         self.assertEqual(stale.read_bytes(), stale_bytes)
         self.assertEqual(self.actions(), [])
 
-    def test_fourth_put_timeout_cannot_send_another_put_under_same_approval(self):
+    def test_last_put_timeout_cannot_send_another_put_under_same_approval(self):
         last = self.approve()["objects"][-1]["key"]
 
         def timeout(key, record):
@@ -462,8 +484,8 @@ with open(path, "a") as competing:
         self.target.before_put = timeout
         with self.assertRaisesRegex(ops.OperationError, "timed out"):
             ops.stage_hadoop(self.args, self.target)
-        self.assertEqual(self.actions().count("put-object"), 4)
-        self.assertEqual(self.receipt()["putAttempts"], 4)
+        self.assertEqual(self.actions().count("put-object"), 5)
+        self.assertEqual(self.receipt()["putAttempts"], 5)
         self.assertEqual(self.receipt()["status"], "INCOMPLETE")
         request_count = len(self.target.requests)
         self.args.receipt = self.root / "new-attempt.json"
@@ -474,22 +496,23 @@ with open(path, "a") as competing:
         self.args.resume = True
         with self.assertRaisesRegex(ops.OperationError, "missing PUTs require fresh approval"):
             ops.stage_hadoop(self.args, self.target)
-        self.assertEqual(self.actions().count("put-object"), 4)
+        self.assertEqual(self.actions().count("put-object"), 5)
         self.assertEqual(self.receipt()["status"], "INCOMPLETE")
         self.assertEqual(self.receipt()["objects"][-1]["disposition"], "MISSING")
         self.assertEqual(self.receipt()["putAttempts"], 0)
         self.args.resume = False
         self.args.receipt = self.root / "second-approval.json"
-        self.gate = self.gate.replace("staging-1", "staging-2").replace("sample,hadoopJar,publisher,ops", "ops")
+        self.gate = self.gate.replace("staging-1", "staging-2").replace("sample,hadoopJar,publisher,ops,sparkJar",
+                                                                        "sparkJar")
         ops.stage_hadoop(self.args, self.target)
-        self.assertEqual(self.actions().count("put-object"), 5)
+        self.assertEqual(self.actions().count("put-object"), 6)
         self.assertEqual(self.receipt()["status"], "VERIFIED")
-        self.assertEqual(self.receipt()["approvedPutObjects"], ["ops"])
+        self.assertEqual(self.receipt()["approvedPutObjects"], ["sparkJar"])
         self.assertEqual(self.receipt()["putAttempts"], 1)
 
     def test_fresh_approval_for_one_object_cannot_upload_other_missing_keys(self):
         self.approve()
-        self.gate = self.gate.replace("sample,hadoopJar,publisher,ops", "ops")
+        self.gate = self.gate.replace("sample,hadoopJar,publisher,ops,sparkJar", "ops")
         with self.assertRaisesRegex(ops.OperationError, "missing staging objects exceed"):
             ops.stage_hadoop(self.args, self.target)
         self.assertNotIn("put-object", self.actions())
@@ -528,10 +551,12 @@ with open(path, "a") as competing:
         build_script = self.root / "locked-check.sh"
         build_script.write_text('''#!/bin/bash
 set -euo pipefail
-[[ $# == 2 && $1 == hadoop/clean && $2 == hadoop/assembly ]]
+[[ $# == 4 && $1 == hadoop/clean && $2 == hadoop/assembly && $3 == sparkAnalytics/clean ]]
+[[ $4 == sparkAnalytics/assembly ]]
 mkdir -p target/jobs
 [[ ! -e "target/jobs/$STAGE_FIXTURE_JAR_NAME" ]]
 cp "$STAGE_FIXTURE_JAR" "target/jobs/$STAGE_FIXTURE_JAR_NAME"
+cp "$STAGE_FIXTURE_SPARK_JAR" "target/jobs/$STAGE_FIXTURE_SPARK_JAR_NAME"
 ''')
         archive = self.root / "committed-release.tar"
         with tarfile.open(archive, "w") as tar:
@@ -569,7 +594,8 @@ else:
              "--account", ACCOUNT, "--profile", "approved-course", "--manifest", str(self.args.manifest)],
             cwd=self.root, env={**os.environ, "PATH": f"{mock_bin}{os.pathsep}{os.environ['PATH']}",
                                 "AWS_FIXTURE_SENTINEL": str(sentinel), "STAGE_FIXTURE_JAR": str(self.jar),
-                                "STAGE_FIXTURE_JAR_NAME": JAR_NAME},
+                                "STAGE_FIXTURE_JAR_NAME": JAR_NAME, "STAGE_FIXTURE_SPARK_JAR": str(self.spark_jar),
+                                "STAGE_FIXTURE_SPARK_JAR_NAME": SPARK_JAR_NAME},
             timeout=10, capture_output=True, text=True, check=True,
         )
         manifest = self.args.manifest.read_bytes()
@@ -578,6 +604,7 @@ else:
         self.assertEqual(objects[0]["sha256"], SAMPLE_SHA)
         self.assertEqual(objects[1]["sha256"], hashlib.sha256(self.jar.read_bytes()).hexdigest())
         self.assertNotEqual(objects[1]["sha256"], hashlib.sha256(stale.read_bytes()).hexdigest())
+        self.assertEqual(objects[4]["sha256"], hashlib.sha256(self.spark_jar.read_bytes()).hexdigest())
         self.assertFalse(sentinel.exists())
 
 

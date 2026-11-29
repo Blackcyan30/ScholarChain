@@ -935,6 +935,10 @@ class AwsCleanupProvider:
             "aws_appautoscaling_scheduled_action": self._verify_schedule_absent,
             "aws_appautoscaling_policy": self._verify_scaling_policy_absent,
             "aws_cloudwatch_dashboard": self._verify_dashboard_absent,
+            "aws_kms_key": self._verify_emr_key_absent,
+            "aws_kms_alias": self._verify_emr_alias_absent,
+            "aws_emr_security_configuration": self._verify_security_configuration_absent,
+            "aws_iam_role_policy": self._verify_role_policy_absent,
         }.get(kind)
         ops.require(check is not None, f"no provider readback for {kind}")
         check(identity, before)
@@ -998,6 +1002,46 @@ class AwsCleanupProvider:
             "--resource-id", resource, "--no-paginate",
         ), "ScheduledActions")
         ops.require(not rows, f"ECS scaling schedule {identity} is still present")
+
+    def _verify_emr_key_absent(self, identity, _before):
+        """A deleted key is PendingDeletion for its 7-day window, then not found."""
+        try:
+            metadata = _reply(_reply(self.target.aws("kms", "describe-key", "--key-id", identity)).get("KeyMetadata"))
+        except ops.AwsCommandError as error:
+            if error.code == "NotFoundException":
+                return
+            raise
+        ops.require(metadata.get("KeyState") == "PendingDeletion", f"EMR EBS key {identity} is still present")
+
+    def _verify_emr_alias_absent(self, identity, before):
+        key = before.get("target_key_id")
+        ops.require(isinstance(key, str) and re.fullmatch(r"[a-f0-9-]{36}", key), "saved alias lacks its key")
+        try:
+            rows = _records(self.target.aws("kms", "list-aliases", "--key-id", key), "Aliases")
+        except ops.AwsCommandError as error:
+            if error.code == "NotFoundException":
+                return
+            raise
+        ops.require(all(row.get("AliasName") != identity for row in rows), f"KMS alias {identity} is still present")
+
+    def _verify_security_configuration_absent(self, identity, _before):
+        try:
+            self.target.aws("emr", "describe-security-configuration", "--name", identity)
+        except ops.AwsCommandError as error:
+            if error.code == "InvalidRequestException":
+                return
+            raise
+        raise ops.OperationError(f"EMR security configuration {identity} is still present")
+
+    def _verify_role_policy_absent(self, identity, _before):
+        role, name = identity.split(":", 1)
+        try:
+            self.target.aws("iam", "get-role-policy", "--role-name", role, "--policy-name", name)
+        except ops.AwsCommandError as error:
+            if error.code == "NoSuchEntity":
+                return
+            raise
+        raise ops.OperationError(f"IAM role policy {identity} is still present")
 
     def _verify_dashboard_absent(self, identity, _before):
         try:

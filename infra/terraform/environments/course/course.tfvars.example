@@ -23,7 +23,7 @@ ingress_ipv4_cidrs    = []
 #   source_etag     = "<ETag of the approved sample object, without quotes>"
 #   snapshot_label  = "sample"
 #   hadoop_jar      = "<Hadoop assembly basename>"
-#   ebs_kms_key_arn = "<approved Ohio KMS key ARN>"
+#   # ebs_kms_key_arn: leave unset; Terraform creates the EMR EBS key (emr_storage_key.tf)
 #   hadoop_graph = {
 #     source_sha256    = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
 #     jar_checksum_sha256       = "<Base64 SHA-256 of the Hadoop assembly>"
@@ -80,7 +80,7 @@ ingress_ipv4_cidrs    = []
 #   mode            = "spark-j09"
 #   revision        = "<40 lowercase hexadecimal Spark release revision>"
 #   snapshot_label  = "sample"
-#   ebs_kms_key_arn = "<approved Ohio KMS key ARN>"
+#   # ebs_kms_key_arn: leave unset; Terraform creates the EMR EBS key (emr_storage_key.tf)
 #   spark = {
 #     jar                      = "sparkAnalytics-0.1.0-SNAPSHOT.jar"
 #     jar_checksum_sha256      = "<base64 SHA-256 of the Spark assembly>"

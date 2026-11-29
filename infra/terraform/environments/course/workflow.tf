@@ -208,7 +208,7 @@ locals {
         LogUri                = local.pipeline_log_uri
         ServiceRole           = aws_iam_role.emr_service[0].name
         JobFlowRole           = aws_iam_instance_profile.emr_ec2[0].name
-        SecurityConfiguration = aws_emr_security_configuration.bounded[0].name
+        SecurityConfiguration = local.pipeline_security_configuration
         StepConcurrencyLevel  = 1
         VisibleToAllUsers     = true
         Tags                  = [for tag, value in local.pipeline_launch_labels : { Key = tag, Value = value }]

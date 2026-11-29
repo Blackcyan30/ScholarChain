@@ -9,7 +9,7 @@ variable "bounded_pipeline" {
     source_etag     = optional(string)
     snapshot_label  = string
     hadoop_jar      = optional(string)
-    ebs_kms_key_arn = string
+    ebs_kms_key_arn = optional(string)
     bootstrap       = optional(string)
     hadoop_graph = optional(object({
       source_sha256             = string
@@ -53,10 +53,10 @@ variable "bounded_pipeline" {
     condition = var.bounded_pipeline == null ? true : (
       can(regex("^[a-f0-9]{40}$", var.bounded_pipeline.revision)) &&
       can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$", var.bounded_pipeline.snapshot_label)) &&
-      can(regex("^arn:aws:kms:${var.region}:${var.aws_account_id}:key/[a-f0-9-]{36}$", var.bounded_pipeline.ebs_kms_key_arn)) &&
+      (var.bounded_pipeline.ebs_kms_key_arn == null || can(regex("^arn:aws:kms:${var.region}:${var.aws_account_id}:key/[a-f0-9-]{36}$", var.bounded_pipeline.ebs_kms_key_arn))) &&
       (var.bounded_pipeline.bootstrap == null || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]sh$", var.bounded_pipeline.bootstrap)))
     )
-    error_message = "Pin the approved revision, snapshot label and regional EBS key."
+    error_message = "Pin the approved revision and snapshot label, and leave ebs_kms_key_arn unset (Terraform creates the EBS key) or name a regional key in this account."
   }
 
   validation {
@@ -161,14 +161,17 @@ locals {
   pipeline_hadoop        = local.pipeline_on && !local.pipeline_spark_stage ? "${local.pipeline_artifacts}/jobs/${var.bounded_pipeline.hadoop_jar}" : null
   pipeline_spark_stage   = try(var.bounded_pipeline.mode == "spark-j09", false)
   pipeline_release_label = local.pipeline_spark_stage ? "emr-spark-8.2.0" : "emr-7.14.0"
-  pipeline_spark         = local.pipeline_spark_stage ? var.bounded_pipeline.spark : null
-  pipeline_spark_jar     = local.pipeline_spark_stage ? "${local.pipeline_artifacts}/jobs/${local.pipeline_spark.jar}" : null
-  pipeline_spark_input   = local.pipeline_spark_stage ? "${local.emr_pipeline_work_prefix}/${local.pipeline_spark.hadoop_run_id}/hadoop/" : null
-  pipeline_four_stage    = try(var.bounded_pipeline.mode == "hadoop-j09", false)
-  pipeline_script_dir    = "${path.module}/../../../../scripts/lib"
-  pipeline_sample_path   = "${local.pipeline_script_dir}/../../datasets/samples/dblp/dblp-sample.xml"
-  pipeline_sample_sha256 = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
-  pipeline_sample_bytes  = 12587
+  # A fixed name, so retiring the EBS key (and with it this configuration) leaves the workflow
+  # definition that names it unchanged and the cleanup plan delete-only.
+  pipeline_security_configuration = "${local.name_prefix}-bounded-v1"
+  pipeline_spark                  = local.pipeline_spark_stage ? var.bounded_pipeline.spark : null
+  pipeline_spark_jar              = local.pipeline_spark_stage ? "${local.pipeline_artifacts}/jobs/${local.pipeline_spark.jar}" : null
+  pipeline_spark_input            = local.pipeline_spark_stage ? "${local.emr_pipeline_work_prefix}/${local.pipeline_spark.hadoop_run_id}/hadoop/" : null
+  pipeline_four_stage             = try(var.bounded_pipeline.mode == "hadoop-j09", false)
+  pipeline_script_dir             = "${path.module}/../../../../scripts/lib"
+  pipeline_sample_path            = "${local.pipeline_script_dir}/../../datasets/samples/dblp/dblp-sample.xml"
+  pipeline_sample_sha256          = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
+  pipeline_sample_bytes           = 12587
 
   # Larger input: bound each approved label by its signed byte bound. The ceiling is Hadoop's own
   # --max-input-bytes maximum (512 MiB); the launcher passes the signed size to the jar.
@@ -350,7 +353,7 @@ resource "aws_iam_role_policy" "emr_ec2_pass" {
 }
 
 resource "aws_iam_role_policy" "emr_storage_key" {
-  for_each = local.pipeline_on ? {
+  for_each = local.pipeline_ebs_key_live ? {
     service = aws_iam_role.emr_service[0].name
     ec2     = aws_iam_role.emr_ec2[0].name
   } : {}
@@ -364,12 +367,12 @@ resource "aws_iam_role_policy" "emr_storage_key" {
       {
         Effect   = "Allow"
         Action   = ["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncrypt*"]
-        Resource = var.bounded_pipeline.ebs_kms_key_arn
+        Resource = local.pipeline_ebs_key_arn
       },
       {
         Effect    = "Allow"
         Action    = "kms:CreateGrant"
-        Resource  = var.bounded_pipeline.ebs_kms_key_arn
+        Resource  = local.pipeline_ebs_key_arn
         Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
       },
     ]
@@ -377,9 +380,9 @@ resource "aws_iam_role_policy" "emr_storage_key" {
 }
 
 resource "aws_emr_security_configuration" "bounded" {
-  count = local.pipeline_on ? 1 : 0
+  count = local.pipeline_ebs_key_live ? 1 : 0
 
-  name = "${local.name_prefix}-bounded-v1"
+  name = local.pipeline_security_configuration
   configuration = jsonencode({
     EncryptionConfiguration = {
       EnableAtRestEncryption    = true
@@ -395,7 +398,7 @@ resource "aws_emr_security_configuration" "bounded" {
         LocalDiskEncryptionConfiguration = {
           EnableEbsEncryption       = true
           EncryptionKeyProviderType = "AwsKms"
-          AwsKmsKey                 = var.bounded_pipeline.ebs_kms_key_arn
+          AwsKmsKey                 = local.pipeline_ebs_key_arn
         }
       }
     }
@@ -407,10 +410,10 @@ resource "aws_emr_security_configuration" "bounded" {
 # customer managed EBS key of the security configuration it needs this grant, exactly as the
 # EC2 Spot guide prescribes. Applying it requires the role to exist already.
 resource "aws_kms_grant" "emr_spot" {
-  count = local.pipeline_spot_on ? 1 : 0
+  count = local.pipeline_spot_on && local.pipeline_ebs_key_live ? 1 : 0
 
   name              = "${local.name_prefix}-emr-spot-ebs"
-  key_id            = var.bounded_pipeline.ebs_kms_key_arn
+  key_id            = local.pipeline_ebs_key_arn
   grantee_principal = local.pipeline_spot_role_arn
   operations = [
     "Decrypt", "Encrypt", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext",

@@ -36,7 +36,11 @@ RETIREMENTS = {
     "retire_nat": ("course_retire_nat",),
     "retire_neptune": ("course_unlock_neptune_deletion", "course_retire_neptune"),
     "delete_dashboards": ("delete_course_dashboards",),
+    "retire_emr_ebs_key": ("course_retire_emr_ebs_key",),
 }
+# The only KMS resources a cleanup may delete: the Terraform-owned EMR EBS key and its alias.
+# Every other aws_kms_* change, and any change naming a protected identity, is still refused.
+RETIRABLE_KMS = frozenset({"aws_kms_key.emr_ebs[0]", "aws_kms_alias.emr_ebs[0]"})
 
 
 def _var_file(path):
@@ -96,7 +100,8 @@ def _protected_touch(document, protected):
             continue
         before = item["change"].get("before") or {}
         values = {value for value in before.values() if isinstance(value, str)}
-        if item["type"].startswith(PROTECTED_TYPES) or values & names:
+        typed = item["type"].startswith(PROTECTED_TYPES) and item["address"] not in RETIRABLE_KMS
+        if typed or values & names:
             return item["address"]
     return None
 
@@ -200,6 +205,7 @@ APPROVED-CLEANUP-BACKEND-SHA256, APPROVED-CLEANUP-ARCHIVE-SHA256, COST-ESTIMATE-
 It refuses, and removes the saved plan, on any non-delete change, any deletion outside
 the cleanup allowlist, or any change to the evidence archive, its KMS key or the state
 backend. The saved plan must be a new .tfplan path outside the repository.
+--retire-emr-ebs-key is the only KMS deletion allowed: the Terraform-owned EMR EBS key.
 
 --retire-neptune needs a separate Neptune preparation step first (known limitation: no
 script makes it; Neptune is opt-in through enable_neptune). From your own terminal, in
@@ -239,6 +245,9 @@ def _parser():
                         "preparation apply first")
     parser.add_argument("--delete-dashboards", action="store_true",
                         help="delete the dashboards after their evidence is archived")
+    parser.add_argument("--retire-emr-ebs-key", action="store_true",
+                        help="schedule deletion of the Terraform-owned EMR EBS key (7-day window) with its "
+                        "alias, EMR security configuration and key grants (course_retire_emr_ebs_key)")
     return parser
 
 

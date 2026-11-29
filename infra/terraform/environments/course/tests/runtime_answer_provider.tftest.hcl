@@ -130,3 +130,38 @@ run "mantle_without_a_model_id_fails_at_plan" {
 
   expect_failures = [var.runtime_answer_model_id]
 }
+
+# R2 (P14-T2): the task role grants only arn:aws:bedrock:<region>::foundation-model/<id>, so a
+# cross-Region inference profile ID (us., global. and the other geography prefixes) would pass
+# the regex and then be denied at the first answer. Nova Lite is ON_DEMAND in us-east-2.
+run "a_cross_region_inference_profile_id_is_refused_for_converse" {
+  command = plan
+
+  variables {
+    runtime_answer_model_id      = "us.amazon.nova-lite-v1:0"
+    runtime_answer_model_version = "course-v1"
+  }
+
+  expect_failures = [var.runtime_answer_model_id]
+}
+
+run "a_global_inference_profile_id_is_refused_for_converse" {
+  command = plan
+
+  variables {
+    runtime_answer_model_id      = "global.amazon.nova-lite-v1:0"
+    runtime_answer_model_version = "course-v1"
+  }
+
+  expect_failures = [var.runtime_answer_model_id]
+}
+
+run "an_inference_profile_id_cannot_join_the_approval_list" {
+  command = plan
+
+  variables {
+    runtime_bedrock_model_ids = ["us.amazon.nova-lite-v1:0"]
+  }
+
+  expect_failures = [var.runtime_bedrock_model_ids]
+}

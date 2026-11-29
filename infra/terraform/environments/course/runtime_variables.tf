@@ -158,9 +158,10 @@ variable "runtime_bedrock_model_ids" {
 
   validation {
     condition = length(var.runtime_bedrock_model_ids) <= 4 && alltrue([
-      for id in var.runtime_bedrock_model_ids : can(regex("^[a-z0-9][a-z0-9.-]+:[0-9]+$", id))
+      for id in var.runtime_bedrock_model_ids :
+      can(regex("^[a-z0-9][a-z0-9.-]+:[0-9]+$", id)) && !can(regex(local.bedrock_profile_prefix, id))
     ])
-    error_message = "Supply up to four regional foundation model IDs with exact versions."
+    error_message = "Supply up to four regional foundation model IDs with exact versions, not inference profile IDs."
   }
 }
 
@@ -196,9 +197,10 @@ variable "runtime_answer_model_id" {
     condition = var.runtime_answer_model_id == null || (
       var.runtime_answer_provider == "bedrock-mantle" ?
       var.runtime_answer_model_id == "openai.gpt-5.6-luna" :
-      can(regex("^[a-z0-9][a-z0-9.-]{1,158}:[0-9]+$", var.runtime_answer_model_id))
+      can(regex("^[a-z0-9][a-z0-9.-]{1,158}:[0-9]+$", var.runtime_answer_model_id)) &&
+      !can(regex(local.bedrock_profile_prefix, var.runtime_answer_model_id))
     )
-    error_message = "Use a regional versioned Bedrock foundation model ID, or openai.gpt-5.6-luna only with the bedrock-mantle provider."
+    error_message = "Use a regional versioned Bedrock foundation model ID such as amazon.nova-lite-v1:0 (the task role grants only foundation-model ARNs in this Region, never a us. or global. inference profile), or openai.gpt-5.6-luna only with the bedrock-mantle provider."
   }
 
   validation {
@@ -304,4 +306,11 @@ variable "runtime_graph_views" {
     ])
     error_message = "Supply pinned Spark graph views with valid IDs, a bare SHA-256, and unique ordered year windows."
   }
+}
+
+locals {
+  # Cross-Region inference profile IDs start with a geography (us., global. and so on). The task
+  # roles grant only arn:aws:bedrock:<region>::foundation-model/<id>, which never covers a
+  # profile, so a profile ID is refused at plan time instead of denied at the first answer.
+  bedrock_profile_prefix = "^(us|us-gov|eu|apac|au|ca|jp|global)[.]"
 }

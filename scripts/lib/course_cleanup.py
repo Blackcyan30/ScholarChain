@@ -29,7 +29,10 @@ POLICY_SUFFIXES = {"runtime_cpu": "cpu-target", "runtime_backlog": "backlog-targ
 
 
 # These root addresses are the short-lived parts of the course stack. All storage,
-# its controls, keys, workflow/IAM roles and foundation resources are retained.
+# its controls, the archive and backend keys, workflow/IAM roles and foundation resources
+# are retained. The Terraform-owned EMR EBS key encrypts only terminated EMR volumes; with
+# course_retire_emr_ebs_key its key, alias, security configuration and the two role
+# policies that grant it are deleted (P14-T2-R1); the Spot grant is not allowlisted.
 DELETABLE_ADDRESSES = re.compile("|".join((
     r"aws_eip\.nat\[0\]",
     r"aws_nat_gateway\.private_egress\[0\]",
@@ -47,7 +50,12 @@ DELETABLE_ADDRESSES = re.compile("|".join((
     r"aws_neptune_(?:cluster|cluster_instance|subnet_group|cluster_parameter_group)\.graph\[0\]",
     rf'aws_cloudwatch_dashboard\.course(?:\["(?:{PURPOSES})"\])?',
     r"aws_cloudwatch_dashboard\.(?:service_health|pipeline|elasticity)",
+    r"aws_kms_key\.emr_ebs\[0\]",
+    r"aws_kms_alias\.emr_ebs\[0\]",
+    r"aws_emr_security_configuration\.bounded\[0\]",
+    r'aws_iam_role_policy\.emr_storage_key\["(?:service|ec2)"\]',
 )))
+EMR_KEY_WINDOW_DAYS = 7
 
 
 class CleanupError(ValueError):
@@ -297,10 +305,21 @@ def _validate_deletion_identity(resource, before, target):
         "aws_neptune_cluster_instance": rf"{COURSE_NAME}-graph-writer",
         "aws_neptune_subnet_group": rf"{COURSE_NAME}-graph",
         "aws_neptune_cluster_parameter_group": rf"{COURSE_NAME}-graph",
+        "aws_kms_key": r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+        "aws_kms_alias": rf"alias/{COURSE_NAME}-emr-ebs",
+        "aws_emr_security_configuration": rf"{COURSE_NAME}-bounded-v1",
+        "aws_iam_role_policy": rf"{COURSE_NAME}-emr-(?:service|ec2):use-approved-ebs-key",
     }
     valid = (_dashboard_name(resource.physical_id) if kind == "aws_cloudwatch_dashboard"
              else _matches(identity_patterns[kind], resource.physical_id))
     _require(valid, "saved plan contains a non-course physical deletion identity")
+    if kind == "aws_iam_role_policy":
+        role = re.search(r'\["(service|ec2)"\]$', resource.address)[1]
+        _require(resource.physical_id == f"{COURSE_NAME}-emr-{role}:use-approved-ebs-key",
+                 "saved plan contains a non-course physical deletion identity")
+    if kind == "aws_kms_key":
+        _require(before.get("deletion_window_in_days") == EMR_KEY_WINDOW_DAYS and before.get("multi_region") is False,
+                 "the EMR EBS key must keep its reviewed 7-day single-Region deletion")
     if kind == "aws_neptune_cluster":
         _require(before.get("deletion_protection") is False,
                  "Neptune deletion protection remains enabled")
