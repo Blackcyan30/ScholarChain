@@ -56,3 +56,17 @@ first 8 MiB (compressed) of `dblp-2026-11-01.xml.gz`: the 17 seeds in
 prefix, in stream order.
 It validates against the DTD: `xmllint --noout --valid` from its folder.
 It contains no `www` person record (unresolved question Q-DBLP-2).
+
+## Bounded subsets (cloud producer)
+
+`datasets/scripts/fetch-dblp-subset.sh` streams the pinned release through
+`datasets/scripts/dblp_subset.py` into S3 and keeps only the first N complete works
+(`integrated-100k` = 102,000, `burst-250k` = 255,000: the floors of 100,000 and 250,000 plus a
+2% margin for Hadoop rejects) in stream order.
+The prolog and DOCTYPE are copied verbatim, entities stay as written (the Hadoop parser
+replaces them from its bundled table), each record is followed by one newline and the
+document is closed with `</dblp>`.
+Run on the committed sample it reproduces the sample byte for byte (sha256 `60070d17...`).
+A producer manifest (`snapshot_label`, `source_uri`, `source_sha256`, `subset_rule`,
+`works`, `records`, `bytes`, `sha256`, `s3_key`) is written next to the XML, last.
+No enrichment is included.

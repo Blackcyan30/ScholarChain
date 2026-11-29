@@ -142,6 +142,27 @@ datasets:
         works; data and www records are excluded from works by element name, including
         dblpnote/ and homepages/ keys (resolved in Q-DBLP-4)."
       scale: "The whole pinned release; www person records feed researcher identity."
+      bounded_producer:
+        rule: "The first N complete work records of the pinned release in stream order
+          (work = article, inproceedings, proceedings, book, incollection, phdthesis or
+          mastersthesis, the Q-DBLP-4 list), plus every complete data, www or person record
+          that precedes the Nth work. A record cut by the end of the read is dropped.
+          Records are copied byte for byte after the verbatim prolog and DOCTYPE, one
+          newline after each, and the document is closed with </dblp>. The result is
+          deterministic because the release is an immutable persistent snapshot."
+        bounds:
+          integrated-100k: 102000
+          burst-250k: 255000
+        bound_margin: "Each bound is the spec floor plus 2%: integrated-100k = 102,000 works for the floor of 100,000 (spec line 461), burst-250k = 255,000 for 250,000. Reason: the producer counts work elements by name, while Hadoop (DblpExtractor) also rejects a record whose title normalizes to empty, whose key is missing or not a DBLP key, with an empty author name, that fails the WorkRecord check, or that fails to parse (malformed XML, unknown entity), and drops a duplicate key. The only observed reject rate is 0 of 24 works on the committed sample, so the 2% is a recorded allowance, not a measured rate: 2,000 and 5,000 rejected or duplicate works are absorbed."
+        accepted_gate: "The check that the Hadoop job accepted at least 100,000 works (counter ACCEPTED_RECORDS >= 100,000 after the extract job) is owned by infra-engineer's launcher (work in progress at P15); the producer cannot know the Hadoop result. experiment-engineer raises its validator cap (maximum_dblp_works in experiments/phase15-course/validate_drafts.py) to match the new bound separately."
+        script: "datasets/scripts/fetch-dblp-subset.sh (wraps datasets/scripts/dblp_subset.py)"
+        run: "SCHOLARCHAIN_CLOUD_JOB=1 bash datasets/scripts/fetch-dblp-subset.sh --run --bound integrated-100k (cloud job only, after human approval; source streamed from the official URL or an s3:// copy, never stored locally)"
+        output_prefix: "s3://${RAW_BUCKET}/dblp-subset/snapshot_date=2026-11-01/<bound>/"
+        output_keys: "dblp-2026-11-01.<bound>.xml and dblp-2026-11-01.<bound>.manifest.json (manifest written last: its presence means the XML object was uploaded and its size, read back with head-object, equals the byte count the producer recorded; the sha256 in the manifest is computed while streaming and is not re-read from S3)"
+        source_rule: "Only the pinned release URL or the pinned s3:// copy s3://${RAW_BUCKET}/dblp/snapshot_date=2026-11-01/dblp-2026-11-01.xml.gz is accepted; the s3:// copy must be 1116142729 bytes (the pinned release size) else the run is refused. curl runs with --speed-limit 10240 --speed-time 120 and --max-time 1800 (integrated-100k) or 3600 (burst-250k). The producer needs Python 3.7 or newer."
+        producer_manifest_fields: "snapshot_label, source_uri, source_sha256, subset_rule, works, records, bytes, sha256, s3_key"
+        enrichment: "Not part of the subset. No bounded enrichment rule is pinned beyond the functional rules of openalex, crossref and orcid (lookups by the subset's DOIs and ORCIDs); selected counts and bytes are unmeasured."
+        measured: "Not measured before the first cloud run: bytes and works per bound are recorded in each run's producer manifest; the full-stream density of work records is not measured (the 8 MiB compressed prefix held 85,637 records of all types)."
     update_strategy: "Monthly persistent releases with DOIs (observed 2025-09-01 to
       2026-11-01). Pin one release per run; a new release gets a new snapshot_date prefix
       and a new manifest entry. No incremental feed exists; changes between releases are
@@ -208,6 +229,15 @@ datasets:
         8 MiB prefix, prefix_stats.py)."
       - "Some records have no author at all (reference/vision/X14bd)."
       - "Person records sit at the end of the stream; bounded prefixes never reach them."
+      - "The bounded subsets (integrated-100k, burst-250k) are stream-order prefixes: they
+        hold the early sections of the release (reference/, ms/, data/, dblpnote/, series/,
+        conf/ first) and no www person record, so they are not a random sample of DBLP and
+        carry no enrichment. The producer counts works by element name, not by parse
+        result, so a job that parses a subset can accept fewer works than the bound: the
+        Hadoop DblpExtractor rejects a malformed record (parse error, unknown entity), an
+        unsupported record type, a missing or invalid key, an empty title, an empty author
+        name and a record that fails the WorkRecord check, and drops duplicate keys. The
+        bounds carry a 2% margin for this (bounded_producer.bound_margin)."
       - "The daily dump and the monthly release differ; only the release is reproducible."
       - "The archived DTD and the live dblp.org/xml/dblp.dtd differ only in the date
         comment (Jun 28, 2023 versus May 10, 2023)."

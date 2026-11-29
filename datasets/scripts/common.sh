@@ -48,7 +48,9 @@ require_cloud_dest() {
 require_cloud_job() {
   [[ "${SCHOLARCHAIN_CLOUD_JOB:-}" == "1" ]] \
     || die "--full runs only inside a cloud job (SCHOLARCHAIN_CLOUD_JOB=1, phase 15); refusing on this machine"
-  require_cmd aws curl md5sum
+  require_cmd aws curl
+  command -v md5sum >/dev/null 2>&1 || command -v md5 >/dev/null 2>&1 \
+    || die "required command not found: md5sum or md5"
 }
 
 stream_md5() {
