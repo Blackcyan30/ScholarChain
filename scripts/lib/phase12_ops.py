@@ -35,6 +35,14 @@ NAT_DELETIONS = {"aws_nat_gateway.private_egress[0]", "aws_eip.nat[0]"}
 HADOOP_SOURCE = "datasets/samples/dblp/dblp-sample.xml"
 HADOOP_SOURCE_KEY = "bounded/dblp/sample/dblp-sample.xml"
 HADOOP_SOURCE_SHA = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
+# Defaults for a binding that signs no handoff bounds; the Spark staging reader's ceilings.
+HANDOFF_MAX_BYTES = 2 * 1024 * 1024 * 1024
+HANDOFF_MAX_OBJECTS = 8192
+# Without a signed bound the Spark readback keeps the sample's 64 MiB budget.
+SPARK_READ_BYTES = 64 * 1024 * 1024
+# A pipeline execution may run for at most five hours; the operator wait adds readback time.
+PIPELINE_MAX_EXECUTION = 18000
+PIPELINE_READBACK_SECONDS = 480
 HADOOP_STAGE = "hadoop-j09-stage"
 HADOOP_STAGE_JAR = "hadoop-0.1.0-SNAPSHOT.jar"
 HADOOP_STAGE_OBJECTS = ("sample", "hadoopJar", "publisher", "ops")
@@ -844,7 +852,11 @@ def pipeline_binding(binding, commit):
     require(isinstance(binding, dict) and isinstance(binding.get("mode"), str),
             "invalid Terraform pipeline run binding")
     spark = binding["mode"] == "spark-j09"
-    require(binding.keys() == (base_fields | spark_fields if spark else base_fields),
+    required = base_fields | spark_fields if spark else base_fields
+    # Signed bounds are optional here so older receipts keep their sample defaults.
+    optional = {"maxInputBytes", "maxInputObjects"} | (set() if spark else {"sourceSha256", "minAcceptedWorks"})
+    require(required <= binding.keys() <= required | optional | {"executionSeconds"}
+            and (binding.keys() & optional in (set(), optional)),
             "invalid Terraform pipeline run binding")
     require(binding["mode"] in PIPELINE_RELEASES and binding["revision"] == commit,
             "pipeline run binding does not match the approved mode and revision")
@@ -855,6 +867,19 @@ def pipeline_binding(binding, commit):
     )
     require(all(isinstance(binding[key], str) and re.fullmatch(pattern, binding[key])
                 for key, pattern in fields), "invalid Terraform pipeline binding fields")
+    if "maxInputBytes" in binding:
+        require(type(binding["maxInputBytes"]) is int and 1 <= binding["maxInputBytes"] <= HANDOFF_MAX_BYTES
+                and type(binding["maxInputObjects"]) is int
+                and 1 <= binding["maxInputObjects"] <= HANDOFF_MAX_OBJECTS,
+                "invalid signed handoff bounds in Terraform pipeline binding")
+    if "executionSeconds" in binding:
+        require(type(binding["executionSeconds"]) is int
+                and 60 <= binding["executionSeconds"] <= PIPELINE_MAX_EXECUTION,
+                "invalid signed run window in Terraform pipeline binding")
+    if "sourceSha256" in binding:
+        require(isinstance(binding["sourceSha256"], str) and re.fullmatch(HEX_SHA, binding["sourceSha256"])
+                and type(binding["minAcceptedWorks"]) is int and 0 <= binding["minAcceptedWorks"] <= 10**12,
+                "invalid signed Hadoop input in Terraform pipeline binding")
     if spark:
         require(all(isinstance(binding[key], str) and re.fullmatch(pattern, binding[key])
                     for key, pattern in (("graphBucket", fields[1][1]),
@@ -1365,13 +1390,26 @@ def verify_hadoop_execution(target, binding, evidence, deadline):
         "verify", "--run-id", run_id, "--bucket", binding["curatedBucket"],
         "--expected-bucket-owner", target.account, "--snapshot-label", binding["snapshotLabel"],
         "--code-version", binding["revision"],
+        "--source-sha256", binding.get("sourceSha256", HADOOP_SOURCE_SHA),
+        "--min-accepted-works", str(binding.get("minAcceptedWorks", 0)),
+        "--max-bytes", str(binding.get("maxInputBytes", HANDOFF_MAX_BYTES)),
+        "--max-objects", str(binding.get("maxInputObjects", HANDOFF_MAX_OBJECTS)),
     ], env=target.env, timeout=min(remaining, 420))
     readback = parse_json(result, "bounded Hadoop publication verification")
+    counts = (readback.get("acceptedRecords"), readback.get("rejectedRecords"),
+              readback.get("pairRecords")) if isinstance(readback, dict) else ()
+    sample = binding.get("sourceSha256", HADOOP_SOURCE_SHA) == HADOOP_SOURCE_SHA
     fields = ("runId", "mode", "evidencePrefix", "manifestS3Uri", "publicationSealS3Uri",
               "datasetSnapshot", "codeVersion")
     require(isinstance(readback, dict) and all(readback.get(key) == report[key] for key in fields)
-            and (readback.get("acceptedRecords"), readback.get("rejectedRecords"),
-                 readback.get("pairRecords")) == (264, 0, 107),
+            and readback.get("sourceSha256", binding.get("sourceSha256", HADOOP_SOURCE_SHA))
+            == binding.get("sourceSha256", HADOOP_SOURCE_SHA)
+            and (counts == (264, 0, 107) if sample else
+                 len(counts) == 3 and all(type(value) is int and value >= 0 for value in counts)
+                 and counts[0] > 0 and type(readback.get("hadoopAcceptedRecords")) is int
+                 and type(readback.get("hadoopInputRecords")) is int
+                 and readback["hadoopAcceptedRecords"] >= binding.get("minAcceptedWorks", 0)
+                 and readback["hadoopAcceptedRecords"] <= readback["hadoopInputRecords"]),
             "independent Hadoop readback differs from the approved result")
     pointers = {
         "j09S3Uri": prefix + "j09/",
@@ -1592,6 +1630,9 @@ def verify_spark_publication(read, prefix, binding):
         "windowEndYear": str(binding["endYear"]), "exportFormatVersion": "4",
         "bucket": binding["graphBucket"],
     }
+    if "maxInputBytes" in binding:
+        params |= {"maxInputBytes": str(binding["maxInputBytes"]),
+                   "maxInputObjects": str(binding["maxInputObjects"])}
     require(isinstance(manifest, dict) and isinstance(manifest.get("parameters"), dict)
             and manifest.get("recordType") == "RunManifest" and manifest.get("schemaVersion") == 1
             and manifest.get("runId") == run_id and manifest.get("codeVersion") == binding["revision"]
@@ -1615,7 +1656,7 @@ def verify_spark_publication(read, prefix, binding):
             and all(re.fullmatch(r"replay/neptune/(vertices|edges)-part-[0-9]+[.]csv", name)
                     for name in csv_files),
             "Spark publication lacks verified graph output and counters")
-    remaining = 64 * 1024 * 1024
+    remaining = binding.get("maxInputBytes", SPARK_READ_BYTES)
 
     def artifact(name):
         nonlocal remaining
@@ -1760,11 +1801,19 @@ def verify_spark_execution(target, binding, evidence, deadline):
     evidence["sparkReadback"] = verify_spark_publication(read, prefix, binding)
 
 
+def pipeline_wait_limit(binding):
+    """Longest operator wait: the signed run window plus readback, else the sample's 3900 s."""
+    if binding is None:
+        return 1800
+    window = binding.get("executionSeconds")
+    return 3900 if window is None else window + PIPELINE_READBACK_SECONDS
+
+
 def pipeline(args, target, *, gate_commit=None, launch_trace_header=None):
     commit = clean_commit()
     require(re.fullmatch(RUN_ID, args.run_id), "invalid bounded run ID")
-    require(args.wait_seconds is None or 60 <= args.wait_seconds <= 3900,
-            "pipeline poll bound must be 60 to 3900 seconds")
+    require(args.wait_seconds is None or 60 <= args.wait_seconds <= PIPELINE_MAX_EXECUTION + PIPELINE_READBACK_SECONDS,
+            "pipeline poll bound must be at least 60 seconds and within the longest run window")
     trace_pattern = r"Root=1-[a-f0-9]{8}-[a-f0-9]{24};Parent=[a-f0-9]{16};Sampled=0"
     require(launch_trace_header is None or not args.resume and isinstance(launch_trace_header, str)
             and re.fullmatch(trace_pattern, launch_trace_header), "invalid bounded launch trace header")
@@ -1788,7 +1837,7 @@ def pipeline(args, target, *, gate_commit=None, launch_trace_header=None):
         _, current = workflow_definition(target, machine, machine)
         require(all(version_proof[key] == value for key, value in current.items()),
                 "active workflow definition differs from approval")
-    maximum_wait = 3900 if binding is not None else 1800
+    maximum_wait = pipeline_wait_limit(binding)
     wait_seconds = maximum_wait if args.wait_seconds is None else args.wait_seconds
     require(wait_seconds <= maximum_wait, f"pipeline mode permits at most {maximum_wait} seconds")
     expected_execution = machine.replace(":stateMachine:", ":execution:") + ":" + args.run_id
@@ -2231,7 +2280,7 @@ def parser(action):
         result.add_argument("--deployment-receipt", type=Path, required=True)
         result.add_argument("--resume", action="store_true", help="read an existing run without starting it")
         result.add_argument("--wait-seconds", type=int,
-                            help="poll and verify budget in seconds (legacy 1800, Hadoop J09 3900)")
+                            help="poll and verify budget in seconds (legacy 1800, sample 3900, signed window plus 480)")
     if action == "stage":
         result.prog = "bash scripts/run-bounded-pipeline.sh --stage"
         mode = result.add_mutually_exclusive_group(required=True)

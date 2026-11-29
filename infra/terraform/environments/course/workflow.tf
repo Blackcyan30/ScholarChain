@@ -6,7 +6,12 @@ variable "pipeline_accepts_new_runs" {
 }
 
 locals {
-  pipeline_runs_enabled  = local.pipeline_on && var.pipeline_accepts_new_runs && !var.course_cleanup_enabled
+  pipeline_runs_enabled = local.pipeline_on && var.pipeline_accepts_new_runs && !var.course_cleanup_enabled
+  # Each execution has its own window (Hadoop or Spark); the sample and legacy route keep theirs.
+  pipeline_execution_timeout = (
+    local.pipeline_spark_stage ? local.pipeline_profile.spark_execution_timeout :
+    local.pipeline_four_stage ? local.pipeline_profile.hadoop_execution_timeout : 2700
+  )
   pipeline_error_cleanup = [{ ErrorEquals = ["States.ALL"], Next = "TerminateFailed" }]
   pipeline_launch_labels = merge(local.pipeline_labels, var.course_window_admission == null ? {} : {
     ScholarChainRun = var.course_window_admission.run_id
@@ -77,11 +82,21 @@ locals {
     "--config-digest", "sha256:${sha256(jsonencode(var.bounded_pipeline))}",
     "--reducers", "1", "--max-record-bytes", "1048576", "--max-split-bytes", "8388608",
   ] : []
-  pipeline_spark_args = local.pipeline_spark_stage ? [
+  pipeline_spark_args = local.pipeline_spark_stage ? concat([
     "spark-submit", "--master", "yarn", "--deploy-mode", "cluster",
     "--class", "scholarchain.spark.SparkExportMain",
+    ], local.pipeline_profile.spot_tasks ? [
+    "--conf", "spark.dynamicAllocation.enabled=true",
+    "--conf", "spark.dynamicAllocation.minExecutors=${local.pipeline_scaling.min_executors}",
+    "--conf", "spark.dynamicAllocation.initialExecutors=${local.pipeline_scaling.initial_executors}",
+    "--conf", "spark.dynamicAllocation.maxExecutors=${local.pipeline_scaling.max_executors}",
+    "--conf", "spark.shuffle.service.enabled=true",
+    "--conf", "spark.shuffle.service.removeShuffle=true",
+    "--executor-cores", "1", "--executor-memory", "2g",
+    ] : [
     "--conf", "spark.dynamicAllocation.enabled=false",
     "--num-executors", "2", "--executor-cores", "1", "--executor-memory", "2g",
+    ], [
     "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_spark_jar}",
     "--j09", "s3://${aws_s3_bucket.lake["curated"].bucket}/${local.pipeline_spark_input}j09/",
     "--j09-manifest-sha256", local.pipeline_spark.j09_manifest_sha256,
@@ -90,9 +105,11 @@ locals {
     "--bucket", aws_s3_bucket.lake["graph"].bucket,
     "--start-year", tostring(local.pipeline_spark.start_year),
     "--end-year", tostring(local.pipeline_spark.end_year),
-    "--partitions", "2",
+    "--partitions", tostring(local.pipeline_profile.spark_partitions),
     "--code-version", var.bounded_pipeline.revision,
-  ] : []
+    "--max-input-bytes", tostring(local.pipeline_handoff.max_bytes),
+    "--max-input-objects", tostring(local.pipeline_handoff.max_objects),
+  ]) : []
   pipeline_graph_launcher_args = local.pipeline_four_stage ? [
     "bash", "-c", file("${local.pipeline_script_dir}/run_bounded_hadoop_step.sh"),
     "scholarchain-bounded-hadoop",
@@ -103,6 +120,10 @@ locals {
     var.bounded_pipeline.hadoop_graph.ops_checksum_sha256,
     aws_s3_bucket.lake["raw"].bucket, var.bounded_pipeline.source_key,
     var.bounded_pipeline.hadoop_graph.source_sha256, var.bounded_pipeline.snapshot_label,
+    tostring(local.pipeline_input_bytes), tostring(local.pipeline_input_max_bytes),
+    tostring(local.pipeline_profile.min_accepted_works),
+    tostring(local.pipeline_handoff.max_bytes), tostring(local.pipeline_handoff.max_objects),
+    tostring(local.pipeline_profile.hadoop_run_timeout), tostring(local.pipeline_profile.publish_timeout),
   ] : []
   pipeline_verified_assets = concat(
     local.pipeline_four_stage ? [
@@ -114,6 +135,33 @@ locals {
       { bucket = "artifact", key = local.pipeline_spark_jar, checksum = local.pipeline_spark.jar_checksum_sha256, limit = 134217728 },
       { bucket = "curated", key = "${local.pipeline_spark_input}_PUBLICATION_SUCCESS", checksum = base64sha256("sha256:${local.pipeline_spark.publication_index_sha256}\n"), limit = 72 },
     ] : []
+  )
+  # Encode each binding on its own: a conditional between two different object shapes would
+  # unify to map(string) and turn the numbers (years, floor, window) into strings.
+  pipeline_run_binding_base = {
+    mode             = try(var.bounded_pipeline.mode, null)
+    revision         = try(var.bounded_pipeline.revision, null)
+    snapshotLabel    = try(var.bounded_pipeline.snapshot_label, null)
+    curatedBucket    = aws_s3_bucket.lake["curated"].bucket
+    logBucket        = aws_s3_bucket.lake["log"].bucket
+    maxInputBytes    = local.pipeline_handoff.max_bytes
+    maxInputObjects  = local.pipeline_handoff.max_objects
+    executionSeconds = local.pipeline_execution_timeout
+  }
+  pipeline_run_binding = (
+    local.pipeline_four_stage ? jsonencode(merge(local.pipeline_run_binding_base, {
+      sourceSha256     = var.bounded_pipeline.hadoop_graph.source_sha256
+      minAcceptedWorks = local.pipeline_profile.min_accepted_works
+    })) :
+    local.pipeline_spark_stage ? jsonencode(merge(local.pipeline_run_binding_base, {
+      graphBucket          = aws_s3_bucket.lake["graph"].bucket
+      hadoopRunId          = local.pipeline_spark.hadoop_run_id
+      hadoopJ09RunId       = local.pipeline_spark.hadoop_j09_run_id
+      j09ManifestSha256    = local.pipeline_spark.j09_manifest_sha256
+      inputInventorySha256 = local.pipeline_spark.input_inventory_sha256
+      startYear            = local.pipeline_spark.start_year
+      endYear              = local.pipeline_spark.end_year
+    })) : "null"
   )
   pipeline_terminate = {
     Type           = "Task"
@@ -172,12 +220,32 @@ locals {
           ServiceAccessSecurityGroup    = aws_security_group.emr_service.id
           KeepJobFlowAliveWhenNoSteps   = true
           TerminationProtected          = false
-          InstanceGroups = [
-            { Name = "Primary", InstanceRole = "MASTER", InstanceType = "m5.xlarge", InstanceCount = 1, Market = "ON_DEMAND" },
-            { Name = "Core", InstanceRole = "CORE", InstanceType = "m5.xlarge", InstanceCount = 1, Market = "ON_DEMAND" },
-          ]
+          # The burst Spark profile also renders an explicit Spot TASK group that starts empty:
+          # managed scaling only resizes groups that exist, so it grows this one to the 2-node cap
+          # and shrinks it back. EBS encryption and its KMS key come from the cluster-wide
+          # security configuration, so the task group needs no EbsConfiguration of its own.
+          InstanceGroups = concat([
+            { Name = "Primary", InstanceRole = "MASTER", InstanceType = local.pipeline_instance_type, InstanceCount = 1, Market = "ON_DEMAND" },
+            { Name = "Core", InstanceRole = "CORE", InstanceType = local.pipeline_instance_type, InstanceCount = 1, Market = "ON_DEMAND" },
+            ], local.pipeline_spot_on ? [
+            { Name = "SpotTask", InstanceRole = "TASK", InstanceType = local.pipeline_instance_type, InstanceCount = 0, Market = "SPOT" },
+          ] : [])
         }
-        }, local.pipeline_four_stage || local.pipeline_spark_stage ? {} : {
+        }, local.pipeline_four_stage || local.pipeline_spark_stage ? (local.pipeline_spot_on ? {
+          # Burst Spark only: one On-Demand core is the floor; at most two Spot task nodes are added
+          # on demand, into the explicit SpotTask group above (RunJobFlow InstanceGroupConfig,
+          # https://docs.aws.amazon.com/emr/latest/APIReference/API_InstanceGroupConfig.html).
+          # Termination releases every group.
+          ManagedScalingPolicy = {
+            ComputeLimits = {
+              UnitType                     = "Instances"
+              MinimumCapacityUnits         = local.pipeline_scaling.min_units
+              MaximumCapacityUnits         = local.pipeline_scaling.max_units
+              MaximumCoreCapacityUnits     = local.pipeline_scaling.max_core_units
+              MaximumOnDemandCapacityUnits = local.pipeline_scaling.max_on_demand_units
+            }
+          }
+        } : {}) : {
         ManagedScalingPolicy = {
           ComputeLimits = {
             UnitType                     = "Instances"
@@ -251,10 +319,14 @@ locals {
       CheckInputSize = {
         Type = "Choice"
         Choices = [{
-          Condition = local.pipeline_four_stage ? join(" ", [
-            "{% $states.input.ContentLength = 12587 and $states.input.ChecksumType = 'FULL_OBJECT'",
-            "and $states.input.ChecksumSHA256 = '${filebase64sha256(local.pipeline_sample_path)}' %}",
-          ]) : "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 67108864 %}"
+          Condition = local.pipeline_four_stage ? join(" ", concat(
+            ["{% $states.input.ContentLength = ${local.pipeline_input_bytes}"],
+            local.pipeline_input == null ? [] : ["and $states.input.ContentLength <= ${local.pipeline_input_max_bytes}"],
+            [
+              "and $states.input.ChecksumType = 'FULL_OBJECT'",
+              "and $states.input.ChecksumSHA256 = '${local.pipeline_source_b64}' %}",
+            ],
+          )) : "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 67108864 %}"
           Next = local.pipeline_four_stage ? "CheckReleaseArtifacts" : "CreateCluster"
         }]
         Default = "InvalidInput"
@@ -372,7 +444,7 @@ locals {
             }
           }
         }
-        TimeoutSeconds = 960
+        TimeoutSeconds = local.pipeline_profile.hadoop_step_timeout
         Catch          = local.pipeline_error_cleanup
         Next           = "HeadPublicationSeal"
       }
@@ -431,7 +503,7 @@ locals {
             }
           }
         }
-        TimeoutSeconds = 600
+        TimeoutSeconds = local.pipeline_profile.spark_step_timeout
         Catch          = local.pipeline_error_cleanup
         Next           = "ListSparkExports"
       }
@@ -525,7 +597,7 @@ resource "aws_sfn_state_machine" "bounded" {
     QueryLanguage  = "JSONata"
     StartAt        = local.pipeline_runs_enabled ? "ValidateRequest" : "PipelineDisabled"
     States         = jsondecode(local.pipeline_states)
-    TimeoutSeconds = local.pipeline_four_stage || local.pipeline_spark_stage ? 3420 : 2700
+    TimeoutSeconds = local.pipeline_execution_timeout
   })
 
   logging_configuration {
@@ -592,19 +664,5 @@ output "pipeline_state_machine_version_arn" {
 
 output "pipeline_run_binding" {
   description = "Approved publication scope for the independent operator readback."
-  value = !local.pipeline_four_stage && !local.pipeline_spark_stage ? "null" : jsonencode(merge({
-    mode          = var.bounded_pipeline.mode
-    revision      = var.bounded_pipeline.revision
-    snapshotLabel = var.bounded_pipeline.snapshot_label
-    curatedBucket = aws_s3_bucket.lake["curated"].bucket
-    logBucket     = aws_s3_bucket.lake["log"].bucket
-    }, local.pipeline_spark_stage ? {
-    graphBucket          = aws_s3_bucket.lake["graph"].bucket
-    hadoopRunId          = local.pipeline_spark.hadoop_run_id
-    hadoopJ09RunId       = local.pipeline_spark.hadoop_j09_run_id
-    j09ManifestSha256    = local.pipeline_spark.j09_manifest_sha256
-    inputInventorySha256 = local.pipeline_spark.input_inventory_sha256
-    startYear            = local.pipeline_spark.start_year
-    endYear              = local.pipeline_spark.end_year
-  } : {}))
+  value       = local.pipeline_run_binding
 }

@@ -9,6 +9,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -265,7 +266,7 @@ class CourseExperimentTest(unittest.TestCase):
         def pipeline(args, target, *, gate_commit=None, launch_trace_header=None):
             self.assertIs(target, protocol)
             self.assertEqual("us-east-2", candidate["region"])
-            self.assertEqual((RUN, MACHINE, RUN_GATE, 3900, False),
+            self.assertEqual((RUN, MACHINE, RUN_GATE, candidate["limits"]["pollSeconds"], False),
                              (args.run_id, args.state_machine_arn, args.human_gate,
                               args.wait_seconds, args.resume))
             self.assertEqual(PLAN, args.plan.read_bytes())
@@ -492,13 +493,190 @@ class CourseExperimentTest(unittest.TestCase):
         self.assertNotEqual(0, code)
         self.assertNotIn(("launch", RUN), calls)
 
-    def test_invalid_schema_and_proposed_burst_refuse_dispatch(self):
+    def test_invalid_schema_refuses_dispatch(self):
         for changes in ({"unexpected": "arg"}, {"region": "us-west-2"}, {"state": "DRAFT"},
-                        {"runId": "../fixture"}, {"experimentId": "B"}):
+                        {"runId": "../fixture"}):
             with self.subTest(changes=changes):
                 code, _, calls = self.run_adapter(adjust_manifest=lambda value: value.update(changes))
                 self.assertNotEqual(0, code)
                 self.assertEqual([], calls)
+
+    SCALING = {"UnitType": "Instances", "MinimumCapacityUnits": 1, "MaximumCapacityUnits": 3,
+               "MaximumCoreCapacityUnits": 1, "MaximumOnDemandCapacityUnits": 1}
+
+    TASK_GROUP = {"Name": "SpotTask", "InstanceRole": "TASK", "InstanceType": "m5.xlarge",
+                  "InstanceCount": 0, "Market": "SPOT"}
+
+    def scaled(self, document):
+        document["States"]["CreateCluster"]["Arguments"]["ManagedScalingPolicy"] = {
+            "ComputeLimits": dict(self.SCALING),
+        }
+
+    def with_task_group(self, document, **changes):
+        document["States"]["CreateCluster"]["Arguments"]["Instances"]["InstanceGroups"].append(
+            self.TASK_GROUP | changes)
+
+    def test_burst_runs_only_with_the_exact_spot_scaling_policy_and_records_it(self):
+        def burst(value):
+            value.update(experimentId="B")
+            value["limits"].update(workflowSeconds=10800, pollSeconds=11280)
+
+        def window(document):
+            document.update(TimeoutSeconds=10800)
+
+        def scaled_window(document):
+            self.scaled(document)
+            self.with_task_group(document)
+            window(document)
+
+        def no_task_group(document):
+            self.scaled(document)
+            window(document)
+
+        code, _, calls = self.run_adapter(adjust_manifest=burst, adjust_definition=window)
+        self.assertNotEqual(0, code)
+        self.assertNotIn(("launch", RUN), calls)
+        shutil.rmtree(self.output)
+        code, _, calls = self.run_adapter(adjust_manifest=burst, adjust_definition=no_task_group)
+        self.assertNotEqual(0, code)
+        self.assertNotIn(("launch", RUN), calls)
+        for changes in ({"Market": "ON_DEMAND"}, {"InstanceCount": 1}, {"InstanceCount": False},
+                        {"InstanceType": "m6g.xlarge"}, {"Name": "Other"}):
+            with self.subTest(changes=changes):
+                shutil.rmtree(self.output)
+                code, _, calls = self.run_adapter(
+                    adjust_manifest=burst,
+                    adjust_definition=lambda document, changes=changes: (
+                        self.scaled(document), self.with_task_group(document, **changes), window(document)))
+                self.assertNotEqual(0, code)
+                self.assertNotIn(("launch", RUN), calls)
+        shutil.rmtree(self.output)
+        code, error, calls = self.run_adapter(adjust_manifest=burst, adjust_definition=scaled_window)
+        self.assertEqual(0, code, error)
+        self.assertIn(("launch", RUN), calls)
+        result = json.loads((self.output / "result.json").read_bytes())
+        self.assertEqual((1, 1, 2), (result["limits"]["primaryOnDemand"], result["limits"]["coreOnDemand"],
+                                    result["limits"]["spotTasks"]))
+
+    def test_fixed_experiment_a_refuses_a_scaling_policy_and_b_refuses_hadoop(self):
+        code, _, calls = self.run_adapter(adjust_definition=self.scaled)
+        self.assertNotEqual(0, code)
+        self.assertNotIn(("launch", RUN), calls)
+        code, _, calls = self.run_adapter(adjust_definition=self.with_task_group)
+        self.assertNotEqual(0, code)
+        self.assertNotIn(("launch", RUN), calls)
+        code, _, calls = self.run_adapter(hadoop=True, adjust_manifest=lambda value: value.update(
+            experimentId="B"), adjust_definition=self.scaled)
+        self.assertNotEqual(0, code)
+        self.assertNotIn(("launch", RUN), calls)
+
+    def rendered(self, size, mode):
+        from scripts.tests.test_bounded_workflow_render import BoundedWorkflowRenderTest, TERRAFORM
+
+        if not TERRAFORM:
+            self.skipTest("set SC_TERRAFORM to exercise rendered workflow mutations")
+        fixture = BoundedWorkflowRenderTest()
+        settings = fixture.settings_for(size, mode)
+        timeout = fixture.render(settings, timeout=True)
+        candidate = manifest()
+        candidate.update(mode=settings["mode"], experimentId="B" if size == "burst" and mode == "spark" else "A")
+        candidate["stateMachineArn"] = (
+            "arn:aws:states:us-east-2:111122223333:stateMachine:fixture-course-bounded-pipeline"
+        )
+        candidate["limits"].update(instanceType="m6g.xlarge", workflowSeconds=timeout,
+                                   pollSeconds=timeout + 480)
+        if mode == "hadoop":
+            candidate["dataset"]["inputSha256"] = fixture.LARGE_SHA
+        states = fixture.render(settings)
+        return fixture, {"StartAt": "ValidateRequest", "TimeoutSeconds": timeout, "States": states}, candidate
+
+    def test_rendered_scaled_and_larger_workflows_are_accepted_and_mutations_refused(self):
+        from scripts.lib import course_experiment as adapter
+
+        for size in ("baseline", "integrated", "burst"):
+            for mode in ("hadoop", "spark"):
+                with self.subTest(size=size, mode=mode):
+                    fixture, approved, candidate = self.rendered(size, mode)
+                    adapter.validate(json.dumps(candidate | {"stateMachineArn": MACHINE}).encode())
+                    adapter.check_fixed_capacity(approved, candidate)
+                    expected_scaling = size == "burst" and mode == "spark"
+                    for change in ("add", "alter"):
+                        changed = deepcopy(approved)
+                        cluster = changed["States"]["CreateCluster"]["Arguments"]
+                        if expected_scaling and change == "alter":
+                            cluster["ManagedScalingPolicy"]["ComputeLimits"]["MaximumCapacityUnits"] = 5
+                        elif not expected_scaling and change == "add":
+                            self.scaled(changed)
+                        elif expected_scaling and change == "add":
+                            cluster["Instances"]["InstanceGroups"][1]["Market"] = "SPOT"
+                        else:
+                            cluster["Instances"]["InstanceGroups"][1]["InstanceCount"] = 2
+                        with self.assertRaises(adapter.ops.OperationError):
+                            adapter.check_fixed_capacity(changed, candidate)
+                    # The task group exists exactly for burst Spark: add it elsewhere, drop it there.
+                    changed = deepcopy(approved)
+                    groups = changed["States"]["CreateCluster"]["Arguments"]["Instances"]["InstanceGroups"]
+                    if expected_scaling:
+                        del groups[2]
+                    else:
+                        groups.append(self.TASK_GROUP | {"InstanceType": "m6g.xlarge"})
+                    with self.assertRaises(adapter.ops.OperationError):
+                        adapter.check_fixed_capacity(changed, candidate)
+                    over = deepcopy(approved)
+                    over["TimeoutSeconds"] += 1
+                    with self.assertRaises(adapter.ops.OperationError):
+                        adapter.check_fixed_capacity(over, candidate)
+                    if mode == "hadoop":
+                        pin = approved["States"]["CheckInputSize"]["Choices"][0]
+                        for old, new in (("<= 104857600", "<= 536870913"), ("73400320 and", "104857601 and"),
+                                         ("FULL_OBJECT", "COMPOSITE")):
+                            changed = deepcopy(approved)
+                            changed["States"]["CheckInputSize"]["Choices"][0]["Condition"] = (
+                                pin["Condition"].replace(old, new))
+                            with self.subTest(change=new), self.assertRaises(adapter.ops.OperationError):
+                                adapter.check_fixed_capacity(changed, candidate)
+
+    def test_the_sample_pin_stays_exact_and_a_larger_input_needs_its_own_bound(self):
+        from scripts.lib import course_experiment as adapter
+
+        fixture, approved, candidate = self.rendered("integrated", "hadoop")
+        # The signed digest of the tracked sample cannot be paired with the larger byte count.
+        candidate["dataset"]["inputSha256"] = SAMPLE_SHA
+        with self.assertRaises(adapter.ops.OperationError):
+            adapter.check_fixed_capacity(approved, candidate)
+
+    def test_stage_binding_takes_the_larger_input_digest_from_the_signed_binding(self):
+        from scripts.lib import course_experiment as adapter
+
+        larger = "ab" * 32
+        binding = {"mode": "hadoop-j09", "revision": COMMIT, "snapshotLabel": "sample-pinned",
+                   "curatedBucket": "fixture-curated", "logBucket": "fixture-logs",
+                   "sourceSha256": larger, "minAcceptedWorks": 100000,
+                   "maxInputBytes": 1 << 30, "maxInputObjects": 4096, "executionSeconds": 7200}
+        candidate = manifest() | {"mode": "hadoop-j09", "dataset": {
+            "snapshot": "sample-pinned", "inputSha256": larger}}
+        adapter.check_stage_binding(candidate, {"binding": binding})
+        candidate["dataset"]["inputSha256"] = SAMPLE_SHA
+        with self.assertRaises(adapter.ops.OperationError):
+            adapter.check_stage_binding(candidate, {"binding": binding})
+        # An unsigned older binding still pins the tracked sample.
+        older = {key: binding[key] for key in ("mode", "revision", "snapshotLabel",
+                                              "curatedBucket", "logBucket")}
+        adapter.check_stage_binding(candidate, {"binding": older})
+
+    def test_manifest_windows_follow_the_run_size_limits(self):
+        from scripts.lib import course_experiment as adapter
+
+        for seconds, poll, ok in ((10800, 11280, True), (10801, 11281, False), (3420, 3900, True),
+                                  (7200, 7680, True), (7200, 11281, False), (7200, 7000, False)):
+            candidate = manifest()
+            candidate["limits"].update(workflowSeconds=seconds, pollSeconds=poll)
+            with self.subTest(seconds=seconds, poll=poll):
+                if ok:
+                    adapter.validate(json.dumps(candidate).encode())
+                else:
+                    with self.assertRaises(adapter.ops.OperationError):
+                        adapter.validate(json.dumps(candidate).encode())
 
     def test_actual_render_blocks_preflight_and_postcreate_cleanup_bypasses(self):
         from scripts.lib import course_experiment as adapter

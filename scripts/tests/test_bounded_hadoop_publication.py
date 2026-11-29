@@ -55,28 +55,31 @@ class BoundedHadoopPublicationTest(unittest.TestCase):
         self.result = self.root / "result.json"
         self.write_stages()
 
-    def write_stages(self, *, pair_version=3):
+    def write_stages(self, *, pair_version=3, source=SAMPLE_SHA, scale=1, field_drops=0):
         snapshot = "snapshot:dblp:sample"
         ids = [f"run:{idx:032x}" for idx in range(1, 5)]
         parents = [[], ids[:1], ids[1:2], ids[:3]]
         counters = [
-            dict(INPUT_RECORDS=25, ACCEPTED_RECORDS=24, REJECTED_RECORDS=1,
-                 WORKS_WRITTEN=24, MENTIONS_WRITTEN=59, DETAILS_WRITTEN=24, REJECTS_WRITTEN=1),
-            dict(INPUT_RECORDS=24, ACCEPTED_RECORDS=24, REJECTED_RECORDS=0,
-                 AUTHORSHIP_WRITTEN=59, TEAMS_WRITTEN=15),
-            dict(INPUT_RECORDS=15, ACCEPTED_RECORDS=15, REJECTED_RECORDS=0,
-                 EMITTED_PAIRS=107),
-            dict(INPUT_RECORDS=264, ACCEPTED_RECORDS=264, REJECTED_RECORDS=0,
+            dict(INPUT_RECORDS=24 * scale + 1, ACCEPTED_RECORDS=24 * scale, REJECTED_RECORDS=1,
+                 WORKS_WRITTEN=24 * scale, MENTIONS_WRITTEN=59 * scale,
+                 DETAILS_WRITTEN=24 * scale, REJECTS_WRITTEN=1 + field_drops,
+                 **({"FIELD_DROPS": field_drops} if field_drops else {})),
+            dict(INPUT_RECORDS=24 * scale, ACCEPTED_RECORDS=24 * scale, REJECTED_RECORDS=0,
+                 AUTHORSHIP_WRITTEN=59 * scale, TEAMS_WRITTEN=15 * scale),
+            dict(INPUT_RECORDS=15 * scale, ACCEPTED_RECORDS=15 * scale, REJECTED_RECORDS=0,
+                 EMITTED_PAIRS=107 * scale),
+            dict(INPUT_RECORDS=264 * scale, ACCEPTED_RECORDS=264 * scale, REJECTED_RECORDS=0,
                  REJECTS_WRITTEN=0),
         ]
         j09_rows = {
-            "works": ("WorkRecord", 1, 24), "mentions": ("AuthorMention", 1, 59),
-            "authorship": ("AuthorshipRecord", 1, 59), "teams": ("PublicationTeam", 2, 15),
-            "pairs": ("CoauthorPairCandidate", pair_version, 107),
+            "works": ("WorkRecord", 1, 24 * scale), "mentions": ("AuthorMention", 1, 59 * scale),
+            "authorship": ("AuthorshipRecord", 1, 59 * scale),
+            "teams": ("PublicationTeam", 2, 15 * scale),
+            "pairs": ("CoauthorPairCandidate", pair_version, 107 * scale),
         }
         stage_specs = [
             {name: j09_rows[name] for name in ("works", "mentions")} |
-            {"details": ("DblpWorkDetails", 1, 24), "rejects": ("RejectRecord", 1, 1)},
+            {"details": ("DblpWorkDetails", 1, 24 * scale), "rejects": ("RejectRecord", 1, 1 + field_drops)},
             {name: j09_rows[name] for name in ("authorship", "teams")},
             {"pairs": j09_rows["pairs"]},
             j09_rows,
@@ -93,7 +96,7 @@ class BoundedHadoopPublicationTest(unittest.TestCase):
                 "configDigest": "sha256:" + "b" * 64, "attempt": 1,
                 "parameters": {
                     "policyVersion": "graph-export-v2", "outputSnapshotId": snapshot,
-                    "sourceInputSha256": SAMPLE_SHA,
+                    "sourceInputSha256": source,
                 } if idx == 3 else {},
             })
             record(stage / "_counters.json", counters[idx])
@@ -122,7 +125,7 @@ class BoundedHadoopPublicationTest(unittest.TestCase):
                 "manifestSha256": digest(manifest), "receiptSha256": digest(receipt),
             })
         record(self.result, {
-            "version": 1, "codeVersion": REVISION, "sourceSha256": SAMPLE_SHA,
+            "version": 1, "codeVersion": REVISION, "sourceSha256": source,
             "j09ManifestSha256": result_stages[-1]["manifestSha256"], "stages": result_stages,
         })
 
@@ -156,6 +159,121 @@ class BoundedHadoopPublicationTest(unittest.TestCase):
         self.assertEqual(bridge["decisions"], [])
         self.assertIn({"path": "_run-manifest.json",
                        "sha256": digest(s3_j09 / "_run-manifest.json")}, bridge["j09"])
+
+    def test_a_larger_signed_input_is_checked_by_lineage_not_sample_counts(self):
+        larger = "ab" * 32
+        self.write_stages(source=larger, scale=3)
+        flags = ("--source-sha256", larger, "--min-accepted-works", "72",
+                 "--max-objects", "400", "--max-bytes", str(1 << 30))
+        published = self.invoke("publish", *flags)
+        self.assertEqual(published.returncode, 0, published.stderr)
+        readback = self.invoke("verify", *flags)
+        self.assertEqual(readback.returncode, 0, readback.stderr)
+        report = json.loads(readback.stdout)
+        self.assertEqual((report["acceptedRecords"], report["rejectedRecords"],
+                          report["pairRecords"]), (792, 0, 321))
+        # A post-Hadoop gate reads the J01 counters from the same receipt.
+        self.assertEqual((report["hadoopAcceptedRecords"], report["hadoopInputRecords"]), (72, 73))
+        self.assertEqual(report["sourceSha256"], larger)
+        index = json.loads((self.prefix / "_publication-index.json").read_text())
+        self.assertEqual(index["sourceSha256"], larger)
+
+    def test_a_larger_input_is_refused_over_its_bounds_or_a_different_source(self):
+        larger = "ab" * 32
+        self.write_stages(source=larger, scale=3)
+        flags = ["--source-sha256", larger, "--min-accepted-works", "72",
+                 "--max-objects", "400", "--max-bytes", str(1 << 30)]
+        for changed, message in (
+            ({"--source-sha256": "cd" * 32}, "sample or code revision"),
+            ({"--min-accepted-works": "74"}, "signed input"),
+            # INPUT_RECORDS is 73, but only the 72 accepted works count toward the floor.
+            ({"--min-accepted-works": "73"}, "signed input"),
+            ({"--max-objects": "10"}, "artifact count"),
+            ({"--max-bytes": "100"}, "oversized"),
+        ):
+            with self.subTest(changed=changed):
+                args = dict(zip(flags[::2], flags[1::2])) | changed
+                result = self.invoke("publish", *[x for pair in args.items() for x in pair])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stderr, message)
+                self.assertFalse((self.root / "puts").exists())
+
+    @staticmethod
+    def library():
+        sys.path.insert(0, str(PUBLISHER.parent))
+        try:
+            import bounded_hadoop_publication as publication
+            import phase12_ops as ops
+        finally:
+            sys.path.remove(str(PUBLISHER.parent))
+        return publication, ops
+
+    def test_the_floor_counts_accepted_works_not_every_input_record(self):
+        publication, ops = self.library()
+        scope = publication.Scope("fixture-curated", "123456789012", "fixture", "label", REVISION,
+                                  source_sha="ab" * 32, min_works=102000)
+        # All record types counted as input would pass: 120,000 input, 50,000 accepted works.
+        counters = dict(INPUT_RECORDS=120000, ACCEPTED_RECORDS=50000, REJECTED_RECORDS=70000,
+                        WORKS_WRITTEN=50000, MENTIONS_WRITTEN=1, DETAILS_WRITTEN=50000,
+                        REJECTS_WRITTEN=70000)
+        with self.assertRaisesRegex(ops.OperationError, "below the signed input floor"):
+            publication.stage_counters(0, counters, [], scope)
+        accepted = counters | {"ACCEPTED_RECORDS": 102000, "REJECTED_RECORDS": 18000,
+                               "WORKS_WRITTEN": 102000, "DETAILS_WRITTEN": 102000,
+                               "REJECTS_WRITTEN": 18000}
+        publication.stage_counters(0, accepted, [], scope)
+
+    def test_rejects_written_reconcile_with_rejected_records_plus_field_drops(self):
+        publication, ops = self.library()
+        scope = publication.Scope("fixture-curated", "123456789012", "fixture", "label", REVISION,
+                                  source_sha="ab" * 32)
+        base = dict(INPUT_RECORDS=11, ACCEPTED_RECORDS=10, REJECTED_RECORDS=1, WORKS_WRITTEN=10,
+                    MENTIONS_WRITTEN=20, DETAILS_WRITTEN=10)
+        # Hadoop's invariant: REJECTS_WRITTEN = REJECTED_RECORDS + FIELD_DROPS.
+        publication.stage_counters(0, base | {"REJECTS_WRITTEN": 3, "FIELD_DROPS": 2}, [], scope)
+        publication.stage_counters(0, base | {"REJECTS_WRITTEN": 1}, [], scope)
+        for changed in ({"REJECTS_WRITTEN": 1, "FIELD_DROPS": 2},
+                        {"REJECTS_WRITTEN": 3, "FIELD_DROPS": 1},
+                        {"REJECTS_WRITTEN": 2}):
+            with self.subTest(changed=changed), self.assertRaisesRegex(
+                ops.OperationError, "differ from the signed input",
+            ):
+                publication.stage_counters(0, base | changed, [], scope)
+
+    def test_a_run_with_field_drops_publishes_and_reads_back(self):
+        larger = "ab" * 32
+        self.write_stages(source=larger, scale=3, field_drops=2)
+        flags = ("--source-sha256", larger, "--min-accepted-works", "72",
+                 "--max-objects", "400", "--max-bytes", str(1 << 30))
+        published = self.invoke("publish", *flags)
+        self.assertEqual(published.returncode, 0, published.stderr)
+        readback = self.invoke("verify", *flags)
+        self.assertEqual(readback.returncode, 0, readback.stderr)
+        self.assertEqual(json.loads(readback.stdout)["hadoopAcceptedRecords"], 72)
+
+    def test_a_larger_input_still_requires_consistent_stage_lineage(self):
+        larger = "ab" * 32
+        self.write_stages(source=larger, scale=3)
+        counters = self.stages[2] / "_counters.json"
+        # Hash-consistent receipts cannot hide a J08 input that differs from J07 teams.
+        record(counters, json.loads(counters.read_text()) | {"INPUT_RECORDS": 14})
+        receipt_path = self.stages[2] / "_bounded-hadoop-receipt.json"
+        receipt = json.loads(receipt_path.read_text())
+        receipt["artifacts"]["_counters.json"] = "sha256:" + digest(counters)
+        record(receipt_path, receipt)
+        result = json.loads(self.result.read_text())
+        result["stages"][2]["receiptSha256"] = digest(receipt_path)
+        record(self.result, result)
+        published = self.invoke("publish", "--source-sha256", larger)
+        self.assertNotEqual(published.returncode, 0)
+        self.assertIn("inconsistent record counters", published.stderr)
+        self.assertFalse((self.root / "puts").exists())
+
+    def test_sample_counts_stay_pinned_when_the_sample_digest_is_signed(self):
+        self.write_stages(scale=3)
+        result = self.invoke("publish")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sample counters", result.stderr)
 
     def test_replay_compares_bytes_and_refuses_to_heal_a_sealed_run(self):
         self.assertEqual(self.invoke("publish").returncode, 0)

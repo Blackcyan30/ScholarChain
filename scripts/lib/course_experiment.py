@@ -40,7 +40,18 @@ MAX_PLAN_BYTES = 64 * 1024 * 1024
 MAX_RECEIPT_BYTES = 128 * 1024
 STAGE_APPLICATION = {"hadoop-j09": "Hadoop", "spark-j09": "Spark"}
 INSTANCE_TYPES = {"m5.xlarge", "m6g.xlarge"}
-CAPACITY = {"primaryOnDemand": 1, "coreOnDemand": 1, "spotTasks": 0}
+# Experiment A keeps the fixed On-Demand pair. Experiment B (burst Spark) may add Spot task nodes
+# under exactly the managed-scaling bounds Terraform renders (emr.tf pipeline_scaling).
+CAPACITY = {"A": {"primaryOnDemand": 1, "coreOnDemand": 1, "spotTasks": 0},
+            "B": {"primaryOnDemand": 1, "coreOnDemand": 1, "spotTasks": 2}}
+# The explicit, initially empty Spot TASK group that managed scaling grows (workflow.tf SpotTask).
+SPOT_TASK_GROUP = {"Name": "SpotTask", "InstanceRole": "TASK", "Market": "SPOT", "InstanceCount": 0}
+BURST_SCALING = {"UnitType": "Instances", "MinimumCapacityUnits": 1, "MaximumCapacityUnits": 3,
+                 "MaximumCoreCapacityUnits": 1, "MaximumOnDemandCapacityUnits": 1}
+# The longest single execution window (the burst Spark stage, emr.tf) and Hadoop's input ceiling.
+MAX_WORKFLOW_SECONDS = 10800
+MAX_INPUT_BYTES = 512 * 1024 * 1024
+SAMPLE_INPUT_BYTES = 12587
 TERMINATE_STATES = {"TerminateSucceeded", "TerminateFailed"}
 WINDOW_STATES = {"DescribeWindowExecution", "ReadWindowVersion", "VerifyWindowVersion"}
 X_RAY_TRACE = r"Root=1-[a-f0-9]{8}-[a-f0-9]{24};Parent=[a-f0-9]{16};Sampled=0"
@@ -96,8 +107,11 @@ def validate(data):
     limits = fields(manifest["limits"], "instanceType workflowSeconds pollSeconds maxCostUsd", "limits")
     ops.require(isinstance(limits["instanceType"], str) and limits["instanceType"] in INSTANCE_TYPES
                 and type(limits["workflowSeconds"]) is int and type(limits["pollSeconds"]) is int
-                and 60 <= limits["workflowSeconds"] <= min(3420, limits["pollSeconds"])
-                and limits["pollSeconds"] <= 3900, "experiment capacity or time limit is outside the supported bounds")
+                and 60 <= limits["workflowSeconds"] <= min(MAX_WORKFLOW_SECONDS, limits["pollSeconds"])
+                and limits["pollSeconds"] <= MAX_WORKFLOW_SECONDS + ops.PIPELINE_READBACK_SECONDS
+                and (limits["pollSeconds"] <= limits["workflowSeconds"] + ops.PIPELINE_READBACK_SECONDS
+                     or limits["pollSeconds"] <= 3900),
+                "experiment capacity or time limit is outside the supported bounds")
     ops.require(release.matches(r"[0-9]{1,2}(\.[0-9]{1,2})?", limits["maxCostUsd"])
                 and 0 < ops.usd(limits["maxCostUsd"]), "expected a positive cost limit up to $25 in cents")
     return manifest
@@ -144,7 +158,9 @@ def check_stage_binding(manifest, approved):
     ops.require(binding is not None and binding["mode"] == mode
                 and binding["snapshotLabel"] == dataset["snapshot"],
                 "experiment stage or snapshot differs from the approved deployment")
-    expected = ops.HADOOP_SOURCE_SHA if mode == "hadoop-j09" else binding["inputInventorySha256"]
+    # A larger Hadoop input signs its own digest in the binding; an older binding pins the sample.
+    expected = (binding.get("sourceSha256", ops.HADOOP_SOURCE_SHA) if mode == "hadoop-j09"
+                else binding["inputInventorySha256"])
     ops.require(dataset["inputSha256"] == expected, "experiment input digest differs from the approved stage")
 
 
@@ -336,6 +352,31 @@ def check_stage_routes(states, manifest):
                 "approved workflow has invalid terminal outcome states")
 
 
+def scaling_matches(cluster, manifest):
+    """Experiment A has no scaling policy; B (burst Spark) has exactly the approved Spot bounds."""
+    if manifest["experimentId"] == "A":
+        return "ManagedScalingPolicy" not in cluster
+    return manifest["mode"] == "spark-j09" and cluster.get("ManagedScalingPolicy") == {
+        "ComputeLimits": BURST_SCALING,
+    }
+
+
+def input_pin_matches(choice, manifest):
+    """The size check must pin the signed digest, an exact byte count and (larger input) its bound."""
+    pin = base64.b64encode(bytes.fromhex(manifest["dataset"]["inputSha256"])).decode("ascii")
+    suffix = f"and $states.input.ChecksumType = 'FULL_OBJECT' and $states.input.ChecksumSHA256 = '{pin}' %}}"
+    if len(choice.get("Choices", ())) != 1 or choice.get("Default") != "InvalidInput":
+        return False
+    condition, route = choice["Choices"][0].get("Condition"), choice["Choices"][0].get("Next")
+    if route != "CheckReleaseArtifacts" or not isinstance(condition, str):
+        return False
+    if manifest["dataset"]["inputSha256"] == ops.HADOOP_SOURCE_SHA:
+        return condition == f"{{% $states.input.ContentLength = {SAMPLE_INPUT_BYTES} {suffix}"
+    found = re.fullmatch(r"\{% \$states\.input\.ContentLength = ([1-9][0-9]{0,9}) "
+                         r"and \$states\.input\.ContentLength <= ([1-9][0-9]{0,9}) (.*)", condition)
+    return (found is not None and found[3] == suffix and int(found[1]) <= int(found[2]) <= MAX_INPUT_BYTES)
+
+
 def check_fixed_capacity(definition, manifest):
     states = definition["States"]
     create = states.get("CreateCluster", {})
@@ -351,21 +392,31 @@ def check_fixed_capacity(definition, manifest):
                 and cluster.get("Applications") == [{"Name": STAGE_APPLICATION[manifest["mode"]]}]
                 and cluster.get("ReleaseLabel") == ops.PIPELINE_RELEASES[manifest["mode"]]
                 and cluster.get("AutoTerminationPolicy") == {"IdleTimeout": 300}
-                and cluster.get("StepConcurrencyLevel") == 1 and "ManagedScalingPolicy" not in cluster
+                and cluster.get("StepConcurrencyLevel") == 1 and scaling_matches(cluster, manifest)
                 and "BootstrapActions" not in cluster and "InstanceFleets" not in instances
                 and instances.get("TerminationProtected") is False,
                 "approved workflow does not enforce the baseline EMR and termination bounds")
     groups = instances.get("InstanceGroups")
-    ops.require(isinstance(groups, list) and len(groups) == 2, "expected exactly two fixed EMR instance groups")
-    roles = set()
+    burst = manifest["experimentId"] == "B"
+    ops.require(isinstance(groups, list) and len(groups) == (3 if burst else 2),
+                "expected exactly the approved EMR instance groups")
+    roles = []
     for group in groups:
         fields(group, "Name InstanceRole InstanceType InstanceCount Market", "instance group")
-        ops.require(type(group["InstanceCount"]) is int and group["InstanceCount"] == 1
-                    and group["InstanceType"] == dimensions["instanceType"]
-                    and group["Market"] == "ON_DEMAND" and group["InstanceRole"] in ("MASTER", "CORE"),
+        ops.require(group["InstanceType"] == dimensions["instanceType"]
+                    and group["InstanceRole"] in ("MASTER", "CORE", "TASK"),
                     "approved workflow exceeds the signed fixed instance limits")
-        roles.add(group["InstanceRole"])
-    ops.require(roles == {"MASTER", "CORE"}, "expected one primary and one core instance")
+        if group["InstanceRole"] == "TASK":
+            # Only B (burst Spark) has a task group, Spot and starting empty so scaling alone grows it.
+            ops.require(burst and type(group["InstanceCount"]) is int
+                        and group == {**SPOT_TASK_GROUP, "InstanceType": dimensions["instanceType"]},
+                        "approved workflow exceeds the signed fixed instance limits")
+        else:
+            ops.require(type(group["InstanceCount"]) is int and group["InstanceCount"] == 1
+                        and group["Market"] == "ON_DEMAND", "approved workflow exceeds the signed fixed instance limits")
+        roles.append(group["InstanceRole"])
+    ops.require(sorted(roles) == sorted(["MASTER", "CORE"] + (["TASK"] if burst else [])),
+                "expected one primary and one core instance" + (" and one Spot task group" if burst else ""))
     check_single_cluster(states)
     for state, destination in (("TerminateSucceeded", "ReportSuccess"), ("TerminateFailed", "PipelineFailed")):
         terminal = states.get(state, {})
@@ -375,14 +426,8 @@ def check_fixed_capacity(definition, manifest):
                     "approved workflow is missing a bounded termination path")
     check_stage_routes(states, manifest)
     if manifest["mode"] == "hadoop-j09":
-        pin = base64.b64encode(bytes.fromhex(manifest["dataset"]["inputSha256"])).decode("ascii")
-        expected = ("{% $states.input.ContentLength = 12587 and $states.input.ChecksumType = 'FULL_OBJECT' "
-                    f"and $states.input.ChecksumSHA256 = '{pin}' %}}")
-        size_check = states.get("CheckInputSize", {})
-        ops.require(size_check.get("Type") == "Choice"
-                    and size_check.get("Choices") == [{"Condition": expected, "Next": "CheckReleaseArtifacts"}]
-                    and size_check.get("Default") == "InvalidInput",
-                    "approved Hadoop workflow does not pin the tracked sample bytes")
+        ops.require(input_pin_matches(states.get("CheckInputSize", {}), manifest),
+                    "approved Hadoop workflow does not pin the signed input bytes, bound and digest")
 
 
 def evidence_path(path, payload):
@@ -465,7 +510,6 @@ def attempt_result(initial, directory, success, version):
 
 
 def execute(args, data, manifest):
-    ops.require(manifest["experimentId"] == "A", "burst execution needs a separately reviewed scaling adapter")
     ops.require(args.run_gate and args.plan and args.deployment_receipt,
                 "execution requires --run-gate, --plan and --deployment-receipt")
     digest = hashlib.sha256(data).hexdigest()
@@ -499,7 +543,7 @@ def execute(args, data, manifest):
         trace = new_launch_trace()
         initial.update(status="STARTED", attemptStartedAt=utc_stamp(), manifestSha256=digest, runGate=args.run_gate,
                        approvalGitCommit=gate_commit, attemptTraceHeader=trace,
-                       limits={**manifest["limits"], **CAPACITY, "clusterIdleSeconds": 300},
+                       limits={**manifest["limits"], **CAPACITY[manifest["experimentId"]], "clusterIdleSeconds": 300},
                        stateMachineVersionArn=version, approvedRun=approved, metricLocations={"workflow": {
                            "namespace": "AWS/States", "dimensions": {"StateMachineArn": manifest["stateMachineArn"]},
                        }})
