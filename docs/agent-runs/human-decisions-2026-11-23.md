@@ -510,3 +510,79 @@ stop at the Phase 14 boundary.
   and `phase-13/review-07-C14-FACTORY-HOOKS-R3-minimal.md`.
 - Edit-tool writes after a blocked shell write (rule 9 events) and the one correct stop
   are listed in `phase-13/rule-9-events.md`.
+
+## C14 decisions of 2026-11-29, Phase 14 Claude Code session
+
+Source: `target/brief/c14-overrides-phase14-2026-11-29.md`, sections 1 to 4, copied
+unchanged.
+Typed by the human in this chat, 2026-11-29 12:23 CST.
+
+### 1. Kickoff message (verbatim)
+
+```text
+Read AGENTS.md, STATUS.md, docs/agent-runs/human-decisions-2026-11-23.md and docs/agent-runs/phase-14/plan-c14-2026-11-29.md, then run Phase 14 as the orchestrator. C14, typed by me: EMR <allowed | blocked, asked the admin and emailed the instructor>. Tier: <A | B>.
+```
+
+### 2. Answers to the orchestrator's one clarifying question (C14: ask once)
+
+The kickoff placeholders were unfilled, so the orchestrator asked once.
+The human picked these answers in the chat dialog (verbatim):
+
+```text
+EMR: "Allowed"
+Tier: "Tier A (Recommended)"
+Other C14 (apply the Obsidian kickoff "ScholarChain - Phase 14 Start 2026-11-29"
+section "Kickoff for the Phase 14 session" as typed in chat): "Yes, apply all"
+```
+
+### 3. Kickoff text the human adopted as typed (from the Obsidian note, verbatim)
+
+```text
+C14 decisions, typed by me:
+- EMR: allowed for reads since the Paid upgrade (list-clusters and
+  list-supported-instance-types work with both profiles). The IAM policy simulator still
+  reports an explicit deny for RunJobFlow, so the first real cluster launch is the proof;
+  if it is denied, stop, park and tell me.
+- Tier: A. Use the role tiers in .agents/models.json from now on: Opus for every
+  high-tier role, Sonnet for standard roles; code-reviewer always Opus.
+- At most two builders at a time.
+- Rule 9: last session had six "blocked, then the same result with another tool" events.
+  From now on a denied action is a stop and a park line, with no other tool, unless I
+  type an override for that exact file and task.
+
+Account facts (checked Nov 29):
+- The account was upgraded from the AWS Free plan to the Paid plan. $120 credits apply
+  first. Spend so far: $0.00. Budget scholar_chain_budget is $25 with verified email
+  alerts at 85%, 100% and forecast 100%. A $50 project spend limit is an emergency brake
+  only, and it pauses the whole project if reached; the $25 course cap governs every
+  plan.
+- Bedrock works (tested by the advisor at 06:45 CST): Nova Lite answered with both
+  amazon.nova-lite-v1:0 and us.amazon.nova-lite-v1:0, and Titan V2 returned a
+  256-dimension vector. Quotas now: Nova Lite 200 requests and 8,000,000 tokens per
+  minute; Titan V2 60 requests and 300,000 tokens per minute. Keep Nova Lite as the
+  answer model; the Luna fallback stays off. Titan's 60 requests per minute caps
+  embedding throughput (10,000 chunks take about 2.8 hours at full rate), so size the
+  Phase 15 ingestion and backlog experiment to it and report it as a limit; I asked
+  AWS for 600. Official Ohio prices per 1M tokens: Nova Lite $0.06 in, $0.24 out;
+  Titan V2 $0.02.
+- scholarchain-readonly cannot read Service Quotas, pricing or bucket settings; give me
+  those reads to run with scholarchain-project.
+- Docker Desktop is capped at 2 GB; ask me to open it only for the image build, then I
+  quit it.
+- Remind me to recheck my IP right before the apply.
+
+No live AWS action without my separate approval of the exact saved plan, its SHA-256 and
+its cost. Briefs follow C21 and its amendment, with a copy saved to Obsidian. At the end
+of Phase 14, after the milestone update, give me the kickoff for the Phase 15 session.
+```
+
+### 4. What it changes and for how long (orchestrator's reading)
+
+- EMR: treated as allowed; the first real cluster launch is the proof, a denial is
+  parked and reported. Lasts until the human says otherwise.
+- Tier A: restores the project tiers from `.agents/models.json` (Opus for high-tier
+  roles, Sonnet for standard roles, code-reviewer always Opus). This ends the Sonnet-only
+  kickoff of the previous session (P14-D1, P15-D2 waiver question). Lasts to project end.
+- Rule 9 strict: a denial is a stop plus a park line, no other tool. Lasts to project end.
+- Two-builder cap stays. Nova Lite stays the answer model, Luna stays off.
+- Spend so far $0.00 against the $25 cap, as stated by the human.
