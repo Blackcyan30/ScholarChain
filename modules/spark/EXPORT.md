@@ -82,7 +82,16 @@ Each `decisions` entry has a concrete `uri` and `sha256`, and the URIs must matc
 `--decisions` exactly.
 An empty `decisions` array is valid for a run without external decision files.
 
-The driver verifies and stages at most 256 files and 64 MiB of input bytes.
+The driver verifies and stages at most 8,192 files and 2 GiB of input bytes by default.
+`--max-input-objects` (1 to 8,192) and `--max-input-bytes` (1 to 2,147,483,648) set
+lower bounds for a run; the defaults are also the hard ceilings.
+A value that is not a whole number, or lies outside its range, is a usage error.
+Both options apply only to cloud publication, so a local run (no `--publish-root`)
+rejects them, and both are recorded as run manifest parameters `maxInputObjects` and
+`maxInputBytes` on cloud runs.
+The driver sums the listed object sizes before it copies anything and refuses a run
+over the byte bound without writing a byte; a check during the copy remains as a
+backstop for objects that grow after listing.
 The J09 manifest checksum must match both the inventory and the staged bytes.
 The staged file contents come from the same stream used for SHA-256 verification.
 Spark reads only the verified copies and retains compressed file extensions.
