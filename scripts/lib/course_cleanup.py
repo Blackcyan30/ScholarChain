@@ -18,7 +18,10 @@ PLAN_FORMAT_VERSION = "1.2"
 COURSE_NAME = "scholarchain-course"
 RUNTIME_ROLES = r'\["(query|graph|evidence|worker)"\]'
 PURPOSES = r"service-health|pipeline|elasticity"
-RESOURCE_ADDRESS = r'aws_[a-z0-9_]+\.[a-z0-9_]+(?:\[(?:[0-9]+|"[A-Za-z0-9_-]+")\])?'
+# A quoted for_each key may hold any printable ASCII except the quote and backslash
+# (for example a CIDR such as "203.0.113.4/32"). This only names retained state; the
+# deletion allowlist below stays an exact list.
+RESOURCE_ADDRESS = r'aws_[a-z0-9_]+\.[a-z0-9_]+(?:\[(?:[0-9]+|"[ !#-\[\]-~]{1,256}")\])?'
 BUCKET = r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
 
 

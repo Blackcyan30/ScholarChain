@@ -106,6 +106,28 @@ class CourseCleanupTest(unittest.TestCase):
         after = cleanup.CleanupInventory(ACCOUNT, self.protected, tuple(reversed(self.retained)))
         self.assertEqual(cleanup.verify_after(result, after), tuple(sorted(self.retained)))
 
+    def test_state_addresses_accept_quoted_keys_with_dots_and_slashes(self):
+        retained = ('aws_vpc_security_group_ingress_rule.ingress_https["203.0.113.4/32"]',
+                    'aws_s3_bucket.lake["a.b/c:d"]')
+        resources = tuple(cleanup.ResourceIdentity(address, "sgr-0123456789abcdef0")
+                          for address in retained)
+        inventory = replace(self.before, resources=(*self.before.resources, *resources))
+        self.assertEqual(len(cleanup.inventory_digest(inventory)), 64)
+        identity = cleanup.managed_identity(retained[0], {"id": "sgr-0123456789abcdef0"})
+        self.assertEqual(identity.address, retained[0])
+        for hostile in ('aws_s3_bucket.lake["a"b"]', 'aws_s3_bucket.lake["a\\"]',
+                        'aws_s3_bucket.lake["a\nb"]', 'aws_s3_bucket.lake[""]'):
+            with self.subTest(address=hostile):
+                with self.assertRaises(cleanup.CleanupError):
+                    cleanup.managed_identity(hostile, {"id": "x"})
+        # Widening the identity syntax never widens what a plan may delete.
+        plan = deepcopy(self.plan)
+        plan["resource_changes"].append(change(
+            'aws_vpc_security_group_ingress_rule.ingress_https["203.0.113.4/32"]',
+            "sgr-0123456789abcdef0"))
+        with self.assertRaisesRegex(cleanup.CleanupError, "protected or unsupported"):
+            self.authorize(plan=plan)
+
     def test_cleanup_default_and_missing_explicit_approval_fail_closed(self):
         for value in (False, None, "true", 1):
             with self.subTest(value=value):

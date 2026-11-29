@@ -4,7 +4,10 @@ import base64
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import signal
+import subprocess
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -143,6 +146,11 @@ class CleanupProvider:
 
 class CleanupDispatcherTest(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in cli.AGENT_SESSION_MARKERS:
+            os.environ.pop(name, None)
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.directory = Path(scratch.name)
@@ -156,7 +164,7 @@ class CleanupDispatcherTest(unittest.TestCase):
             receipt=self.directory / "result.json",
             account=ACCOUNT, profile="scholarchain-project", environment="course",
             human_gate="docs/agent-runs/phase-13/human-gate.md",
-            confirm=f"cleanup:course:{ACCOUNT}",
+            confirm=f"cleanup:course:{ACCOUNT}", inventory=False, out=None,
         )
         self.plan_original = self.original_at_apply = saved_plan()
         self.args.plan.write_bytes(self.plan_original)
@@ -357,6 +365,157 @@ class CleanupDispatcherTest(unittest.TestCase):
         with self.assertRaisesRegex(cli.ops.OperationError, "approved archive manifest"):
             self.execute()
         self.assertEqual(self.factories, [])
+
+
+    def test_agent_session_never_creates_provider(self):
+        for name in cli.AGENT_SESSION_MARKERS:
+            with self.subTest(marker=name), patch.dict(os.environ, {name: "1"}):
+                with self.assertRaisesRegex(cli.ops.OperationError, "human-only"):
+                    self.execute()
+                self.args.inventory, self.args.out = True, self.directory
+                try:
+                    with self.assertRaisesRegex(cli.ops.OperationError, "human-only"):
+                        self.execute()
+                finally:
+                    self.args.inventory, self.args.out = False, None
+        self.assertEqual({"CLAUDECODE", "SCHOLARCHAIN_ROLE"} <= set(cli.AGENT_SESSION_MARKERS), True)
+        self.assertTrue(any(name.startswith("CODEX_") for name in cli.AGENT_SESSION_MARKERS))
+        self.assertEqual(self.factories, [])
+        self.assertFalse(self.args.receipt.exists())
+        with patch.dict(os.environ, {"SCHOLARCHAIN_ROLE": ""}):
+            self.execute()
+        self.assertEqual(len(self.factories), 1)
+
+    def test_receipt_inside_the_repository_is_refused_before_observing(self):
+        self.args.receipt = cli.ops.ROOT / "target" / "never-created" / "result.json"
+        with self.assertRaisesRegex(cli.ops.OperationError, "inside the repository"):
+            self.execute()
+        self.assertEqual(self.factories, [])
+        self.assertFalse(self.args.receipt.parent.exists())
+
+    def test_inventory_drift_is_reported_and_the_observed_inventory_is_kept(self):
+        self.observed_before = cli.core.CleanupInventory(
+            ACCOUNT, self.before.protected,
+            (self.nat, cli.core.ResourceIdentity('aws_vpc_security_group_ingress_rule.'
+                                                 'ingress_https["203.0.113.4/32"]', "sgr-0123abcd")))
+        with self.assertRaisesRegex(cli.core.CleanupError, "inventory drift"):
+            self.execute()
+        self.assertNotIn("apply", self.provider.events)
+        kept = json.loads((self.directory / "result.before.json").read_text())
+        self.assertEqual(kept, {"schemaVersion": 1, **json.loads(json.dumps(
+            cli.asdict(self.observed_before)))})
+        self.assertEqual(self.result()["status"], "REFUSED_INVENTORY_DRIFT")
+
+    def test_failure_line_carries_the_step_marker(self):
+        error = cli.ops.OperationError("dirty working tree")
+        with patch.object(cli, "dispatch", side_effect=error), \
+                patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(cli.main(self.cli_arguments()), 1)
+        self.assertRegex(stderr.getvalue(), r"^==> cleanup refused or unverified: dirty working tree")
+
+    def cli_arguments(self):
+        names = {"backend-config": "backend_config", "reviewed-deletions": "reviewed_deletions",
+                 "reviewed-before": "reviewed_before", "archive-manifest": "archive_manifest"}
+        result = []
+        for option in ("account", "profile", "environment", "confirm", "human-gate", "plan",
+                       "backend-config", "reviewed-deletions", "reviewed-before", "archive",
+                       "archive-manifest", "receipt"):
+            result += [f"--{option}", str(getattr(self.args, names.get(option, option.replace("-", "_"))))]
+        return result
+
+    def test_help_documents_confirmation_and_every_gate_field(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout, self.assertRaises(SystemExit):
+            cli.main(["--help"])
+        text = stdout.getvalue()
+        self.assertIn("cleanup:course:<12-digit account>", text)
+        for field in cli.GATE_FIELDS:
+            self.assertIn(field, text)
+        for flag in ("--inventory", "--out", "--apply-deadline-seconds"):
+            self.assertIn(flag, text)
+        self.assertTrue(all(len(line) <= 90 for line in text.splitlines()))
+
+    def inventory_arguments(self, out):
+        self.args.inventory, self.args.out = True, out
+        return self.args
+
+    def run_inventory(self, out):
+        self.inventory_arguments(out)
+
+        def factory(args):
+            self.factories.append(args)
+            return self.provider
+
+        with patch.object(cli.ops, "clean_commit", return_value=COMMIT):
+            return cli.dispatch(self.args, provider_factory=factory)
+
+    def test_inventory_mode_writes_both_drafts_and_never_applies(self):
+        out = self.directory / "drafts"
+        out.mkdir()
+        self.run_inventory(out)
+        self.assertEqual(self.provider.events, ["show", "connect", "observe"])
+        deletions = json.loads((out / "reviewed-deletions.json").read_text())
+        self.assertEqual(deletions, {"schemaVersion": 1, "deletions": [cli.asdict(self.nat)]})
+        before = (out / "before-inventory.json").read_bytes()
+        self.assertEqual(cli._inventory(before), self.before)
+        self.assertEqual(before, cli.ops.receipt_text(
+            {"schemaVersion": 1, **cli.asdict(self.before)}).encode())
+
+    def test_inventory_drafts_feed_a_full_run_unchanged(self):
+        out = self.directory / "drafts"
+        out.mkdir()
+        self.run_inventory(out)
+        self.args.reviewed_deletions = out / "reviewed-deletions.json"
+        self.args.reviewed_before = out / "before-inventory.json"
+        self.gate["APPROVED-CLEANUP-DELETE-LIST-SHA256"] = checksum(self.args.reviewed_deletions)
+        self.gate["APPROVED-CLEANUP-BEFORE-SHA256"] = checksum(self.args.reviewed_before)
+        self.args.inventory, self.args.out = False, None
+        self.provider.events.clear()
+        self.execute()
+        self.assertEqual(self.result()["status"], "VERIFIED")
+
+    def test_inventory_mode_refuses_repo_paths_overwrites_and_wrong_confirmation(self):
+        out = self.directory / "drafts"
+        out.mkdir()
+        with self.assertRaisesRegex(cli.ops.OperationError, "inside the repository"):
+            self.run_inventory(cli.ops.ROOT / "target")
+        (out / "before-inventory.json").write_text("kept")
+        with self.assertRaisesRegex(cli.ops.OperationError, "new output"):
+            self.run_inventory(out)
+        self.assertEqual((out / "before-inventory.json").read_text(), "kept")
+        (out / "before-inventory.json").unlink()
+        self.args.confirm = "yes"
+        with self.assertRaisesRegex(cli.ops.OperationError, "explicit human"):
+            self.run_inventory(out)
+        self.assertEqual(self.factories, [])
+        self.assertEqual(sorted(path.name for path in out.iterdir()), [])
+
+    def test_inventory_mode_requires_a_tfplan_suffix_before_creating_a_provider(self):
+        out = self.directory / "drafts"
+        out.mkdir()
+        renamed = self.directory / "cleanup.bin"
+        renamed.write_bytes(self.plan_original)
+        self.args.plan = renamed
+        with self.assertRaisesRegex(cli.ops.OperationError, r"\.tfplan"):
+            self.run_inventory(out)
+        self.assertEqual(self.factories, [])
+        self.assertEqual(sorted(path.name for path in out.iterdir()), [])
+
+    def test_help_names_the_plan_operation_that_produces_the_delete_only_plan(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout, self.assertRaises(SystemExit):
+            cli.main(["--help"])
+        text = stdout.getvalue()
+        self.assertIn("plan.sh --cleanup", text)
+        self.assertIn("--var-file", text)
+        self.assertIn("plan.sh --cleanup", cli.__doc__)
+        self.assertTrue(all(len(line) <= 90 for line in text.splitlines()))
+
+    def test_inventory_mode_refuses_a_plan_that_deletes_something_unobserved(self):
+        out = self.directory / "drafts"
+        out.mkdir()
+        self.observed_before = self.after
+        with self.assertRaisesRegex(cli.core.CleanupError, "not in the observed"):
+            self.run_inventory(out)
+        self.assertEqual(sorted(path.name for path in out.iterdir()), [])
 
 
 class CleanupReadbackTest(unittest.TestCase):
@@ -582,6 +741,79 @@ class CleanupReadbackTest(unittest.TestCase):
         live_index.clear()
         with self.assertRaisesRegex(cli.ops.OperationError, "NotFoundException"):
             self.provider.observe(protected)
+
+
+class FakeTerraform:
+    def __init__(self, *, hangs):
+        self.hangs, self.signals, self.killed, self.waits = hangs, [], [], 0
+        self.pid = 4242
+
+    def wait(self, timeout=None):
+        self.waits += 1
+        if self.hangs and not self.signals:
+            raise subprocess.TimeoutExpired("terraform", timeout)
+        if self.hangs == "stubborn":
+            raise subprocess.TimeoutExpired("terraform", timeout)
+        return 1 if self.signals else 0
+
+    def send_signal(self, number):
+        self.signals.append(number)
+
+    def kill(self):
+        self.killed.append("kill")
+
+    def terminate(self):
+        self.killed.append("terminate")
+
+
+class CleanupApplyTest(unittest.TestCase):
+    def setUp(self):
+        self.target = Mock(account=ACCOUNT, environment="course", env={"AWS_PROFILE": "p"})
+        with patch.object(cli.ops, "Target", return_value=self.target):
+            self.provider = cli.AwsCleanupProvider(SimpleNamespace(apply_deadline_seconds=None))
+
+    def run_apply(self, process):
+        with patch.object(cli.subprocess, "Popen", return_value=process) as popen:
+            result = self.provider.apply_saved_plan(Path("/x/approved.tfplan"))
+        return popen, result
+
+    def test_default_deadline_covers_neptune_deletion_with_a_final_snapshot(self):
+        self.assertEqual(cli.APPLY_DEADLINE_SECONDS, 3600)
+        process = FakeTerraform(hangs=False)
+        popen, _ = self.run_apply(process)
+        command = popen.call_args.args[0]
+        self.assertEqual(command[0], "terraform")
+        self.assertIn("apply", command)
+        self.assertEqual(command[-1], "/x/approved.tfplan")
+        self.assertEqual(popen.call_args.kwargs["env"], self.target.env)
+        self.assertEqual(process.waits, 1)
+
+    def test_deadline_interrupts_terraform_and_never_kills_it(self):
+        process = FakeTerraform(hangs=True)
+        with self.assertRaisesRegex(cli.ops.OperationError, "interrupted"):
+            self.run_apply(process)
+        self.assertEqual(process.signals, [signal.SIGINT])
+        self.assertEqual(process.killed, [])
+
+    def test_stubborn_terraform_is_left_running_and_reported(self):
+        process = FakeTerraform(hangs="stubborn")
+        with self.assertRaisesRegex(cli.ops.OperationError, "pid 4242"):
+            self.run_apply(process)
+        self.assertEqual(process.signals, [signal.SIGINT])
+        self.assertEqual(process.killed, [])
+
+    def test_a_failed_apply_is_reported(self):
+        process = FakeTerraform(hangs=False)
+        process.wait = lambda timeout=None: 1
+        with self.assertRaisesRegex(cli.ops.OperationError, "exit 1"):
+            self.run_apply(process)
+
+    def test_deadline_flag_is_bounded(self):
+        self.assertEqual(cli.apply_deadline(None), 3600)
+        self.assertEqual(cli.apply_deadline(7200), 7200)
+        for value in (0, 599, 14401, "3600", True):
+            with self.subTest(value=value), self.assertRaises(cli.ops.OperationError):
+                cli.apply_deadline(value)
 
 
 if __name__ == "__main__":
