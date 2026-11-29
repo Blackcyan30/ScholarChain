@@ -624,6 +624,48 @@ class CleanupReadbackTest(unittest.TestCase):
         with self.assertRaisesRegex(cli.ops.OperationError, "AccessDenied"):
             self.provider.verify_removed(plan, deletions)
 
+    def test_scaling_policy_absence_is_read_back_by_exact_name_and_service(self):
+        address = 'aws_appautoscaling_policy.runtime_wake["worker"]'
+        name, resource = "worker-wake-from-zero", "service/scholarchain-course-runtime/worker"
+        plan = {"resource_changes": [change(
+            address, name, name=name, resource_id=resource, service_namespace="ecs",
+            scalable_dimension="ecs:service:DesiredCount",
+        )]}
+        deletions = (cli.core.ResourceIdentity(address, name),)
+        self.target.aws.return_value = {"ScalingPolicies": []}
+        self.provider.verify_removed(plan, deletions)
+        self.target.aws.assert_called_once_with(
+            "application-autoscaling", "describe-scaling-policies", "--service-namespace", "ecs",
+            "--scalable-dimension", "ecs:service:DesiredCount", "--resource-id", resource,
+            "--policy-names", name, "--no-paginate",
+        )
+        self.target.aws.return_value = {"ScalingPolicies": [{"PolicyName": name}]}
+        with self.assertRaisesRegex(cli.ops.OperationError, "still present"):
+            self.provider.verify_removed(plan, deletions)
+        self.target.aws.return_value = {"ScalingPolicies": [], "NextToken": "more"}
+        with self.assertRaisesRegex(cli.ops.OperationError, "incomplete provider inventory"):
+            self.provider.verify_removed(plan, deletions)
+        self.target.aws.return_value = {"ScalingPolicies": []}
+        for field, value in (("name", "query-cpu-target"), ("resource_id", "service/other/worker"),
+                             ("resource_id", "service/scholarchain-course-runtime/query")):
+            with self.subTest(field=field, value=value):
+                before = {"name": name, "resource_id": resource, field: value}
+                bad = {"resource_changes": [change(address, name, **before)]}
+                with self.assertRaisesRegex(cli.ops.OperationError, "scaling policy identity"):
+                    self.provider.verify_removed(bad, deletions)
+
+    def test_wake_alarm_absence_is_read_back_by_exact_name(self):
+        address = 'aws_cloudwatch_metric_alarm.runtime_wake["worker"]'
+        name = "scholarchain-course-worker-wake-from-zero"
+        plan = {"resource_changes": [change(address, name)]}
+        deletions = (cli.core.ResourceIdentity(address, name),)
+        self.target.aws.return_value = {"MetricAlarms": [], "CompositeAlarms": []}
+        self.provider.verify_removed(plan, deletions)
+        self.target.aws.assert_called_once_with("cloudwatch", "describe-alarms", "--alarm-names", name)
+        self.target.aws.return_value = {"MetricAlarms": [{"AlarmName": name}]}
+        with self.assertRaisesRegex(cli.ops.OperationError, "still present"):
+            self.provider.verify_removed(plan, deletions)
+
     def test_missing_post_operation_state_is_not_an_empty_inventory(self):
         protected = cli.core.ProtectedResources(ARCHIVE_BUCKET, KEY_ARN, STATE_BUCKET, "state")
         self.target.aws.side_effect = [

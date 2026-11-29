@@ -189,6 +189,31 @@ class CleanupPlanTest(unittest.TestCase):
                 self.assertFalse(self.plan.exists())
                 self.assertFalse(planner.ops.sidecar(self.plan).exists())
 
+    def test_scaling_policies_and_wake_alarm_pass_while_a_retained_kms_grant_stays(self):
+        scaling = (
+            change('aws_appautoscaling_policy.runtime_cpu["query"]', "query-cpu-target"),
+            change('aws_appautoscaling_policy.runtime_backlog["worker"]', "worker-backlog-target"),
+            change('aws_appautoscaling_policy.runtime_wake["worker"]', "worker-wake-from-zero"),
+            change('aws_cloudwatch_metric_alarm.runtime_wake["worker"]',
+                   "scholarchain-course-worker-wake-from-zero"),
+        )
+        retained = (change("aws_kms_grant.emr_spot[0]", "key-id:grant-id", ["no-op"]),
+                    change('aws_cloudwatch_metric_alarm.course["worker-dlq"]',
+                           "scholarchain-course-worker-dlq", ["no-op"]))
+        terraform = FakeTerraform(plan_document(*self.deletions, *scaling, *retained))
+        code, out, err = self.run_plan(terraform=terraform)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("==> cleanup plan add=0 change=0 destroy=7", out)
+        for item in scaling:
+            self.assertIn(f"==> delete {item['address']}", out)
+
+    def test_deleting_the_spot_kms_grant_is_still_refused(self):
+        grant = change("aws_kms_grant.emr_spot[0]", "key-id:grant-id")
+        code, _, err = self.run_plan(terraform=FakeTerraform(plan_document(*self.deletions, grant)))
+        self.assertEqual(code, 1)
+        self.assertIn("protected", err)
+        self.assertFalse(self.plan.exists())
+
     def test_unsupported_or_empty_or_disabled_plans_are_refused(self):
         cases = {
             "unsupported": plan_document(*self.deletions, change(

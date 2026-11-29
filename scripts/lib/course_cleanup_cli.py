@@ -640,6 +640,8 @@ ABSENCE_QUERIES = {
                              ("RuleNotFound",)),
     "aws_lb_target_group": ("elbv2", "describe-target-groups", "--target-group-arns", "TargetGroups",
                             "TargetGroupArn", ("TargetGroupNotFound",)),
+    "aws_cloudwatch_metric_alarm": ("cloudwatch", "describe-alarms", "--alarm-names", "MetricAlarms",
+                                    "AlarmName", ()),
     "aws_neptune_cluster": ("neptune", "describe-db-clusters", "--db-cluster-identifier", "DBClusters",
                             "DBClusterIdentifier", ("DBClusterNotFound", "DBClusterNotFoundFault")),
     "aws_neptune_cluster_instance": (
@@ -931,6 +933,7 @@ class AwsCleanupProvider:
             "aws_ecs_task_definition": self._verify_task_absent,
             "aws_appautoscaling_target": self._verify_scaling_target_absent,
             "aws_appautoscaling_scheduled_action": self._verify_schedule_absent,
+            "aws_appautoscaling_policy": self._verify_scaling_policy_absent,
             "aws_cloudwatch_dashboard": self._verify_dashboard_absent,
         }.get(kind)
         ops.require(check is not None, f"no provider readback for {kind}")
@@ -971,6 +974,20 @@ class AwsCleanupProvider:
             "--scalable-dimension", "ecs:service:DesiredCount", "--resource-ids", identity, "--no-paginate",
         ), "ScalableTargets")
         ops.require(not rows, f"ECS scaling target {identity} is still present")
+
+    def _verify_scaling_policy_absent(self, identity, before):
+        match = re.fullmatch(r"(query|graph|worker)-(?:cpu-target|backlog-target|wake-from-zero)", identity)
+        ops.require(match is not None and before.get("name") == identity
+                    and before.get("resource_id") == f"service/{core.COURSE_NAME}-runtime/{match[1]}"
+                    and before.get("service_namespace") == "ecs"
+                    and before.get("scalable_dimension") == "ecs:service:DesiredCount",
+                    "saved scaling policy identity differs")
+        rows = _records(self.target.aws(
+            "application-autoscaling", "describe-scaling-policies", "--service-namespace", "ecs",
+            "--scalable-dimension", "ecs:service:DesiredCount", "--resource-id", before["resource_id"],
+            "--policy-names", identity, "--no-paginate",
+        ), "ScalingPolicies")
+        ops.require(not rows, f"ECS scaling policy {identity} is still present")
 
     def _verify_schedule_absent(self, identity, before):
         name, resource = before.get("name"), before.get("resource_id")

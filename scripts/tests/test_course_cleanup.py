@@ -260,6 +260,53 @@ class CourseCleanupTest(unittest.TestCase):
         with self.assertRaisesRegex(cleanup.CleanupError, "non-course physical"):
             cleanup.planned_deletions(plan, self.target)
 
+    def test_scaling_policies_and_wake_alarm_are_deletable_with_exact_names(self):
+        ids = (
+            ('aws_appautoscaling_policy.runtime_cpu["query"]', "query-cpu-target"),
+            ('aws_appautoscaling_policy.runtime_cpu["graph"]', "graph-cpu-target"),
+            ('aws_appautoscaling_policy.runtime_backlog["worker"]', "worker-backlog-target"),
+            ('aws_appautoscaling_policy.runtime_wake["worker"]', "worker-wake-from-zero"),
+            ('aws_cloudwatch_metric_alarm.runtime_wake["worker"]',
+             "scholarchain-course-worker-wake-from-zero"),
+        )
+        plan = self.plan | {"resource_changes": [change(address, identity) for address, identity in ids]}
+        self.assertEqual(cleanup.planned_deletions(plan, self.target),
+                         tuple(sorted(cleanup.ResourceIdentity(*pair) for pair in ids)))
+        wrong = (
+            ('aws_appautoscaling_policy.runtime_cpu["query"]', "graph-cpu-target"),
+            ('aws_appautoscaling_policy.runtime_backlog["worker"]', "worker-wake-from-zero"),
+            ('aws_appautoscaling_policy.runtime_wake["worker"]', "query-cpu-target"),
+            ('aws_cloudwatch_metric_alarm.runtime_wake["worker"]', "worker-wake-from-zero"),
+            ('aws_cloudwatch_metric_alarm.runtime_wake["worker"]', "other-course-worker-wake-from-zero"),
+        )
+        for address, identity in wrong:
+            with self.subTest(address=address, identity=identity):
+                with self.assertRaisesRegex(cleanup.CleanupError, "non-course physical"):
+                    cleanup.planned_deletions(self.plan | {"resource_changes": [change(address, identity)]},
+                                              self.target)
+
+    def test_other_scaling_and_alarm_addresses_stay_protected(self):
+        for address in ('aws_appautoscaling_policy.runtime_cpu["worker"]',
+                        'aws_appautoscaling_policy.runtime_cpu["evidence"]',
+                        'aws_appautoscaling_policy.runtime_backlog["query"]',
+                        'aws_appautoscaling_policy.runtime_wake["query"]',
+                        'aws_appautoscaling_policy.other["worker"]',
+                        'aws_cloudwatch_metric_alarm.course["worker-dlq"]',
+                        'aws_cloudwatch_metric_alarm.runtime_wake["query"]',
+                        "aws_kms_grant.emr_spot[0]", "aws_kms_key.evidence", "aws_kms_alias.evidence"):
+            with self.subTest(address=address):
+                plan = self.plan | {"resource_changes": [change(address, "scholarchain-course-worker-wake-from-zero")]}
+                with self.assertRaisesRegex(cleanup.CleanupError, "protected or unsupported"):
+                    cleanup.planned_deletions(plan, self.target)
+
+    def test_a_retained_kms_grant_does_not_block_the_deletions(self):
+        plan = self.plan | {"resource_changes": [
+            *self.plan["resource_changes"],
+            change("aws_kms_grant.emr_spot[0]", "key:grant", ["no-op"]),
+            change('aws_cloudwatch_metric_alarm.course["worker-dlq"]', "scholarchain-course-worker-dlq", ["no-op"]),
+        ]}
+        self.assertEqual(cleanup.planned_deletions(plan, self.target), cleanup.planned_deletions(self.plan, self.target))
+
     def test_approved_before_inventory_cannot_change_after_authorization(self):
         resources = list(self.before.resources)
         before = replace(self.before, resources=resources)

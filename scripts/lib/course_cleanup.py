@@ -23,6 +23,9 @@ PURPOSES = r"service-health|pipeline|elasticity"
 # deletion allowlist below stays an exact list.
 RESOURCE_ADDRESS = r'aws_[a-z0-9_]+\.[a-z0-9_]+(?:\[(?:[0-9]+|"[ !#-\[\]-~]{1,256}")\])?'
 BUCKET = r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
+# Name of each scaling policy after its role, exactly as runtime.tf names it.
+POLICY_SUFFIXES = {"runtime_cpu": "cpu-target", "runtime_backlog": "backlog-target",
+                   "runtime_wake": "wake-from-zero"}
 
 
 # These root addresses are the short-lived parts of the course stack. All storage,
@@ -35,6 +38,9 @@ DELETABLE_ADDRESSES = re.compile("|".join((
     rf"aws_ecs_(?:service|task_definition)\.runtime{RUNTIME_ROLES}",
     rf"aws_appautoscaling_target\.runtime{RUNTIME_ROLES}",
     rf"aws_appautoscaling_scheduled_action\.runtime_stop{RUNTIME_ROLES}",
+    r'aws_appautoscaling_policy\.runtime_cpu\["(?:query|graph)"\]',
+    r'aws_appautoscaling_policy\.runtime_(?:backlog|wake)\["worker"\]',
+    r'aws_cloudwatch_metric_alarm\.runtime_wake\["worker"\]',
     r"aws_lb\.runtime\[0\]",
     r"aws_lb_listener\.https\[0\]",
     rf"aws_lb_(?:target_group|listener_rule)\.runtime{RUNTIME_ROLES}",
@@ -264,6 +270,8 @@ def _validate_deletion_identity(resource, before, target):
     kind = resource.address.split(".", 1)[0]
     match = re.search(RUNTIME_ROLES + "$", resource.address)
     role = match[1] if match else ""
+    policy = re.match(r"aws_appautoscaling_policy\.(runtime_[a-z]+)", resource.address)
+    policy = policy[1] if policy else "runtime_cpu"
     account_location = f"{target.region}:{target.account}"
     lb_arn = rf"arn:aws:elasticloadbalancing:{account_location}:"
     service = rf"service/{COURSE_NAME}-runtime/{role}"
@@ -278,6 +286,9 @@ def _validate_deletion_identity(resource, before, target):
             rf"arn:aws:ecs:{account_location}:task-definition/{COURSE_NAME}-{role}:[1-9][0-9]*",
         "aws_appautoscaling_target": service,
         "aws_appautoscaling_scheduled_action": rf"{role}-course-stop-ecs-{service}",
+        # The provider ID of a scaling policy is its name, which runtime.tf derives from the role.
+        "aws_appautoscaling_policy": rf"{role}-(?:{POLICY_SUFFIXES[policy]})",
+        "aws_cloudwatch_metric_alarm": rf"{COURSE_NAME}-{role}-wake-from-zero",
         "aws_lb": rf"{lb_arn}loadbalancer/app/{lb_name}",
         "aws_lb_listener": rf"{lb_arn}listener/app/{lb_name}/[a-f0-9]+",
         "aws_lb_listener_rule": rf"{lb_arn}listener-rule/app/{lb_name}/[a-f0-9]+/[a-f0-9]+",

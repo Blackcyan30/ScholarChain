@@ -32,15 +32,80 @@ variable "runtime_components" {
 }
 
 variable "runtime_desired_counts" {
-  description = "Explicit course release counts; each selected service is limited to one task."
+  description = "Explicit course release counts at the start of the approved window; each stays within its scaling bounds."
   type        = map(number)
   default     = {}
 
   validation {
     condition = alltrue([
-      for component, count in var.runtime_desired_counts : contains(var.runtime_components, component) && contains([0, 1], count)
+      for component, count in var.runtime_desired_counts :
+      contains(var.runtime_components, component) && count == floor(count) && count >= 0 && count <= 4
     ])
-    error_message = "Set each selected runtime component to zero or one task."
+    error_message = "Set each selected runtime component to a whole number of tasks from zero to four."
+  }
+}
+
+variable "runtime_scaling_bounds" {
+  description = "Optional per-component task bounds that override the defaults of query 1-3, graph 1-2, worker 0-2 and evidence 0-1. They apply only while the component has a nonzero desired count inside the stop-timed window; otherwise both bounds render as zero."
+  type = map(object({
+    min_capacity = number
+    max_capacity = number
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue([
+      for component, bounds in var.runtime_scaling_bounds :
+      contains(["query", "evidence", "graph", "worker"], component) &&
+      bounds.min_capacity == floor(bounds.min_capacity) && bounds.max_capacity == floor(bounds.max_capacity) &&
+      bounds.min_capacity >= 0 && bounds.min_capacity <= bounds.max_capacity && bounds.max_capacity <= 4
+    ])
+    error_message = "Bound only query, evidence, graph and worker with whole numbers where 0 <= min_capacity <= max_capacity <= 4."
+  }
+}
+
+variable "runtime_cpu_target_percent" {
+  description = "Average CPU percentage that the query and graph services track."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.runtime_cpu_target_percent >= 20 && var.runtime_cpu_target_percent <= 90
+    error_message = "Track an average CPU percentage from 20 to 90."
+  }
+}
+
+variable "runtime_worker_backlog_target" {
+  description = "Visible embedding messages per running worker task that the backlog policy tracks."
+  type        = number
+  default     = 100
+
+  validation {
+    condition     = var.runtime_worker_backlog_target >= 1 && var.runtime_worker_backlog_target <= 10000
+    error_message = "Track between 1 and 10000 visible messages per running worker task."
+  }
+}
+
+variable "runtime_scale_out_cooldown_seconds" {
+  description = "Seconds after a scale-out activity before another scale-out may start."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.runtime_scale_out_cooldown_seconds >= 30 && var.runtime_scale_out_cooldown_seconds <= 3600
+    error_message = "Use a scale-out cooldown from 30 to 3600 seconds."
+  }
+}
+
+variable "runtime_scale_in_cooldown_seconds" {
+  description = "Seconds after a scale-in activity before another scale-in may start; target tracking also waits for its own evaluation window."
+  type        = number
+  default     = 120
+
+  validation {
+    condition     = var.runtime_scale_in_cooldown_seconds >= 60 && var.runtime_scale_in_cooldown_seconds <= 3600
+    error_message = "Use a scale-in cooldown from 60 to 3600 seconds so scale-in stays observable."
   }
 }
 
@@ -110,14 +175,58 @@ variable "runtime_embedding_model_id" {
   }
 }
 
+variable "runtime_answer_provider" {
+  description = "Synthesis provider of the query service. bedrock-converse (Nova, the default) uses bedrock:InvokeModel; bedrock-mantle serves openai.gpt-5.6-luna through bedrock-mantle:CreateInference."
+  type        = string
+  default     = "bedrock-converse"
+  nullable    = false
+
+  validation {
+    condition     = contains(["bedrock-converse", "bedrock-mantle"], var.runtime_answer_provider)
+    error_message = "Use the synthesis provider bedrock-converse or bedrock-mantle."
+  }
+}
+
 variable "runtime_answer_model_id" {
-  description = "Exact regional Bedrock foundation model ID for query synthesis."
+  description = "Exact Bedrock model ID for query synthesis: a versioned regional foundation model for bedrock-converse, or openai.gpt-5.6-luna (no version suffix) for bedrock-mantle."
   type        = string
   default     = null
 
   validation {
-    condition     = var.runtime_answer_model_id == null || can(regex("^[a-z0-9][a-z0-9.-]{1,158}:[0-9]+$", var.runtime_answer_model_id))
-    error_message = "Use a regional versioned Bedrock foundation model ID."
+    condition = var.runtime_answer_model_id == null || (
+      var.runtime_answer_provider == "bedrock-mantle" ?
+      var.runtime_answer_model_id == "openai.gpt-5.6-luna" :
+      can(regex("^[a-z0-9][a-z0-9.-]{1,158}:[0-9]+$", var.runtime_answer_model_id))
+    )
+    error_message = "Use a regional versioned Bedrock foundation model ID, or openai.gpt-5.6-luna only with the bedrock-mantle provider."
+  }
+}
+
+variable "runtime_mantle_token_parameter" {
+  description = "Optional output-token request field for bedrock-mantle. Leave null for the service default (max_completion_tokens)."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.runtime_mantle_token_parameter == null || (
+      var.runtime_answer_provider == "bedrock-mantle" &&
+      contains(["max_completion_tokens", "max_tokens"], coalesce(var.runtime_mantle_token_parameter, "max_tokens"))
+    )
+    error_message = "Set max_completion_tokens or max_tokens only with the bedrock-mantle provider."
+  }
+}
+
+variable "runtime_mantle_reasoning_effort" {
+  description = "Optional reasoning effort for bedrock-mantle (minimal, low, medium or high). Leave null for the model default."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.runtime_mantle_reasoning_effort == null || (
+      var.runtime_answer_provider == "bedrock-mantle" &&
+      contains(["minimal", "low", "medium", "high"], coalesce(var.runtime_mantle_reasoning_effort, "high"))
+    )
+    error_message = "Set the reasoning effort to minimal, low, medium or high only with the bedrock-mantle provider."
   }
 }
 
