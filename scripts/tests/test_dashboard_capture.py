@@ -135,6 +135,12 @@ class DashboardCaptureTest(unittest.TestCase):
         self.created = CREATED
         self.history_cluster = CLUSTER
         self.history_no_cluster = None
+        self.create_error = None
+        self.guard_rejection = False
+        self.admission_unavailable = False
+        self.execution_definition = json.dumps({"StartAt": "ValidateRequest", "States": {}})
+        self.run_input = '{"runId":"phase15-eval"}'
+        self.history_input = self.run_input
         self.cluster_tags = [{"Key": "ScholarChainWorkflow", "Value": capture.COURSE_WORKFLOW},
                              {"Key": "ScholarChainRun", "Value": "phase15-eval"}]
 
@@ -149,13 +155,52 @@ class DashboardCaptureTest(unittest.TestCase):
             if self.run_status == "NEVER_STARTED":
                 raise capture.ops.AwsCommandError("ExecutionDoesNotExist")
             return {"executionArn": self.request.execution, "stateMachineArn": MACHINE,
-                    "stateMachineVersionArn": self.provider_version, "input": '{"runId":"phase15-eval"}',
+                    "stateMachineVersionArn": self.provider_version, "input": self.run_input,
                     "name": "phase15-eval", "status": self.run_status, "startDate": STARTED, "stopDate": STOPPED}
+        if args[:2] in (("stepfunctions", "describe-state-machine"),
+                         ("stepfunctions", "describe-state-machine-for-execution")):
+            name = capture.COURSE_WORKFLOW
+            return {"stateMachineArn": VERSION if args[1] == "describe-state-machine" else MACHINE,
+                    "definition": self.execution_definition, "name": name, "status": "ACTIVE",
+                    "type": "STANDARD", "roleArn": f"arn:aws:iam::{ACCOUNT}:role/{name}"}
         if args[:4] == ("stepfunctions", "get-execution-history", "--execution-arn", self.request.execution):
             started = {"id": 1, "type": "ExecutionStarted", "executionStartedEventDetails": {
-                "input": '{"runId":"phase15-eval"}',
+                "input": self.history_input,
             }}
             terminal = capture.ops.TERMINAL_EXECUTION_EVENTS[self.run_status]
+            if self.admission_unavailable:
+                states = [("ChoiceStateEntered", "ValidateRequest"), ("TaskStateEntered", "DescribeWindowExecution"),
+                          ("TaskStateEntered", "ReadWindowVersion")]
+                visits = [{"id": i, "type": kind, "previousEventId": i - 1, "stateEnteredEventDetails": {"name": name}}
+                          for i, (kind, name) in enumerate(states, 2)]
+                action = {"resource": "getParameter", "resourceType": "aws-sdk:ssm"}
+                return {"events": [started, *visits,
+                        {"id": 5, "type": "TaskScheduled", "previousEventId": 4, "taskScheduledEventDetails": action},
+                        {"id": 6, "type": "TaskTimedOut", "previousEventId": 5, "taskTimedOutEventDetails": action},
+                        {"id": 7, "type": "FailStateEntered", "previousEventId": 6,
+                         "stateEnteredEventDetails": {"name": "WindowAdmissionUnavailable"}},
+                        {"id": 8, "type": terminal, "previousEventId": 7,
+                         "executionFailedEventDetails": {"error": "WindowAdmissionUnavailable"}}]}
+            if self.guard_rejection:
+                states = [("ChoiceStateEntered", "ValidateRequest"), ("TaskStateEntered", "DescribeWindowExecution"),
+                          ("TaskStateEntered", "ReadWindowVersion"), ("ChoiceStateEntered", "VerifyWindowVersion"),
+                          ("FailStateEntered", "UnapprovedWindowVersion")]
+                visits = [{"id": i, "type": kind, "previousEventId": i - 1, "stateEnteredEventDetails": {"name": name}}
+                          for i, (kind, name) in enumerate(states, 2)]
+                return {"events": [started, *visits, {"id": 7, "type": terminal, "previousEventId": 6,
+                        "executionFailedEventDetails": {"error": "UnapprovedWindowVersion"}}]}
+            if self.create_error:
+                resource = {"resource": "createCluster", "resourceType": "elasticmapreduce"}
+                return {"events": [started, {"id": 2, "type": "TaskStateEntered", "previousEventId": 1,
+                        "stateEnteredEventDetails": {"name": "CreateCluster"}},
+                        {"id": 3, "type": "TaskScheduled", "previousEventId": 2,
+                         "taskScheduledEventDetails": resource},
+                        {"id": 4, "type": "TaskFailed", "previousEventId": 3,
+                         "taskFailedEventDetails": {**resource, "error": self.create_error}},
+                        {"id": 5, "type": "FailStateEntered", "previousEventId": 4,
+                         "stateEnteredEventDetails": {"name": "CreationUnconfirmed"}},
+                        {"id": 6, "type": terminal, "previousEventId": 5,
+                         "executionFailedEventDetails": {"error": "ClusterCreationUnconfirmed"}}]}
             if self.history_no_cluster:
                 return {"events": [started, {"id": 2, "type": "FailStateEntered", "stateEnteredEventDetails": {
                     "name": self.history_no_cluster,
@@ -390,6 +435,114 @@ class DashboardCaptureTest(unittest.TestCase):
             self.execute(proof)
         self.assertEqual(len(self.calls), 4)
         self.assert_no_publication()
+
+    def test_definitive_create_rejection_is_verified_before_rendering_failure_evidence(self):
+        self.run_status = "FAILED"
+        self.create_error = "AccessDeniedException"
+        proof = self.terminal_proof(awsStatus="FAILED", clusterId=None, clusterState=None, clusterEndedAt=None,
+                                    noClusterState="CreationUnconfirmed", historyEventId=4,
+                                    createAuthorizationError=self.create_error)
+        result = self.execute(proof)
+        self.assertFalse(any(call[0] == "emr" for call in self.calls))
+        details = json.loads((Path(result["source"]) / "dashboards/capture-metadata.json").read_text())
+        self.assertEqual(details["terminalSelection"]["createAuthorizationError"], self.create_error)
+
+    def test_create_timeout_cannot_use_the_access_denied_capture_path(self):
+        self.run_status = "FAILED"
+        self.create_error = "States.Timeout"
+        proof = self.terminal_proof(awsStatus="FAILED", clusterId=None, clusterState=None, clusterEndedAt=None,
+                                    noClusterState="CreationUnconfirmed", historyEventId=4,
+                                    createAuthorizationError="AccessDeniedException")
+        with self.assertRaisesRegex(capture.ops.OperationError, "creation is ambiguous"):
+            self.execute(proof)
+        self.assert_no_images_billed()
+
+    def test_version_guard_rejection_renders_failure_evidence_without_a_cluster(self):
+        self.run_status, self.provider_version, self.guard_rejection = "FAILED", None, True
+        self.run_input = '{"runId": "phase15-eval"}'
+        self.history_input = '\n{"runId" : "phase15-eval"}\n'
+        _, digest = capture.ops.workflow_definition_digest(self.execution_definition, "fixture")
+        proof = self.terminal_proof(awsStatus="FAILED", clusterId=None, clusterState=None, clusterEndedAt=None,
+                                    noClusterState="UnapprovedWindowVersion", historyEventId=6, absenceObservations=2,
+                                    rejectedExecution={"stateMachineVersionArn": None, "stateMachineAliasArn": None,
+                                                       "definitionSha256": digest})
+        result = self.execute(proof)
+        details = json.loads((Path(result["source"]) / "dashboards/capture-metadata.json").read_text())
+        self.assertEqual(details["terminalSelection"]["rejectedExecution"]["definitionSha256"], digest)
+        self.assertFalse(any(call[0] == "emr" for call in self.calls))
+
+    def test_matching_version_lookup_timeout_renders_failed_admission_evidence(self):
+        self.run_status, self.admission_unavailable = "FAILED", True
+        _, digest = capture.ops.workflow_definition_digest(self.execution_definition, "fixture")
+        failure = {"state": "ReadWindowVersion", "eventId": 6, "error": "States.Timeout", "definitionSha256": digest}
+        proof = self.terminal_proof(awsStatus="FAILED", clusterId=None, clusterState=None, clusterEndedAt=None,
+                                    noClusterState="WindowAdmissionUnavailable", historyEventId=7, absenceObservations=2,
+                                    admissionFailure=failure)
+        result = self.execute(proof)
+        details = json.loads((Path(result["source"]) / "dashboards/capture-metadata.json").read_text())
+        self.assertEqual(details["terminalSelection"]["admissionFailure"], failure)
+        self.assertFalse(any(call[0] == "emr" for call in self.calls))
+
+    def test_matching_version_rejected_for_changed_pointer_is_explicit_failed_evidence(self):
+        self.run_status, self.guard_rejection = "FAILED", True
+        _, digest = capture.ops.workflow_definition_digest(self.execution_definition, "fixture")
+        failure = {"definitionSha256": digest}
+        proof = self.terminal_proof(awsStatus="FAILED", clusterId=None, clusterState=None, clusterEndedAt=None,
+                                    noClusterState="UnapprovedWindowVersion", historyEventId=6,
+                                    absenceObservations=2, versionGuardFailure=failure)
+        result = self.execute(proof)
+        details = json.loads((Path(result["source"]) / "dashboards/capture-metadata.json").read_text())
+        self.assertEqual(details["terminalSelection"]["versionGuardFailure"], failure)
+        self.assertFalse(any(call[0] == "emr" for call in self.calls))
+
+    def test_unqualified_admission_timeout_renders_verified_rejected_attempt(self):
+        self.run_status, self.provider_version, self.admission_unavailable = "FAILED", None, True
+        _, digest = capture.ops.workflow_definition_digest(self.execution_definition, "fixture")
+        qualifier = {"stateMachineVersionArn": None, "stateMachineAliasArn": None, "definitionSha256": digest}
+        failure = {"state": "ReadWindowVersion", "eventId": 6, "error": "States.Timeout", "definitionSha256": digest}
+        proof = self.terminal_proof(awsStatus="FAILED", clusterId=None, clusterState=None, clusterEndedAt=None,
+                                    noClusterState="WindowAdmissionUnavailable", historyEventId=7, absenceObservations=2,
+                                    admissionFailure=failure, rejectedExecution=qualifier)
+        result = self.execute(proof)
+        details = json.loads((Path(result["source"]) / "dashboards/capture-metadata.json").read_text())
+        self.assertEqual(details["terminalSelection"]["rejectedExecution"], qualifier)
+        self.assertEqual(details["terminalSelection"]["admissionFailure"], failure)
+        self.assertFalse(any(call[0] == "emr" for call in self.calls))
+
+    def test_successful_numeric_execution_uses_semantic_json_in_terminal_history(self):
+        self.run_input = '{ "runId" : "phase15-eval" }'
+        self.history_input = '\n{"runId" : "phase15-eval"}\n'
+        self.execute()
+        self.assertTrue(any(call[1] == "get-metric-widget-image" for call in self.calls))
+
+    def test_successful_numeric_execution_never_accepts_duplicate_history_fields(self):
+        self.history_input = '{"runId":"phase15-eval","runId":"phase15-eval"}'
+        with self.assertRaisesRegex(capture.ops.OperationError, "history is incomplete"):
+            self.execute()
+        self.assert_no_images_billed()
+
+    def test_wrong_version_cannot_use_approved_lookup_failure_path(self):
+        self.run_status, self.provider_version, self.admission_unavailable = "FAILED", None, True
+        _, digest = capture.ops.workflow_definition_digest(self.execution_definition, "fixture")
+        proof = self.terminal_proof(awsStatus="FAILED", clusterId=None, clusterState=None, clusterEndedAt=None,
+                                    noClusterState="WindowAdmissionUnavailable", historyEventId=7, absenceObservations=2,
+                                    admissionFailure={"state": "ReadWindowVersion", "eventId": 6,
+                                                      "error": "States.Timeout", "definitionSha256": digest})
+        with self.assertRaisesRegex(capture.ops.OperationError, "immutable version"):
+            self.execute(proof)
+        self.assert_no_images_billed()
+
+    def test_rejected_qualifier_history_refuses_duplicate_run_id_keys(self):
+        self.run_status, self.provider_version, self.guard_rejection = "FAILED", None, True
+        self.history_input = '{"runId":"phase15-eval","runId":"phase15-eval"}'
+        _, digest = capture.ops.workflow_definition_digest(self.execution_definition, "fixture")
+        proof = self.terminal_proof(awsStatus="FAILED", clusterId=None, clusterState=None, clusterEndedAt=None,
+                                    noClusterState="UnapprovedWindowVersion", historyEventId=6, absenceObservations=2,
+                                    rejectedExecution={"stateMachineVersionArn": None, "stateMachineAliasArn": None,
+                                                       "definitionSha256": digest})
+        with self.assertRaisesRegex(capture.ops.OperationError, "history is incomplete"):
+            self.execute(proof)
+        self.assert_no_images_billed()
 
     def test_confirmed_never_started_still_exports_available_metrics(self):
         self.run_status = "NEVER_STARTED"

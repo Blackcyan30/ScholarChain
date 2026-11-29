@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Human-only. Inventory and approval for the saved course destroy plan are required.
+# Human-only. Use the reviewed course retirement plan and verified evidence.
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 -I -B "$script_dir/lib/phase12_ops.py" cleanup "$@"
+exec python3 -E -s -B "$script_dir/lib/course_cleanup_cli.py" "$@"
