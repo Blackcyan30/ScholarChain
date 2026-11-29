@@ -14,9 +14,9 @@
    `git merge-tree main track-1` is clean (orchestrator, work order part 2).
    The final `bash scripts/locked-check.sh check` passed at 05:50 CST with every project
    green and 0 failures.
-3. **Leave the four deferred minors open?**
-   They are listed below and do not change what the cleanup tool deletes.
-   They cannot cost marks on their own, so the recommendation is to leave them.
+3. **Accept the three limitations?**
+   P11-D3, P11-D5 and P11-D6 are listed below, do not change what the cleanup tool
+   deletes and cannot cost marks, so the recommendation is to accept them.
 
 ## Commands (human, from the main folder)
 
@@ -53,16 +53,17 @@ The priced plan is [plan-c14-2026-11-29.md](../phase-14/plan-c14-2026-11-29.md).
 
 ## C22 deferred counts (rule 8 sweep)
 
-- Fixed: 0 recorded.
-- Closed as stale: 0 recorded.
-- Logged as limitation: 0 recorded.
-- Open: 4, all MINOR, in [deferred.md](deferred.md) (P11-D1 to P11-D4).
-- No deferred sweep report for Phase 11 exists in the files I read, so these counts are
-  what is recorded, not a claim that a sweep ran.
+- Fixed: 2 (P11-D2, P11-D4).
+- Closed as stale: 1 (P11-D1).
+- Logged as limitation: 3 (P11-D3, plus the two new review findings P11-D5, P11-D6).
+- Source: the sweep ca5a664, [report](20261129T120332Z-infra-engineer-P11-P13-DEFERRED-SWEEP.md),
+  approved in [review-04](review-04-P11-P13-DEFERRED-SWEEP.md).
+- Every item and its outcome: [deferred.md](deferred.md).
 
 ## Open items
 
-- P11-D1 to P11-D4, cleanup deferred minors: [deferred.md](deferred.md).
+- None open after the sweep; P11-D3, P11-D5 and P11-D6 are limitations:
+  [deferred.md](deferred.md).
 - Not reviewed by R2: a real Terraform plan against course state.
   The cleanup tool has never run against AWS; the first run is a human act.
 - Live evidence for Phase 11 still needs AWS and is part of the Phase 14 window.

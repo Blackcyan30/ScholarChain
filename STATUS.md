@@ -72,8 +72,8 @@ Human decisions:
   (P14-D1, P15-D2); a human waiver is requested in the Phase 13 packet.
 - F9: whether a Spot task group may start at count 0 is unproven; the Phase 15 gate
   decides to start at 1 node ($0 extra, [P15-D1](docs/agent-runs/phase-15/deferred.md)).
-- Deferred sweep (C22 rule 8) has not been run; open items are in each phase's
-  `deferred.md`.
+- Deferred sweep (C22 rule 8, `ca5a664`) ran for Phases 11 and 13 only; Phases 14 and 15
+  still have open items in their `deferred.md`.
 - Constitutional hook items not delivered: JAVA_HOME and Terraform allow rules (P13-D9).
 
 ## Standing rules (C14, C21 to C24)

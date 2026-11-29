@@ -9,7 +9,7 @@
    terminal or proven absent.
    Three repair rounds (R4 to R6) ended without an APPROVE; you accepted it at round 3
    ("Shutdown: A", [decisions](../human-decisions-2026-11-23.md), section 4).
-   One contract text defect from R6 stays open (P13-D5 below).
+   The R6 contract text defect (P13-D5) was closed by the sweep.
    If yes, record the gate.
    If no, the paid window stays blocked.
 2. **Ratify the hook diff?**
@@ -80,16 +80,17 @@ It is blocked on the AWS organization policy check in that plan.
 
 ## C22 deferred counts (rule 8 sweep)
 
-- Fixed: 0 recorded.
-- Closed as stale: 0 recorded.
-- Logged as limitation: 0 recorded.
-- Open: 9 in [deferred.md](deferred.md): P13-D1 to P13-D4 and P13-D5 (teardown),
-  P13-D6 to P13-D9 (hooks).
-- No sweep report for Phase 13 exists in the files I read.
+- Fixed: 0.
+- Closed as stale: 3 (P13-D1, P13-D2, P13-D5).
+- Logged as limitation: 6 (P13-D3, P13-D4 and the constitutional P13-D6 to P13-D9).
+- Source: the sweep ca5a664, [report](../phase-11/20261129T120332Z-infra-engineer-P11-P13-DEFERRED-SWEEP.md),
+  approved in [review](../phase-11/review-04-P11-P13-DEFERRED-SWEEP.md).
+- Every item and its outcome: [deferred.md](deferred.md).
 
 ## Open items
 
-- P13-D5, MAJOR contract text only: confirm the corrected launcher contract before the
+- P13-D5 is closed as stale (the corrected contract drops the clause); still confirm the
+  corrected launcher contract before the
   paid window; the loader launch in the plan follows it.
 - P13-D9: the JAVA_HOME and Terraform allow rules you asked for were not delivered.
 - The Codex Stop payload was not checked.
