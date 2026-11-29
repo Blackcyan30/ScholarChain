@@ -20,27 +20,25 @@ the newest is
 
 ## Current state (2026-11-29)
 
-- Phase 14 live session started 2026-11-29 12:23 CST in Claude Code, on `track-1` in
-  `~/dev/ScholarChain-t1`, one orchestrator, serial.
-- HEAD `c0deb12` (`main` == `track-1`).
-  Phases 1 to 13 have gate records.
+- Phase 14 live session in Claude Code, `track-1`, `~/dev/ScholarChain-t1`, serial.
+- Release candidate `0f323772d18261eefa75730dbc4d7c4b36f706d1`: `2c310d6` deploy gaps,
+  `82f3dd5` archive key, `433742a` and `0f32377` the deferred sweep.
+- Staging manifest SHA-256
+  `aaf23ac4e512a9c986eeecc266b940c81f7801f42202271b8f83d79ea4f20264`.
+- 7 signing sittings S1 to S7; the S1 sheet is
+  [phase-14/20261129T212054Z-infra-engineer-P14-T6-s1-sheet.md](docs/agent-runs/phase-14/20261129T212054Z-infra-engineer-P14-T6-s1-sheet.md).
+- G1 (offline release preparation, P14-T0 to T6 and the sweep) is done; reports and
+  reviews are filed in `docs/agent-runs/phase-14/`, open items in its `deferred.md`.
 - Deadline: Monday 2026-11-30, 23:00 CST.
   Fallback: the verified offline submission
   ([offline release](docs/agent-runs/phase-13/offline-release-rehearsal.md)).
-- Phase records: `docs/agent-runs/phase-11`, `phase-13`, `phase-14`, `phase-15`;
-  each has a `deferred.md`.
 
 ## Next step
 
-Phase 14 task group G1 (offline), per
-[the priced plan](docs/agent-runs/phase-14/plan-c14-2026-11-29.md):
-
-1. P14-T1, infra-engineer: prepare the release inputs and the first saved plan with its
-   approval runbook.
-2. The human approves the exact plan, its SHA-256 and its cost.
-3. deploy-engineer applies, smokes, archives and tears down.
-
-Phase 15 (bounded integrated run and experiments) follows only if budget allows.
+1. Human: `aws login`.
+2. Human: move the release folder to `0f32377`.
+3. Foundation plan in the release folder (infra-engineer), then the S1 signature.
+4. Later sittings per the S1 sheet; Phase 15 only if budget allows.
 
 ## AWS setup values (non-secret, from C14 section 4)
 
@@ -59,14 +57,20 @@ Phase 15 (bounded integrated run and experiments) follows only if budget allows.
 
 ## Parked
 
-- EMR RunJobFlow unproven until the first launch.
-- The Spot service-linked role is a human step before the burst run.
+- P14-B1: the operator AWS session expired ("Your session has expired. Please
+  reauthenticate using 'aws login'."), so the foundation plan is not made.
+- P14-B2: the service-engineer report write was denied by guard-ownership (path given as
+  a shell variable); the orchestrator copy is
+  `phase-14/digest-P14-SWEEP-SVC-orchestrator-copy.md`.
+- P14-B3: infra-engineer's `bash -n` check of the sheet's shell blocks was denied by a
+  hook (see the P14-T6 report), so those blocks are not syntax-checked.
+- Sweep: Phase 14 D3, D4, D5 not swept; D8 partly fixed and open (D10).
+- EMR RunJobFlow unproven until the first launch; the Spot service-linked role is a
+  human step before the burst run.
 - Rule 9 record (`phase-13/rule-9-events.md`) and the P14-FALLBACK-SVC correction note
-  are not written; the classifier denied the write and they wait for the human.
-- F9: whether a Spot task group may start at count 0 is unproven; the Phase 15 gate
-  decides to start at 1 node ($0 extra, [P15-D1](docs/agent-runs/phase-15/deferred.md)).
-- Deferred sweep (C22 rule 8, `ca5a664`) ran for Phases 11 and 13 only; Phases 14 and 15
-  still have open items in their `deferred.md`.
+  are not written; the classifier denied the write.
+- F9: Spot task group at count 0 unproven; Phase 15 gate decides
+  ([P15-D1](docs/agent-runs/phase-15/deferred.md)).
 - Constitutional hook items not delivered: JAVA_HOME and Terraform allow rules (P13-D9).
 
 ## Standing rules (C14, C21 to C24)
