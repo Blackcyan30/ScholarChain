@@ -355,3 +355,158 @@ owners is split into one work order per owner. Never send a file to a role that 
 not own it; that is what caused most ownership denials so far.
 The C21 Obsidian copy is confirmed: write it without asking me.
 ```
+
+## C14 decisions of 2026-11-29, Claude Code session
+
+Typed by the human in the Claude Code session and copied by the orchestrator from the
+chat, unchanged, from `target/brief/c14-overrides-2026-11-29.md`.
+Recorded by documentation-engineer (C14-MILESTONE-P11-P13).
+
+### 1. Harness switch kickoff
+
+```text
+You are the single ScholarChain orchestrator, now in Claude Code, on track-1 in
+~/dev/ScholarChain-t1, serial mode. Codex ran Phases 5 to 13 and stopped with a
+handoff; you take over (harness switch, C14 human decision, typed by me). The deadline
+is Mon Nov 30 23:00 CST, about 40 hours away: meet the spec, do not gold-plate.
+
+Read first: AGENTS.md, the STATUS.md handoff, C1 to C24 and the C21 amendment in
+docs/agent-runs/human-decisions-2026-11-23.md, git log,
+docs/agent-runs/phase-14/offline-handoff.md, and the newest
+~/obsidian_notes/Prompts/ScholarChain/ScholarChain - Brief note. Some decisions name
+Codex specifics; apply their intent in Claude Code and tell me in one line which ones
+you read that way.
+
+Harness: models from .agents/models.json; Opus only for you and code-reviewer, Sonnet
+for every other role. Spawn typed roles only, route each file to its owner from the
+docs/agents.md section 1 map, and start every code-reviewer with fresh context. Every
+sbt run goes through scripts/locked-check.sh. This is an 8 GB Mac: Docker Desktop is
+capped at 2 GB and stays closed; ask me to open it only for an image build and never
+run containers locally.
+
+First, three one-line harness probes: a typed Sonnet spawn that states its model, one
+write outside a role's territory (must be denied), and one stop that triggers the
+test-check hook.
+
+Standing decisions: do not wait for me except for AWS spend, a live AWS change or a
+constitutional change; park it, keep going, put it in the next brief. Commit each
+reviewed task as soon as its check passes. No live AWS action without my separate
+approval of the exact plan and cost. Already decided: one more offline repair round for
+automatic shutdown is approved; scholarchain-readonly is the read-only profile.
+
+Briefs follow C21 and its amendment: first line "WAITING ON YOU: ..." or "NOT WAITING
+ON YOU: ...", plain words, at most 3 options with a paste line each, finished commands,
+one reply block at the end, and a copy saved to Obsidian.
+
+Do in order:
+1. C22 review of the UNREVIEWED checkpoint commit: the automatic shutdown repair (the
+   approved extra round) and the manual cleanup change, using my diff at
+   docs/agent-runs/phase-11/human-cleanup-diff.txt. Cleanup must protect the evidence
+   archive, its KMS key and the state backend, need a reviewed delete list and before
+   and after inventories, and stay human-only.
+2. Close Phases 11 and 13 with their gates. Give me the merge command for main and the
+   gate-record commands for 11 and 13. If I report that the Terraform provider check
+   failed, fix that first. documentation-engineer prunes STATUS.md to about 5K
+   characters, linking the decisions file instead of copying it.
+3. In the same brief, give me the exact one-time AWS setup commands for what does not
+   exist yet: a private, versioned, encrypted state bucket in us-east-2, the API
+   configuration secret, and an HTTPS certificate. I have no domain: propose the
+   cheapest no-domain option that passes the smoke test's certificate check (for
+   example a self-signed certificate imported into ACM). Also tell me how to find my
+   operator IPv4 CIDR. I run them; you then run the read-only checks with
+   scholarchain-readonly.
+4. While I set up AWS: fix the four Phase 15 scale blockers (Hadoop launcher accepting
+   only the sample, the 64 MiB Spark verifier limit, fixed capacity blocking the burst,
+   one ECS task per role), each from a failing test with C22 review. factory-engineer
+   prepares one small constitutional diff for ratification at the Phase 13 gate: the
+   test-check stop hook skips code-reviewer and documentation-engineer; the secret-name
+   check blocks only real secret files, not names in code or exclusion patterns;
+   $JAVA_HOME/bin and the toolchain Terraform are allowed command words; each role gets
+   target/<role>/ as scratch; and the guard header's "reword the prose" advice becomes
+   "report the false alarm in one park line, then continue with other work".
+5. Stop at the Phase 14 boundary (do not start Phase 14): everything reviewed is
+   committed, STATUS.md is updated, and the priced Phase 14 plan (deploy, the 12.6 KB
+   deployed smoke with evidence retrieved over HTTPS, automatic teardown) is ready for
+   my approval. End with STOPPED AT PHASE 14 BOUNDARY. I will push, make a fresh
+   worktree from main and start a fresh session for Phase 14.
+Give me a brief after step 1 and at every gate.
+```
+
+### 2. Two checks and the Luna pricing request
+
+```text
+Two checks (C14, typed by me):
+1. factory-engineer's hook edits are live and uncommitted in the worktree. Have a fresh
+   code-reviewer review docs/agent-runs/inbox/20261129T091645Z-factory-engineer-C14-FACTORY-HOOKS-final.diff
+   now. If it approves, put the ratification steps in your next brief and I will
+   ratify right away; if not, give me the exact restore command for those files.
+2. The teardown repair is at round R6. Tell me in one line which C22 round this is and
+   what is left.
+New facts: Bedrock per-model quotas for Titan V2 and Nova Lite are 0 in us-east-2; I
+have asked AWS to raise them. This account has quota for GPT-5.6 Luna, Terra and Sol on
+the bedrock-mantle endpoint. Price a fallback answer adapter for it, but do not build it
+unless I say so.
+```
+
+### 3. Builder cap
+
+```text
+Before more Phase 15 work starts, give me the step 3 AWS setup commands now (state
+bucket, API secret, certificate, operator CIDR), so I can do them in parallel. Run at
+most two builders at a time from here on.
+```
+
+### 4. AWS setup result and decisions
+
+```text
+Setup done (values from my terminal):
+Account ID: 762197749394
+State bucket: scholarchain-tfstate-762197749394-use2
+API config secret ARN: arn:aws:secretsmanager:us-east-2:762197749394:secret:scholarchain/course/api-config-8Z2h5N
+Smoke token secret ARN: arn:aws:secretsmanager:us-east-2:762197749394:secret:scholarchain/course/smoke-token-McG0UF
+Certificate ARN: arn:aws:acm:us-east-2:762197749394:certificate/0a583ed6-6b83-4d1d-9283-c64a1122630f
+Operator CIDR: 71.57.88.27/32
+All four setup blocks ran with no errors; ACM accepted the self-signed wildcard
+certificate. The token and key stay in ~/.scholarchain and are never shared. My home IP
+can change, so remind me to recheck it right before the Phase 14 apply.
+
+Bedrock status: I requested a Nova Lite cross-region tokens-per-minute increase in
+Service Quotas and asked support to raise the Titan V2 and other Nova Lite quotas in the
+same case. Bedrock stays parked until I confirm the new values. Quota reads need
+scholarchain-project, because scholarchain-readonly has no Service Quotas permission.
+The Nova Lite release model ID in Ohio is likely us.amazon.nova-lite-v1:0 (cross-region
+only); confirm it once the quota is raised.
+
+Now run the read-only AWS checks with scholarchain-readonly, and give me the quota and
+any other reads it cannot do as commands to run with scholarchain-project.
+
+My decisions (C14, typed by me):
+Shutdown: A
+Hooks: A (C14 override: factory-engineer may use the Edit tool on
+.claude/hooks/test_guard_dangerous.py for C14-FACTORY-HOOKS-R2 only). Conditions:
+record this override verbatim in the decisions file; a fresh Opus code-reviewer
+reviews the final diff; put the ratification statement and commit command in the
+Phase 13 gate brief so I record it with a commit hash; the new hooks take effect only
+in the fresh Phase 14 session, not this one; and list it as a manual intervention for
+the Phase 16 factory metrics and the final report.
+Fallback: A (build GPT-5.6 Luna behind a switch, Nova Lite stays the default). Also
+check that a query still returns an evidence-backed answer with graph-only retrieval
+when embeddings are unavailable, and tell me in one line whether that already works.
+
+Keep the two-builder cap, then continue the plan: finish and review the scale fixes,
+close Phases 11 and 13 with their gate commands, prepare the priced Phase 14 plan, and
+stop at the Phase 14 boundary.
+```
+
+### Manual interventions (for the Phase 16 factory metrics and the final report)
+
+- C14 hooks override, recorded verbatim in section 4 above ("Hooks: A"): factory-engineer
+  used the Edit tool on `.claude/hooks/test_guard_dangerous.py` for
+  C14-FACTORY-HOOKS-R2 only.
+  The conditions are in force: a fresh Opus code-reviewer reviews the final diff, the
+  Phase 13 gate brief carries the ratification statement and commit command, and the new
+  hooks take effect only in the fresh Phase 14 session.
+  Evidence: `phase-13/20261129T110800Z-factory-engineer-C14-FACTORY-HOOKS-R2-retry.md`
+  and `phase-13/review-07-C14-FACTORY-HOOKS-R3-minimal.md`.
+- Edit-tool writes after a blocked shell write (rule 9 events) and the one correct stop
+  are listed in `phase-13/rule-9-events.md`.
