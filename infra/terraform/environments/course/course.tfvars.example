@@ -11,6 +11,10 @@ enable_private_egress = false
 enable_public_ingress = false
 ingress_ipv4_cidrs    = []
 
+# The operator role (aws iam get-role Arn, with its path, not the assumed-role session ARN) that
+# writes and reads the evidence archive; only it may use the archive key (evidence_archive_key.tf).
+evidence_archive_operator_role_arn = "arn:aws:iam::111122223333:role/managed/AccountFullAccessRole"
+
 # First create and approve a foundation plan with bounded_pipeline unset.
 # Stage the approved sample and revision-keyed assets in the deployed buckets.
 # Then enable private egress and select hadoop-j09 in a new saved enable plan.

@@ -63,6 +63,10 @@ class KeyRetirementDeletionTest(unittest.TestCase):
             "other policy": change('aws_iam_role_policy.emr_storage_key["ec2"]',
                                    "scholarchain-course-emr-ec2:pass-only-course-instance-role"),
             "archive key": change("aws_kms_key.archive", KEY_ARN.rsplit("/", 1)[1]),
+            "terraform archive key": change("aws_kms_key.evidence_archive", KEY_ARN.rsplit("/", 1)[1], arn=KEY_ARN,
+                                            deletion_window_in_days=7, multi_region=False),
+            "terraform archive alias": change("aws_kms_alias.evidence_archive",
+                                              "alias/scholarchain-course-evidence-archive"),
             "other role policy": change("aws_iam_role_policy.emr_ec2_pass[0]",
                                         "scholarchain-course-emr-service:pass-only-course-instance-role"),
         }
@@ -94,6 +98,29 @@ class KeyRetirementPlanTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("protected", err)
         self.assertFalse(self.plan.exists())
+
+
+    def test_the_retirement_flag_never_lets_the_archive_key_or_its_alias_go(self):
+        # G10 (P14-T4): the foundation's archive key and alias, by their own ARN or another one.
+        other_id = "33333333-3333-3333-3333-333333333333"
+        archive = {
+            "archive key by its ARN": change("aws_kms_key.evidence_archive", KEY_ARN.rsplit("/", 1)[1], arn=KEY_ARN,
+                                             deletion_window_in_days=30, multi_region=False),
+            "archive key by another ARN": change(
+                "aws_kms_key.evidence_archive", other_id, arn=f"arn:aws:kms:{REGION}:{ACCOUNT}:key/{other_id}",
+                deletion_window_in_days=7, multi_region=False),
+            "archive alias": change("aws_kms_alias.evidence_archive", "alias/scholarchain-course-evidence-archive",
+                                    name="alias/scholarchain-course-evidence-archive", target_key_id=other_id),
+        }
+        for name, item in archive.items():
+            with self.subTest(name=name):
+                terraform = FakeTerraform(plan_document(*self.deletions, *key_deletions(), item))
+                code, _, err = self.run_plan("--retire-emr-ebs-key", terraform=terraform)
+                self.assertEqual(code, 1)
+                self.assertIn("protected", err)
+                self.assertFalse(self.plan.exists())
+                self.assertFalse(planner.ops.sidecar(self.plan).exists())
+                self.assertFalse(list(self.directory.glob("*.overrides.tfvars")))
 
 
 class KeyRetirementReadbackTest(unittest.TestCase):

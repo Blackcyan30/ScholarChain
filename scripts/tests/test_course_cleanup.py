@@ -293,7 +293,9 @@ class CourseCleanupTest(unittest.TestCase):
                         'aws_appautoscaling_policy.other["worker"]',
                         'aws_cloudwatch_metric_alarm.course["worker-dlq"]',
                         'aws_cloudwatch_metric_alarm.runtime_wake["query"]',
-                        "aws_kms_grant.emr_spot[0]", "aws_kms_key.evidence", "aws_kms_alias.evidence"):
+                        "aws_kms_grant.emr_spot[0]", "aws_kms_key.evidence", "aws_kms_alias.evidence",
+                        # G10 (P14-T4): the Terraform addresses of the evidence archive key.
+                        "aws_kms_key.evidence_archive", "aws_kms_alias.evidence_archive"):
             with self.subTest(address=address):
                 plan = self.plan | {"resource_changes": [change(address, "scholarchain-course-worker-wake-from-zero")]}
                 with self.assertRaisesRegex(cleanup.CleanupError, "protected or unsupported"):
