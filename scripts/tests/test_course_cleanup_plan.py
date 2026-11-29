@@ -175,6 +175,59 @@ class CleanupPlanTest(unittest.TestCase):
                 self.assertFalse(planner.ops.sidecar(self.plan).exists())
                 self.assertFalse(list(self.directory.glob("*.overrides.tfvars")))
 
+    def test_a_failing_plan_show_or_unknown_action_leaves_nothing_behind(self):
+        # P11-D2: a rerun on the same path must not say "expected a new .tfplan".
+        class FailingTerraform(FakeTerraform):
+            def __init__(self, document, fail):
+                super().__init__(document)
+                self.fail = fail
+
+            def tf(self, *args, **kwargs):
+                if args[0] == self.fail:
+                    if args[0] == "plan":
+                        out = next(i[len("-out="):] for i in args if i.startswith("-out="))
+                        Path(out).write_bytes(b"partial")
+                    raise planner.ops.OperationError(f"terraform {self.fail} failed")
+                return super().tf(*args, **kwargs)
+
+        report = 'aws_s3_bucket.lake["report"]'
+        cases = {
+            "plan fails": FailingTerraform(plan_document(*self.deletions), "plan"),
+            "show fails": FailingTerraform(plan_document(*self.deletions), "show"),
+            "unknown action": FakeTerraform(plan_document(
+                *self.deletions, change(report, ARCHIVE_BUCKET, ["forget"]))),
+        }
+        for name, terraform in cases.items():
+            with self.subTest(case=name):
+                code, _, err = self.run_plan(terraform=terraform)
+                self.assertEqual(code, 1)
+                self.assertNotIn("Traceback", err)
+                self.assertFalse(self.plan.exists())
+                self.assertFalse(planner.ops.sidecar(self.plan).exists())
+                self.assertFalse(list(self.directory.glob("*.overrides.tfvars")))
+                code, _, err = self.run_plan()
+                self.assertEqual((code, err), (0, ""))
+                self.plan.unlink()
+                planner.ops.sidecar(self.plan).unlink()
+                next(self.directory.glob("*.overrides.tfvars")).unlink()
+
+    def test_receipt_retirements_include_those_set_in_the_tfvars_file(self):
+        # P11-D4: the plan honours the tfvars file, so the receipt must name what it retires.
+        self.var_file.write_text(TFVARS + "course_retire_nat = true\n"
+                                 "  delete_course_dashboards = true # keep\n"
+                                 "course_retire_neptune = false\n")
+        code, _, err = self.run_plan("--retire-neptune")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.receipt()["retirements"],
+                         ["delete_dashboards", "retire_nat", "retire_neptune"])
+
+    def test_help_documents_the_manual_neptune_preparation_commands(self):
+        # P11-D3: no script makes the preparation plan, so the help names the exact commands.
+        for needle in ("-var-file=<prep.tfvars>", "course_unlock_neptune_deletion = true",
+                       "-out=<prep.tfplan>", "-chdir=infra/terraform/environments/course",
+                       "known limitation"):
+            self.assertIn(needle, planner.HELP)
+
     def test_protected_resources_are_refused(self):
         backend_bucket = change('aws_s3_bucket.lake["raw"]', STATE_BUCKET)
         archive_bucket = change('aws_s3_bucket.lake["report"]', ARCHIVE_BUCKET)

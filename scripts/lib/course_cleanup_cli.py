@@ -1045,6 +1045,8 @@ Human gate (docs/agent-runs/phase-NN/human-gate.md on main), one `NAME: value` l
 Step 1: make the delete-only plan with plan.sh --cleanup (--var-file is the reviewed
 tfvars and --backend-config the backend config the deploy used; --help lists the rest).
 It refuses any non-delete change and prints the plan SHA-256 for the gate.
+For --retire-neptune, plan.sh --cleanup --help gives the manual Neptune preparation
+commands that must be applied first.
 
 Step 2, read-only: --inventory --out <dir outside the repo> with --plan,
 --backend-config and --archive writes before-inventory.json and a draft

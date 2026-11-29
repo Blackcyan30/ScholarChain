@@ -48,6 +48,14 @@ def _var_file(path):
                     f"--var-file must set {name} (the reviewed tfvars the deploy used)")
 
 
+def _tfvars_retirements(variables):
+    """Retirements the reviewed tfvars file itself switches on (the plan honours them)."""
+    text = variables.read_text(encoding="utf-8")
+    return [name for name, names in RETIREMENTS.items()
+            if any(re.search(rf"^\s*{variable}\s*=\s*true\s*(#.*)?$", text, re.MULTILINE)
+                   for variable in names)]
+
+
 def _protected(args, target):
     """Name the evidence archive, its key and the state backend from the signed inputs."""
     archive_data = cli._verified_file(args.archive, ops.sha256(args.archive), "archive acceptance")
@@ -71,7 +79,8 @@ def _counts(document):
         if actions in QUIET_ACTIONS:
             continue
         for action in actions:
-            counts[action] += 1
+            if action in counts:  # an unknown action (for example "forget") is refused below
+                counts[action] += 1
         if actions != ["delete"]:
             offending.append(f"{item['address']} {'+'.join(actions)}")
     return counts, offending
@@ -114,8 +123,10 @@ def plan_cleanup(args, target):
     cleanup_target = core.CleanupTarget(target.account, commit)
     protected, archive_hash = _protected(args, cleanup_target)
     backend_hash, variable_hash = ops.sha256(backend), ops.sha256(variables)
-    chosen = [name for name in sorted(RETIREMENTS) if getattr(args, name)]
-    names = ["course_cleanup_enabled", *(v for name in chosen for v in RETIREMENTS[name])]
+    flagged = [name for name in sorted(RETIREMENTS) if getattr(args, name)]
+    # The overrides carry only the flags; the receipt also names what the tfvars file retires.
+    chosen = sorted({*flagged, *_tfvars_retirements(variables)})
+    names = ["course_cleanup_enabled", *(v for name in flagged for v in RETIREMENTS[name])]
     override_text = "".join(f"{name} = true\n" for name in names) + \
         "pipeline_accepts_new_runs = false\n"
     with overrides.open("x", encoding="utf-8") as output:
@@ -125,46 +136,53 @@ def plan_cleanup(args, target):
     # The overrides file comes last, so its values win over the reviewed tfvars file.
     flags = [f"-var-file={variables}", f"-var=aws_account_id={target.account}",
              f"-var=environment={target.environment}", f"-var-file={overrides}"]
-    target.identify()
-    target.init(backend)
-    ops.step(f"terraform plan operation=cleanup commit={commit} retirements={','.join(chosen) or 'none'}")
-    target.tf("plan", "-input=false", "-lock-timeout=60s", f"-out={path}", *flags,
-              timeout=600, live_output=True)
-    document = ops.parse_json(target.tf("show", "-json", str(path)), "saved cleanup plan")
-    counts, offending = _counts(document)
-    ops.step(f"cleanup plan add={counts['create']} change={counts['update']} "
-             f"destroy={counts['delete']}")
-    if offending:
-        _reject(path, overrides, f"cleanup plan includes a non-delete change: {', '.join(offending)}")
-    touched = _protected_touch(document, protected)
-    if touched:
-        _reject(path, overrides, f"cleanup plan would delete a protected resource: {touched}")
     try:
-        deletions = core.planned_deletions(document, cleanup_target)
-        ops.require(not {item.physical_id for item in deletions}
-                    & {value for value in vars(protected).values() if value},
-                    "cleanup plan would delete a protected identity")
-    except (core.CleanupError, ops.OperationError) as error:
-        _reject(path, overrides, str(error))
-    for item in deletions:
-        ops.step(f"delete {item.address} {item.physical_id}")
-    digest = ops.sha256(path)
-    ops.write_receipt(ops.sidecar(path), {
-        "account": target.account, "region": ops.REGION, "environment": target.environment,
-        "commit": commit, "operation": "cleanup", "planSha256": digest,
-        "backendSha256": backend_hash, "variablesSha256": variable_hash,
-        "archiveSha256": archive_hash, "overridesSha256": override_hash, "estimatedCostUsd": str(cost), "retirements": chosen,
-        "summary": {"actions": counts},
-        "deletions": [{"address": item.address, "physical_id": item.physical_id}
-                      for item in deletions],
-    })
-    for name, value in (("APPROVED-PLAN-SHA256", digest),
-                        ("APPROVED-CLEANUP-BACKEND-SHA256", backend_hash),
-                        ("APPROVED-CLEANUP-ARCHIVE-SHA256", archive_hash),
-                        ("COST-ESTIMATE-USD", str(cost))):
-        ops.step(f"{name}: {value}")
-    ops.step("next: cleanup.sh --inventory writes the delete list and before inventory; "
-             "nothing was applied")
+        target.identify()
+        target.init(backend)
+        ops.step(f"terraform plan operation=cleanup commit={commit} retirements={','.join(chosen) or 'none'}")
+        target.tf("plan", "-input=false", "-lock-timeout=60s", f"-out={path}", *flags,
+                  timeout=600, live_output=True)
+        document = ops.parse_json(target.tf("show", "-json", str(path)), "saved cleanup plan")
+        counts, offending = _counts(document)
+        ops.step(f"cleanup plan add={counts['create']} change={counts['update']} "
+                 f"destroy={counts['delete']}")
+        if offending:
+            _reject(path, overrides, f"cleanup plan includes a non-delete change: {', '.join(offending)}")
+        touched = _protected_touch(document, protected)
+        if touched:
+            _reject(path, overrides, f"cleanup plan would delete a protected resource: {touched}")
+        try:
+            deletions = core.planned_deletions(document, cleanup_target)
+            ops.require(not {item.physical_id for item in deletions}
+                        & {value for value in vars(protected).values() if value},
+                        "cleanup plan would delete a protected identity")
+        except (core.CleanupError, ops.OperationError) as error:
+            _reject(path, overrides, str(error))
+        for item in deletions:
+            ops.step(f"delete {item.address} {item.physical_id}")
+        digest = ops.sha256(path)
+        ops.write_receipt(ops.sidecar(path), {
+            "account": target.account, "region": ops.REGION, "environment": target.environment,
+            "commit": commit, "operation": "cleanup", "planSha256": digest,
+            "backendSha256": backend_hash, "variablesSha256": variable_hash,
+            "archiveSha256": archive_hash, "overridesSha256": override_hash, "estimatedCostUsd": str(cost), "retirements": chosen,
+            "summary": {"actions": counts},
+            "deletions": [{"address": item.address, "physical_id": item.physical_id}
+                          for item in deletions],
+        })
+        for name, value in (("APPROVED-PLAN-SHA256", digest),
+                            ("APPROVED-CLEANUP-BACKEND-SHA256", backend_hash),
+                            ("APPROVED-CLEANUP-ARCHIVE-SHA256", archive_hash),
+                            ("COST-ESTIMATE-USD", str(cost))):
+            ops.step(f"{name}: {value}")
+        ops.step("next: cleanup.sh --inventory writes the delete list and before inventory; "
+                 "nothing was applied")
+    except BaseException:
+        # A failed or interrupted plan leaves nothing behind, so a rerun on the same
+        # path is not refused as "expected a new .tfplan output path".
+        for leftover in (path, ops.sidecar(path), overrides):
+            leftover.unlink(missing_ok=True)
+        raise
 
 
 HELP = """\
@@ -182,6 +200,19 @@ APPROVED-CLEANUP-BACKEND-SHA256, APPROVED-CLEANUP-ARCHIVE-SHA256, COST-ESTIMATE-
 It refuses, and removes the saved plan, on any non-delete change, any deletion outside
 the cleanup allowlist, or any change to the evidence archive, its KMS key or the state
 backend. The saved plan must be a new .tfplan path outside the repository.
+
+--retire-neptune needs a separate Neptune preparation step first (known limitation: no
+script makes it; Neptune is opt-in through enable_neptune). From your own terminal, in
+the repository root, with <prep.tfvars> holding the three lines
+course_cleanup_enabled = true, course_unlock_neptune_deletion = true and
+pipeline_accepts_new_runs = false:
+  terraform -chdir=infra/terraform/environments/course init -input=false -reconfigure \\
+    -backend-config=<backend.hcl>
+  terraform -chdir=infra/terraform/environments/course plan -input=false \\
+    -out=<prep.tfplan> -var-file=<reviewed.tfvars> -var=aws_account_id=<acct> \\
+    -var=environment=course -var-file=<prep.tfvars>
+Review that plan, then run its saved file by hand with the apply subcommand and the same
+-chdir, and only then run this script with --retire-neptune.
 """
 
 
