@@ -221,8 +221,9 @@ locals {
           KeepJobFlowAliveWhenNoSteps   = true
           TerminationProtected          = false
           # The burst Spark profile also renders an explicit Spot TASK group that starts empty:
-          # managed scaling only resizes groups that exist, so it grows this one to the 2-node cap
-          # and shrinks it back. EBS encryption and its KMS key come from the cluster-wide
+          # managed scaling could also create a Spot task group when needed (AWS scenario 4), but
+          # the explicit empty group makes the scale-out target certain and auditable: it grows
+          # this one to the 2-node cap and shrinks it back. EBS encryption and its KMS key come from the cluster-wide
           # security configuration, so the task group needs no EbsConfiguration of its own.
           InstanceGroups = concat([
             { Name = "Primary", InstanceRole = "MASTER", InstanceType = local.pipeline_instance_type, InstanceCount = 1, Market = "ON_DEMAND" },

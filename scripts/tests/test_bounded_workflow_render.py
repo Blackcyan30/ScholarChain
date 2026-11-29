@@ -757,8 +757,9 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
                     expected_groups = [("MASTER", 1, "ON_DEMAND", "m6g.xlarge"),
                                        ("CORE", 1, "ON_DEMAND", "m6g.xlarge")]
                     if mode == "spark" and size == "burst":
-                        # An explicit empty Spot task group: managed scaling resizes only groups
-                        # that exist, so it is what scales out and back in.
+                        # An explicit empty Spot task group: managed scaling could create one
+                        # itself (AWS scenario 4), but the explicit group makes the scale-out
+                        # target certain and auditable.
                         expected_groups.append(("TASK", 0, "SPOT", "m6g.xlarge"))
                     self.assertEqual([(g["InstanceRole"], g["InstanceCount"], g["Market"],
                                        g["InstanceType"]) for g in groups], expected_groups)

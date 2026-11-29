@@ -68,7 +68,7 @@ run "idle_release_renders_zero_bounds_and_load_policies" {
   }
 }
 
-run "alarm_opt_in_adds_a_wake_that_sets_exactly_one_task" {
+run "alarm_opt_in_adds_a_wake_that_can_only_add_one_task" {
   command = plan
 
   variables {
@@ -78,13 +78,13 @@ run "alarm_opt_in_adds_a_wake_that_sets_exactly_one_task" {
   assert {
     condition = (
       aws_appautoscaling_policy.runtime_wake["worker"].policy_type == "StepScaling" &&
-      aws_appautoscaling_policy.runtime_wake["worker"].step_scaling_policy_configuration[0].adjustment_type == "ExactCapacity" &&
+      aws_appautoscaling_policy.runtime_wake["worker"].step_scaling_policy_configuration[0].adjustment_type == "ChangeInCapacity" &&
       aws_appautoscaling_policy.runtime_wake["worker"].step_scaling_policy_configuration[0].cooldown == 60 &&
       [for step in aws_appautoscaling_policy.runtime_wake["worker"].step_scaling_policy_configuration[0].step_adjustment : step.scaling_adjustment] == [1] &&
       aws_cloudwatch_metric_alarm.runtime_wake["worker"].threshold == 1 &&
       aws_cloudwatch_metric_alarm.runtime_wake["worker"].evaluation_periods == 1
     )
-    error_message = "An empty worker fleet wakes to exactly one task, so a repeating alarm never adds a second."
+    error_message = "The wake only ever adds one task, so a missing RunningTaskCount datapoint can never scale a busy worker in."
   }
 
   assert {

@@ -200,6 +200,11 @@ variable "runtime_answer_model_id" {
     )
     error_message = "Use a regional versioned Bedrock foundation model ID, or openai.gpt-5.6-luna only with the bedrock-mantle provider."
   }
+
+  validation {
+    condition     = var.runtime_answer_provider != "bedrock-mantle" || var.runtime_answer_model_id != null
+    error_message = "The bedrock-mantle provider needs runtime_answer_model_id set to openai.gpt-5.6-luna, because its IAM grant is bounded by that exact model."
+  }
 }
 
 variable "runtime_mantle_token_parameter" {

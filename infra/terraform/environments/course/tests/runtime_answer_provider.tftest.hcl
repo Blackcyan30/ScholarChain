@@ -119,3 +119,14 @@ run "mantle_tuning_needs_the_mantle_provider" {
 
   expect_failures = [var.runtime_mantle_reasoning_effort]
 }
+
+# The provider alone cannot name the model the Condition must bound.
+run "mantle_without_a_model_id_fails_at_plan" {
+  command = plan
+
+  variables {
+    runtime_answer_provider = "bedrock-mantle"
+  }
+
+  expect_failures = [var.runtime_answer_model_id]
+}

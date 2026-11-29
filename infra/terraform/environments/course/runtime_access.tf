@@ -174,7 +174,7 @@ resource "aws_iam_role_policy" "runtime_model" {
 # other bedrock-mantle action.
 # https://docs.aws.amazon.com/service-authorization/latest/reference/list_bedrock-mantle.html
 resource "aws_iam_role_policy" "runtime_mantle" {
-  count = local.runtime_mantle && contains(local.runtime_roles, "query") ? 1 : 0
+  count = local.runtime_mantle && var.runtime_answer_model_id != null && contains(local.runtime_roles, "query") ? 1 : 0
 
   name = "invoke-approved-mantle-model"
   role = aws_iam_role.runtime_component["query"].name

@@ -101,8 +101,9 @@ locals {
   runtime_backlog_expression = "m1 / m2"
   # Backlog per task divides the visible embedding messages by the running worker tasks.
   # The wake alarm covers the empty fleet, where that division has no data and target
-  # tracking cannot add the first task; it sets the exact capacity 1, so repeated alarm
-  # actions while Container Insights still reports no running task never add a second task.
+  # tracking cannot add the first task; it adds one task (ChangeInCapacity +1), so a missing
+  # or late RunningTaskCount datapoint can raise a busy worker by at most one task per
+  # cooldown and can never scale it in.
   runtime_backlog_policies = {
     for role in setintersection(local.runtime_roles, ["worker"]) : role => {
       name               = "${role}-backlog-target"
@@ -164,6 +165,13 @@ resource "aws_ecs_cluster" "runtime" {
         var.runtime_desired_counts[role] <= local.runtime_scaling_configured[role].max_capacity
       ])
       error_message = "Each active runtime desired count must lie within its scaling bounds."
+    }
+    precondition {
+      condition = alltrue([
+        for role in local.runtime_active :
+        local.runtime_scaling_configured[role].min_capacity > 0 || !contains(keys(local.runtime_backlog_policies), role) || var.enable_course_alarms
+      ])
+      error_message = "An active worker that may scale to zero needs enable_course_alarms: target tracking can drain it to zero and only the wake alarm restarts it."
     }
     precondition {
       condition     = !local.runtime_retired || length(local.runtime_active) == 0
@@ -465,7 +473,7 @@ resource "aws_appautoscaling_policy" "runtime_wake" {
   resource_id        = aws_appautoscaling_target.runtime[each.key].resource_id
 
   step_scaling_policy_configuration {
-    adjustment_type         = "ExactCapacity"
+    adjustment_type         = "ChangeInCapacity"
     cooldown                = each.value.scale_out_cooldown
     metric_aggregation_type = "Maximum"
 
@@ -480,7 +488,7 @@ resource "aws_cloudwatch_metric_alarm" "runtime_wake" {
   for_each = local.runtime_wake_policies
 
   alarm_name          = "${local.name_prefix}-${each.value.wake_name}"
-  alarm_description   = "Messages wait while no worker task runs; sets the worker to exactly one task within the target bounds."
+  alarm_description   = "Messages wait while no worker task runs; adds one worker task within the target bounds."
   comparison_operator = "GreaterThanOrEqualToThreshold"
   evaluation_periods  = 1
   threshold           = 1
