@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -46,6 +47,49 @@ SCHEDULE = re.compile(rf"aws_appautoscaling_scheduled_action\.runtime_stop{core.
 ADDITIONAL_DELETIONS = re.compile(rf"{ROUTE.pattern}|{SCHEDULE.pattern}|"
                                   r'aws_vpc_security_group_egress_rule\.private_https\["[a-z0-9_-]+"\]')
 DASHBOARD_NAMES = frozenset((core.COURSE_NAME, f"{core.COURSE_NAME}-pipeline", f"{core.COURSE_NAME}-elasticity"))
+LOADER_FAMILY = f"{core.COURSE_NAME}-neptune-loader"
+LOADER_CLUSTER = f"{core.COURSE_NAME}-runtime"
+LOADER_CONTAINER = "neptune-loader"
+LOADER_SUCCESS = "LOAD_COMPLETED"
+LOADER_RUNNING = frozenset({"LOAD_NOT_STARTED", "LOAD_IN_QUEUE", "LOAD_IN_PROGRESS"})
+LOADER_FAILURES = frozenset({
+    "LOAD_FAILED", "LOAD_CANCELLED_BY_USER", "LOAD_CANCELLED_DUE_TO_ERRORS", "LOAD_UNEXPECTED_ERROR",
+    "LOAD_COMMITTED_W_WRITE_CONFLICTS", "LOAD_DATA_DEADLOCK", "LOAD_S3_READ_ERROR", "LOAD_S3_ACCESS_DENIED_ERROR",
+    "LOAD_FAILED_INVALID_REQUEST", "LOAD_DATA_FAILED_DUE_TO_FEED_MODIFIED_OR_DELETED",
+    "LOAD_FAILED_BECAUSE_DEPENDENCY_NOT_SATISFIED",
+})
+# The exit code and document keys of NeptuneLoadCommand; the loader document is stored verbatim in the receipt.
+_LOADER_EXIT = {"verified": 0, "pending": 3, "rejected": 4, "held-in-progress": 4, "held-conflict": 4,
+                "held-unknown": 4, "failed": 1, "timed-out": 1, "interrupted": 1, "invalid-config": 1}
+_DESCRIBED = frozenset({"runId", "exportUri", "clusterResourceId", "publicationIndexHash", "loadManifestsHash"})
+_LOADED = _DESCRIBED | {"loadId", "loadStatus"}
+_LOADER_SHAPES = {
+    "verified": (_LOADED | {"sourceUri", "approvedRows", "counters"},),
+    "pending": (_LOADED,), "rejected": (_LOADED, _LOADED | {"counters"}),
+    "held-in-progress": (_DESCRIBED,), "held-conflict": (_DESCRIBED,), "held-unknown": (_DESCRIBED,),
+    "failed": (frozenset(),), "timed-out": (frozenset(),), "interrupted": (frozenset(),),
+    "invalid-config": (frozenset(),),
+}
+_COUNTERS = frozenset({"totalRecords", "totalDuplicates", "parsingErrors", "datatypeMismatchErrors", "insertErrors"})
+# A stopped task that never reached RUNNING never started its container.
+_NEVER_RAN_CODES = frozenset({"TaskFailedToStart"})
+_NEVER_RAN_REASONS = ("ResourceInitializationError", "CannotPullContainerError", "CannotCreateContainerError",
+                      "CannotStartContainerError")
+_TASK_KEYS = frozenset({"lastStatus", "stopCode", "stoppedReason", "startedAt", "stoppedAt", "exitCode"})
+_LOADER_KEYS = frozenset({"account", "commit", "environment", "region", "runId", "sample", "taskDefinitionArn",
+                          "clusterArn", "neptuneClusterResourceId", "attempts"})
+_ATTEMPT_KEYS = frozenset({"launch", "task", "loader"})
+_ATTEMPT_NUMBER = r"[1-9][0-9]{0,3}"
+_STAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
+_LOAD_ID = r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
+
+
+class WindowHeld(ops.OperationError):
+    """Deletion is held: the reason and any receipt digests to keep travel with the error."""
+
+    def __init__(self, message, details=None):
+        super().__init__(message)
+        self.details = dict(details or {})
 
 
 @dataclass(frozen=True)
@@ -54,6 +98,7 @@ class WindowPlan:
     updates: tuple[core.ResourceIdentity, ...]
     dashboard_names: frozenset[str]
     runtime_roles: frozenset[str]
+    neptune_resource_id: str | None = None
 
 
 def _plan_settings(document, approval):
@@ -170,7 +215,8 @@ def inspect_plan(document, approval):
     ops.require(before[NAT].get("allocation_id") == before[EIP]["id"]
                 and before[WRITER].get("cluster_identifier") == before[NEPTUNE]["id"],
                 "window NAT EIP or Neptune writer does not belong to its approved resource")
-    return WindowPlan(tuple(sorted(deletions)), tuple(sorted(updates)), frozenset(dashboards), frozenset(services))
+    return WindowPlan(tuple(sorted(deletions)), tuple(sorted(updates)), frozenset(dashboards), frozenset(services),
+                      before[NEPTUNE].get("cluster_resource_id"))
 
 
 def _check_planned_pointer(before, after, approval):
@@ -294,17 +340,16 @@ def _verify_version_guard(approval, states):
 
 
 def _verify_live_pointer(target, approval):
+    """A wrong or unreadable pointer can still be repaired, so the watcher retries it until its deadline."""
     try:
         response = target.aws("ssm", "get-parameter", "--name", VERSION_POINTER, "--no-with-decryption")
-    except ops.AwsCommandError as error:
-        if error.code in {"ParameterNotFound", "InternalServerError", "ThrottlingException", "ServiceUnavailable"}:
-            raise ops.NatDrainError("DRAIN_RETRY", "live window pointer is unavailable") from None
-        raise
+    except ops.AwsCommandError:
+        raise ops.NatDrainError("DRAIN_RETRY", "live window pointer is unavailable") from None
     parameter = response.get("Parameter", {})
     arn = f"arn:aws:ssm:{ops.REGION}:{approval.target.account}:parameter{VERSION_POINTER}"
-    ops.require(parameter.get("Name") == VERSION_POINTER and parameter.get("ARN") == arn
-                and parameter.get("Type") == "String" and parameter.get("Value") == approval.version,
-                "live window pointer differs from the signed numeric workflow version")
+    if not (parameter.get("Name") == VERSION_POINTER and parameter.get("ARN") == arn
+            and parameter.get("Type") == "String" and parameter.get("Value") == approval.version):
+        raise ops.NatDrainError("DRAIN_RETRY", "live window pointer differs from the signed numeric workflow version")
 
 
 def _cluster_inventory(target, approval):
@@ -415,6 +460,298 @@ def observe_window(target, approval, outcome, *, now=_now, sleep=time.sleep):
 
 
 @dataclass(frozen=True)
+class Loader:
+    """The signed pins of the one-shot private loader and the launcher evidence paths.
+
+    The launcher writes `intent` once and a numbered attempt record before every RunTask, and the receipt at
+    `evidence` (every attempt, in order) after each task stops; the watcher writes `seal` and, when it proves no
+    launch, a receipt with no attempts (R6 launcher contract).
+    """
+    sample: str
+    task_definition: str
+    cluster_arn: str
+    neptune_cluster_id: str
+    evidence: Path
+
+    @property
+    def intent(self):
+        return self.evidence.with_suffix(".intent.json")
+
+    @property
+    def seal(self):
+        return self.evidence.with_suffix(".sealed.json")
+
+    def attempt(self, number):
+        return self.evidence.with_suffix(f".attempt-{number}.json")
+
+
+def _loader_tasks(target, loader, status):
+    try:
+        result = target.aws("ecs", "list-tasks", "--cluster", loader.cluster_arn, "--family", LOADER_FAMILY,
+                            "--desired-status", status, "--no-paginate")
+    except ops.AwsCommandError:
+        raise ops.NatDrainError("DRAIN_RETRY", "loader task state is unavailable") from None
+    return readback._listing(result, "taskArns")
+
+
+def _create_once(path, document):
+    """Create the file atomically and complete, or leave an existing one untouched."""
+    scratch = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with open(scratch, "xb") as out:
+        out.write(release_tools.encode_json(document))
+    try:
+        os.link(scratch, path)
+    except FileExistsError:
+        return False
+    finally:
+        os.unlink(scratch)
+    return True
+
+
+def _launch_proof(target, approval, loader, now):
+    """No receipt exists: after the launch deadline the watcher proves that the launcher never ran."""
+    deadline = datetime.fromisoformat(ops.emr_end_time(approval.launch_by, "approved launch cutoff"))
+    instant = now()
+    if instant < deadline:
+        raise ops.NatDrainError("DRAIN_RETRY", "the loader launch deadline has not passed")
+    wait = ops.NatDrainError("DRAIN_RETRY", "the loader launch intent exists but its receipt has not been written")
+    if os.path.lexists(loader.intent):
+        raise wait
+    base = {"schemaVersion": 1, **asdict(approval.target), "runId": approval.run_id}
+    # Seal first, then look again: a launcher that wrote its intent earlier is seen, a later one sees the seal.
+    _create_once(loader.seal, {**base, "sealedAt": instant.isoformat(timespec="seconds").replace("+00:00", "Z")})
+    if os.path.lexists(loader.intent):
+        raise wait
+    if _loader_tasks(target, loader, "RUNNING"):
+        raise ops.NatDrainError("DRAIN_RETRY", "the pinned loader task is still running")
+    if _loader_tasks(target, loader, "STOPPED"):
+        raise WindowHeld("a loader task exists although no launch intent was recorded")
+    _create_once(loader.evidence, {**base, "sample": loader.sample, "taskDefinitionArn": loader.task_definition,
+                                   "clusterArn": loader.cluster_arn,
+                                   "neptuneClusterResourceId": loader.neptune_cluster_id,
+                                   "attempts": []})
+
+
+def _loader_receipt(target, approval, loader, now):
+    if not os.path.lexists(loader.evidence):
+        _launch_proof(target, approval, loader, now)
+    data = release_tools.limited_bytes(loader.evidence, maximum=readback.ARTIFACT_LIMIT)
+    details = {"loaderEvidenceSha256": hashlib.sha256(data).hexdigest()}
+    try:
+        document = readback._document(data, _LOADER_KEYS)
+    except (ValueError, ops.OperationError):
+        raise WindowHeld("the loader evidence is malformed or has unexpected fields", details) from None
+    expected = {**asdict(approval.target), "runId": approval.run_id, "sample": loader.sample,
+                "taskDefinitionArn": loader.task_definition, "clusterArn": loader.cluster_arn,
+                "neptuneClusterResourceId": loader.neptune_cluster_id}
+    if not all(document.get(key) == value for key, value in expected.items()):
+        raise WindowHeld("the loader evidence is not tied to the approved release, sample, task definition, "
+                         "cluster and Neptune resource", details)
+    return document, details
+
+
+def _count(value):
+    return (type(value) is int and value >= 0) or (type(value) is float and value >= 0 and value.is_integer())
+
+
+def _loader_output(approval, loader, output, exit_code, details):
+    """Map one loader outcome document and its exit code (NeptuneLoadCommand) to a verdict.
+
+    A pending load is a verdict here; the caller decides whether a later attempt settled it."""
+    def held(message):
+        return WindowHeld(message, details)
+
+    name = output.get("outcome") if isinstance(output, dict) else None
+    if not isinstance(name, str) or name not in _LOADER_EXIT or type(output.get("schemaVersion")) is not int or output["schemaVersion"] != 1:
+        raise held("the loader outcome document is unknown")
+    if frozenset(output) - {"schemaVersion", "outcome"} not in _LOADER_SHAPES[name]:
+        raise held("the loader outcome document has unexpected fields")
+    if exit_code != _LOADER_EXIT[name]:
+        raise held("the loader exit code differs from its outcome document")
+    if "clusterResourceId" in output and (output["runId"] != approval.run_id
+                                          or output["clusterResourceId"] != loader.neptune_cluster_id):
+        raise held("the loader outcome document is for another run or Neptune cluster")
+    load_id, status, counters = output.get("loadId"), output.get("loadStatus"), output.get("counters")
+    if "loadId" in output and not (release_tools.matches(_LOAD_ID, load_id) and isinstance(status, str)):
+        raise held("the loader outcome document has an invalid load identifier or status")
+    if counters is not None and not (isinstance(counters, dict) and counters.keys() == _COUNTERS
+                                     and all(_count(value) for value in counters.values())):
+        raise held("the loader outcome document has invalid counters")
+    verdict = {"loaderOutcome": name, "loadId": load_id, "loadStatus": status, "counters": counters}
+    if name == "verified":
+        if status != LOADER_SUCCESS or not _count(output["approvedRows"]) or not isinstance(output["sourceUri"], str):
+            raise held("the verified loader outcome has an inconsistent load")
+        return {**verdict, "outcome": "succeeded", "reason": "load-verified"}
+    if name == "pending":
+        if status in LOADER_RUNNING:
+            return {**verdict, "outcome": "pending", "reason": "load-in-progress"}
+        raise held("the pending loader outcome has an unknown load status")
+    if name == "rejected":
+        if status in LOADER_FAILURES:
+            return {**verdict, "outcome": "failed", "reason": "load-failed"}
+        if status == LOADER_SUCCESS and counters is not None:
+            return {**verdict, "outcome": "failed", "reason": "load-completed-with-rejected-counters"}
+        raise held("the rejected loader outcome has an unknown load status")
+    if name == "invalid-config":
+        return {**verdict, "outcome": "failed", "loadStatus": "ABSENT", "reason": "configuration-rejected-before-any-load"}
+    raise held(f"the native load is not shown to be terminal or absent: {name}")
+
+
+def _never_ran(task):
+    reason = task["stoppedReason"] or ""
+    return (task["startedAt"] is None and task["exitCode"] is None
+            and (task["stopCode"] in _NEVER_RAN_CODES or reason.startswith(_NEVER_RAN_REASONS)))
+
+
+def _loader_launched(target, approval, loader, attempt, details):
+    launch, task, output = attempt["launch"], attempt["task"], attempt["loader"]
+    task_pattern = rf"arn:aws:ecs:{ops.REGION}:{approval.target.account}:task/{LOADER_CLUSTER}/[0-9a-f]{{32}}"
+    shaped = (isinstance(launch, dict) and launch.keys() == {"taskArn"} and release_tools.matches(
+                  task_pattern, launch["taskArn"])
+              and isinstance(task, dict) and task.keys() == _TASK_KEYS)
+    if not shaped:
+        raise WindowHeld("the launched loader evidence is incomplete", details)
+    if task["lastStatus"] != "STOPPED":
+        raise WindowHeld("the loader evidence does not show a stopped task", details)
+    exit_code = task["exitCode"]
+    texts = all(task[key] is None or (isinstance(task[key], str) and len(task[key]) <= 1024)
+                for key in ("stopCode", "stoppedReason"))
+    stamps = (release_tools.matches(_STAMP, task["stoppedAt"])
+              and (task["startedAt"] is None or release_tools.matches(_STAMP, task["startedAt"])))
+    if not (texts and stamps and (exit_code is None or (type(exit_code) is int and 0 <= exit_code <= 255
+                                                         and task["startedAt"] is not None))):
+        raise WindowHeld("the loader evidence has an invalid task state", details)
+    if exit_code is None:
+        if output is not None or not _never_ran(task):
+            raise WindowHeld("the stopped task has no exit code and no proof that its container never ran", details)
+        verdict = {"outcome": "failed", "reason": "task-never-ran", "loaderOutcome": None, "loadId": None,
+                   "loadStatus": "ABSENT", "counters": None}
+    elif output is None:
+        raise WindowHeld("the loader evidence lacks the loader outcome document", details)
+    else:
+        verdict = _loader_output(approval, loader, output, exit_code, details)
+    try:
+        result = target.aws("ecs", "describe-tasks", "--cluster", loader.cluster_arn, "--tasks", launch["taskArn"])
+    except ops.AwsCommandError:
+        raise ops.NatDrainError("DRAIN_RETRY", "loader task state is unavailable") from None
+    tasks, failures = result.get("tasks"), result.get("failures")
+    if not (isinstance(tasks, list) and isinstance(failures, list)):
+        raise WindowHeld("the loader task description is incomplete", details)
+    if tasks:
+        live = tasks[0]
+        if len(tasks) != 1 or failures or live.get("taskArn") != launch["taskArn"]:
+            raise WindowHeld("the loader task description is incomplete", details)
+        if live.get("lastStatus") != "STOPPED":
+            raise ops.NatDrainError("DRAIN_RETRY", "the pinned loader task has not stopped")
+        codes = [item.get("exitCode") for item in live.get("containers", []) if item.get("name") == LOADER_CONTAINER]
+        proven = (codes in ([], [None]) and live.get("startedAt") is None if exit_code is None
+                  else codes == [exit_code])
+        if not (live.get("clusterArn") == loader.cluster_arn and live.get("taskDefinitionArn") == loader.task_definition
+                and proven):
+            raise WindowHeld("the live loader task differs from the pinned definition, cluster or recorded exit", details)
+    elif failures != [{"arn": launch["taskArn"], "reason": "MISSING"}]:
+        raise WindowHeld("the loader task state is unknown", details)
+    return {**verdict, "taskArn": launch["taskArn"], "exitCode": exit_code}
+
+
+def _recorded_attempts(loader):
+    """The number of numbered attempt records the launcher wrote before its RunTask calls."""
+    prefix = f"{loader.evidence.stem}.attempt-"
+    numbers = []
+    for entry in os.listdir(loader.evidence.parent):
+        if entry.startswith(prefix) and entry.endswith(".json"):
+            number = entry[len(prefix):-len(".json")]
+            if not release_tools.matches(_ATTEMPT_NUMBER, number):
+                raise WindowHeld("a loader attempt record has a malformed number")
+            numbers.append(int(number))
+    if sorted(numbers) != list(range(1, len(numbers) + 1)):
+        raise WindowHeld("the loader attempt records are not numbered one to n without gaps")
+    return len(numbers)
+
+
+def _attempt_verdict(target, approval, loader, attempt, details):
+    if not (isinstance(attempt, dict) and attempt.keys() == _ATTEMPT_KEYS):
+        raise WindowHeld("a loader attempt has unexpected fields", details)
+    if attempt["launch"] is None:
+        if attempt["task"] is not None or attempt["loader"] is not None:
+            raise WindowHeld("a refused loader attempt names a task or load", details)
+        return {"outcome": "refused", "reason": "launch-refused", "loaderOutcome": None, "loadId": None,
+                "loadStatus": "ABSENT", "counters": None, "taskArn": None, "exitCode": None}
+    return _loader_launched(target, approval, loader, attempt, details)
+
+
+def _settled(verdicts, details):
+    """One verdict for the window from every attempt: a recorded load must itself be terminal."""
+    ran = [verdict for verdict in verdicts if verdict["outcome"] != "refused"]
+    if not ran:
+        return verdicts[-1]
+    loads = {verdict["loadId"] for verdict in ran if verdict["loadId"] is not None}
+    if not loads:
+        return ran[-1]
+    if len(loads) > 1:
+        raise WindowHeld("the loader attempts recorded more than one native load", details)
+    carrying = [verdict for verdict in ran if verdict["loadId"] is not None]
+    terminal = [verdict for verdict in carrying if verdict["outcome"] != "pending"]
+    if len({verdict["outcome"] for verdict in terminal}) > 1:
+        raise WindowHeld("the loader attempts disagree about the terminal state of one native load", details)
+    if terminal:
+        if any(verdict["outcome"] == "pending" for verdict in carrying[carrying.index(terminal[0]):]):
+            raise WindowHeld("a native load is pending after an attempt showed it terminal", details)
+        return terminal[-1]
+    if ran[-1]["loadId"] is not None:
+        raise ops.NatDrainError("DRAIN_RETRY", "the native Neptune load is still pending")
+    raise WindowHeld("a native load was recorded and no later attempt shows it terminal", details)
+
+
+def _verify_loader(target, approval, loader, now):
+    if loader is None:
+        raise WindowHeld("no approved loader pins were supplied")
+    if _loader_tasks(target, loader, "RUNNING"):
+        raise ops.NatDrainError("DRAIN_RETRY", "the pinned loader task is still running")
+    document, details = _loader_receipt(target, approval, loader, now)
+    attempts = document["attempts"]
+    if not isinstance(attempts, list):
+        raise WindowHeld("the loader evidence attempts are malformed", details)
+    recorded = _recorded_attempts(loader)
+    if not attempts and recorded and not os.path.lexists(loader.seal):
+        raise WindowHeld("the loader evidence has no attempts although the launcher recorded some", details)
+    if attempts and recorded < len(attempts):
+        raise WindowHeld("the loader evidence names an attempt that has no recorded launch intent", details)
+    if recorded > len(attempts) > 0:
+        raise ops.NatDrainError("DRAIN_RETRY", "a loader attempt was recorded but its receipt entry is not written")
+    named = [attempt["launch"]["taskArn"] for attempt in attempts if isinstance(attempt, dict)
+             and isinstance(attempt.get("launch"), dict) and isinstance(attempt["launch"].get("taskArn"), str)]
+    if len(set(named)) != len(named):
+        raise WindowHeld("the loader evidence names one task twice", details)
+    verdicts = [_attempt_verdict(target, approval, loader, attempt, details) for attempt in attempts]
+    accounted = set(named)
+    if set(_loader_tasks(target, loader, "STOPPED")) - accounted:
+        raise WindowHeld("the loader evidence contradicts the live state: a stopped loader task is not accounted for",
+                         details)
+    verdict = ({"outcome": "not-launched", "reason": "no-launch-proven", "loaderOutcome": None, "loadId": None,
+                "loadStatus": "ABSENT", "counters": None, "taskArn": None, "exitCode": None}
+               if not verdicts else _settled(verdicts, details))
+    if verdict["outcome"] == "refused":
+        verdict = {**verdict, "outcome": "not-launched"}
+    return {"outcome": verdict["outcome"], "sample": loader.sample, "taskDefinitionArn": loader.task_definition,
+            "clusterArn": loader.cluster_arn, "neptuneClusterResourceId": loader.neptune_cluster_id,
+            "taskArn": verdict["taskArn"], "exitCode": verdict["exitCode"], "loadId": verdict["loadId"],
+            "loadStatus": verdict["loadStatus"], "loaderOutcome": verdict["loaderOutcome"],
+            "reason": verdict["reason"], "counters": verdict["counters"],
+            "evidenceSha256": details["loaderEvidenceSha256"]}
+
+
+def verify_loader(target, approval, loader, *, now=_now):
+    """Allow retirement only when the pinned loader task has stopped or never ran and its load is terminal or absent."""
+    try:
+        return _verify_loader(target, approval, loader, now)
+    except (WindowHeld, ops.NatDrainError):
+        raise
+    except (ops.OperationError, release_tools.ReleaseError, OSError) as error:
+        raise WindowHeld(str(error)) from None
+
+
+@dataclass(frozen=True)
 class Approval:
     target: core.RetirementTarget
     run_id: str
@@ -445,6 +782,7 @@ class Request:
     capture_digest: str | None = None
     extra_evidence: tuple = ()
     dashboard_hashes: Path | None = None
+    loader: Loader | None = None
 
 
 @dataclass(frozen=True)
@@ -599,6 +937,7 @@ def _await_archive(request, provider, *, monotonic, sleep):
     deadline = monotonic() + request.watch_seconds
     ops.step(f"watch the approved window {request.approval.run_id}")
     while True:
+        waiting = None
         outcome = provider.discover_outcome(request.approval)
         staged = request.archive_dir.is_dir()
         capture_ready = request.capture_end is not None and _now() > datetime.fromisoformat(request.capture_end)
@@ -609,16 +948,20 @@ def _await_archive(request, provider, *, monotonic, sleep):
             ops.require(outcome in request.allowed_outcomes, "observed outcome is outside the approved window")
             try:
                 proof = provider.observe_run(request.approval, outcome)
+                loader = provider.verify_loader(request.approval, request.loader)
             except ops.NatDrainError as error:
                 if error.status != "DRAIN_RETRY":
                     raise
+                waiting = str(error)
             else:
                 _capture_interval(request, proof)
                 if not staged:
                     provider.capture_archive(request, outcome, proof)
-                return outcome, proof, staged
+                return outcome, proof, staged, loader
         remaining = deadline - monotonic()
-        ops.require(remaining > 0, "bounded watch ended before the run and archive could be verified")
+        if remaining <= 0:
+            raise WindowHeld("bounded watch ended before the run and archive could be verified"
+                             + (f": {waiting}" if waiting else ""))
         sleep(min(10, remaining))
 
 
@@ -653,20 +996,47 @@ def _init_backend(target, backend):
     ops.require(target.tf("workspace", "show") == "default", "expected the default course workspace")
 
 
+def _preserve_hold(request, provider, outputs, held):
+    """Keep the reason, receipt digests and current inventory when deletion is held."""
+    receipt, before_receipt, _ = outputs
+    record = {"schemaVersion": 1, **asdict(request.approval.target), "operation": "window-retirement",
+              "runId": request.approval.run_id, "planSha256": request.plan_sha256, "status": "HELD",
+              "reason": str(held), **held.details}
+    try:
+        observed = provider.observe(request.protected)
+        before_receipt.write({"schemaVersion": 1, **asdict(observed)})
+        record.update(inventory="recorded", inventorySha256=core.inventory_digest(observed))
+    except (ops.OperationError, core.RetirementError, OSError):
+        record["inventory"] = "unavailable"
+    receipt.write(record)
+
+
+def _settle(request, provider, *, monotonic, sleep):
+    if not request.reconcile:
+        return _await_archive(request, provider, monotonic=monotonic, sleep=sleep)
+    try:
+        loader = provider.verify_loader(request.approval, request.loader)
+    except ops.NatDrainError as error:
+        raise WindowHeld(str(error)) from None
+    return (*_archived_outcome(request), True, loader)
+
+
 def retire(request, provider, directory, outputs, *, monotonic=time.monotonic, sleep=time.sleep):
     """Perform the exact plan once under live verification and preserve reconciliation state."""
     receipt, before_receipt, after_receipt = outputs
     approval = request.approval
     document = provider.show_saved_plan(request.plan)
     plan = inspect_plan(document, approval)
+    ops.require(request.loader is not None and plan.neptune_resource_id == request.loader.neptune_cluster_id,
+                "the signed loader Neptune resource ID differs from the cluster the saved plan deletes")
     if not request.reconcile and not request.archive_dir.is_dir():
         provider.preflight_capture(request)
     provider.connect(request.backend)
-    if request.reconcile:
-        outcome, run = _archived_outcome(request)
-        sealed = True
-    else:
-        outcome, run, sealed = _await_archive(request, provider, monotonic=monotonic, sleep=sleep)
+    try:
+        outcome, run, sealed, loader = _settle(request, provider, monotonic=monotonic, sleep=sleep)
+    except WindowHeld as held:
+        _preserve_hold(request, provider, outputs, held)
+        raise
     bundle = prepare_archive(request, directory, outcome, run, plan.dashboard_names)
     provider.verify_dashboards(bundle.dashboard_bodies)
     if sealed:
@@ -690,7 +1060,7 @@ def retire(request, provider, directory, outputs, *, monotonic=time.monotonic, s
                 "planSha256": request.plan_sha256, "run": run, "status": "APPLY_UNKNOWN",
                 "beforeSha256": core.inventory_digest(observed), "archiveAcceptance": bundle.acceptance,
                 "deletions": [asdict(entry) for entry in plan.deletions],
-                "capacityUpdates": [asdict(entry) for entry in plan.updates]}
+                "capacityUpdates": [asdict(entry) for entry in plan.updates], "loader": loader}
     if request.reconcile:
         ops.require(attempt == evidence, "remote attempt does not match the exact reviewed release, plan and archive")
         evidence["status"] = "RECONCILIATION_UNVERIFIED"
@@ -761,6 +1131,9 @@ class AwsWindowProvider(readback.AwsRetirementReadback):
 
     def observe_run(self, approval, outcome):
         return observe_window(self.target, approval, outcome)
+
+    def verify_loader(self, approval, loader):
+        return verify_loader(self.target, approval, loader)
 
     def verify_fence(self, approval, verified_run, *, enforce_apply_age=True):
         _verify_admission(self.target, approval, _lease_expired(approval, _now, enforce_apply_age=enforce_apply_age))
@@ -961,7 +1334,8 @@ _WINDOW_KEYS = (
     "MACHINE-VERSION-ARN", "DEFINITION-SHA256", "PLAN-SHA256", "BACKEND-SHA256", "BACKEND-BUCKET",
     "BACKEND-STATE-KEY", "BACKEND-KMS-ARN", "ARCHIVE-BUCKET", "ARCHIVE-PREFIX", "ARCHIVE-KMS-ARN",
     "OUTCOMES", "WATCH-SECONDS", "CAPTURE-START", "CAPTURE-END", "CAPTURE-ALB", "COST-ESTIMATE-USD",
-    "EXTRA-EVIDENCE-SHA256", "DASHBOARD-HASHES-SHA256",
+    "EXTRA-EVIDENCE-SHA256", "DASHBOARD-HASHES-SHA256", "LOADER-SAMPLE", "LOADER-TASK-DEFINITION-ARN",
+    "LOADER-CLUSTER-ARN", "LOADER-NEPTUNE-RESOURCE-ID",
 )
 _GATE_FIELDS = ("APPROVED-COMMIT", "APPROVED-ENVIRONMENT", "BUDGET-REMAINING-USD",
                 "APPROVED-DASHBOARD-CAPTURE-SHA256",
@@ -990,6 +1364,17 @@ def _assert_lease_identity(approval):
     ops.require(re.fullmatch(ops.RUN_ID, approval.run_id) and approval.release in ops.PIPELINE_RELEASES.values(),
                 "invalid approved run or EMR release")
     return _stamp(approval.launch_by, "launch cutoff")
+
+
+def _loader_pins(account, values, evidence):
+    ok = (release_tools.matches(r"[A-Za-z0-9][A-Za-z0-9._@:-]{0,127}", values["LOADER-SAMPLE"])
+          and release_tools.matches(rf"arn:aws:ecs:{ops.REGION}:{account}:task-definition/{LOADER_FAMILY}:[1-9][0-9]{{0,8}}",
+                                    values["LOADER-TASK-DEFINITION-ARN"])
+          and values["LOADER-CLUSTER-ARN"] == f"arn:aws:ecs:{ops.REGION}:{account}:cluster/{LOADER_CLUSTER}"
+          and release_tools.matches(r"cluster-[A-Z0-9]{10,64}", values["LOADER-NEPTUNE-RESOURCE-ID"]))
+    ops.require(ok, "invalid approved Neptune loader pins")
+    return Loader(values["LOADER-SAMPLE"], values["LOADER-TASK-DEFINITION-ARN"], values["LOADER-CLUSTER-ARN"],
+                  values["LOADER-NEPTUNE-RESOURCE-ID"], evidence)
 
 
 def read_request(args, target, directory):
@@ -1058,10 +1443,11 @@ def read_request(args, target, directory):
                 and all(release_tools.matches(ops.HEX_SHA, digest) for digest in expected_dashboards.values()),
                 "approved dashboard digests must cover exactly the three course dashboards")
     archive = ops.ROOT / "scripts/target/evidence" / commit / args.run_id
+    loader = _loader_pins(account, values, args.loader_evidence.resolve())
     return Request(approval, plan, backend, plan_sha, protected, values["ARCHIVE-PREFIX"], archive,
                    args.watch_seconds, frozenset(outcomes), values["CAPTURE-START"], values["CAPTURE-END"],
                    args.human_gate, None if alb == "none" else alb, args.reconcile, capture_digest, extra,
-                   dashboard_hashes)
+                   dashboard_hashes, loader)
 
 
 def review_actions(document):
@@ -1119,6 +1505,8 @@ def parser():
     retiring.add_argument("--receipt", required=True, type=Path)
     retiring.add_argument("--watch-seconds", required=True, type=int)
     retiring.add_argument("--dashboard-hashes", required=True, type=Path)
+    retiring.add_argument("--loader-evidence", required=True, type=Path,
+                          help="launcher receipt for the pinned one-shot loader, or its no-launch receipt")
     retiring.add_argument("--reconcile", action="store_true", help="verify an existing attempt without cloud writes")
     retiring.add_argument("--extra-evidence-spec", type=Path, help="approved receipt list for successful full windows")
     return result

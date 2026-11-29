@@ -1,10 +1,12 @@
 """Exercise a mediated window retirement with no cloud calls or Terraform apply."""
 
 import base64
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import shutil
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -36,6 +38,7 @@ DEADLINE = "2026-11-24T22:00:00Z"
 NOW = datetime(2026, 11, 24, 22, 1, tzinfo=timezone.utc)
 PAYLOAD = json.dumps({"runId": RUN}, separators=(",", ":"))
 STOPPED = "2026-11-24T21:59:00Z"
+STARTED = "2026-11-24T21:57:00Z"
 CLUSTER = "j-SAMPLE"
 RELEASE = "emr-spark-8.2.0"
 STATE_MACHINE = {
@@ -123,6 +126,7 @@ class CloudStandIn:
         self.run_input = PAYLOAD
         self.history_input = PAYLOAD
         self.terminal_cluster_on_second_read = False
+        self.pointer_error = None
 
     def output(self, name):
         if name == "pipeline_state_machine_arn":
@@ -137,6 +141,8 @@ class CloudStandIn:
             return {"stateMachineArn": BASE, "name": NAME, "roleArn": ROLE,
                     "definition": DEFINITION if not self.foreign_definition else '{"StartAt":"Old","States":{}}'}
         if (service, command) == ("ssm", "get-parameter"):
+            if self.pointer_error is not None:
+                raise ops.AwsCommandError(self.pointer_error)
             if self.version_pointer is None:
                 raise ops.AwsCommandError("ParameterNotFound")
             return {"Parameter": {"Name": args[1], "ARN": f"arn:aws:ssm:us-east-2:{ACCOUNT}:parameter{args[1]}",
@@ -440,7 +446,7 @@ def row(address, actions, before, after=None):
 def plan_document():
     route_table = "rtb-aaaaaaaa"
     nat = {"id": "nat-aaaaaaaa", "allocation_id": "eipalloc-aaaaaaaa"}
-    graph = {"id": "scholarchain-course-graph", "deletion_protection": False,
+    graph = {"id": "scholarchain-course-graph", "deletion_protection": False, "cluster_resource_id": NEPTUNE_ID,
              "final_snapshot_identifier": f"scholarchain-course-graph-final-{hashlib.sha256(RUN.encode()).hexdigest()[:12]}",
              "skip_final_snapshot": False, "backup_retention_period": 1, "storage_encrypted": True}
     ecs = {"id": f"arn:aws:ecs:us-east-2:{ACCOUNT}:service/scholarchain-course-runtime/graph",
@@ -521,6 +527,142 @@ class RetirementPlanTest(unittest.TestCase):
                 window.inspect_plan(plan, approval())
 
 
+SAMPLE = "sample-2020"
+LOADER_FAMILY = "scholarchain-course-neptune-loader"
+TASK_DEFINITION = f"arn:aws:ecs:us-east-2:{ACCOUNT}:task-definition/{LOADER_FAMILY}:3"
+ECS_CLUSTER = f"arn:aws:ecs:us-east-2:{ACCOUNT}:cluster/scholarchain-course-runtime"
+NEPTUNE_ID = "cluster-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+LOADER_TASK = f"arn:aws:ecs:us-east-2:{ACCOUNT}:task/scholarchain-course-runtime/{'a' * 32}"
+LOAD_ID = "11111111-2222-3333-4444-555555555555"
+
+
+EXPORT = f"s3://scholarchain-course-{ACCOUNT}-us-east-2-lake/exports/{RUN}/"
+DESCRIBED = {"runId": RUN, "exportUri": EXPORT, "clusterResourceId": NEPTUNE_ID,
+             "publicationIndexHash": "a" * 64, "loadManifestsHash": "b" * 64}
+LOADED = {**DESCRIBED, "loadId": LOAD_ID}
+COUNTERS = {"totalRecords": 120, "totalDuplicates": 0, "parsingErrors": 0, "datatypeMismatchErrors": 0,
+            "insertErrors": 0}
+# The documents NeptuneLoadCommand prints and the exit code it returns, one per outcome.
+LOADER_OUTPUTS = {
+    "verified": (0, {"schemaVersion": 1, "outcome": "verified", **LOADED, "loadStatus": "LOAD_COMPLETED", "approvedRows": 100,
+                     "sourceUri": EXPORT + "load.csv", "counters": COUNTERS}),
+    "pending": (3, {"schemaVersion": 1, "outcome": "pending", **LOADED, "loadStatus": "LOAD_IN_PROGRESS"}),
+    "rejected": (4, {"schemaVersion": 1, "outcome": "rejected", **LOADED, "loadStatus": "LOAD_FAILED"}),
+    "rejected-counters": (4, {"schemaVersion": 1, "outcome": "rejected", **LOADED, "loadStatus": "LOAD_COMPLETED",
+                              "counters": COUNTERS | {"insertErrors": 3}}),
+    "held-in-progress": (4, {"schemaVersion": 1, "outcome": "held-in-progress", **DESCRIBED}),
+    "held-conflict": (4, {"schemaVersion": 1, "outcome": "held-conflict", **DESCRIBED}),
+    "held-unknown": (4, {"schemaVersion": 1, "outcome": "held-unknown", **DESCRIBED}),
+    "failed": (1, {"schemaVersion": 1, "outcome": "failed"}),
+    "timed-out": (1, {"schemaVersion": 1, "outcome": "timed-out"}),
+    "invalid-config": (1, {"schemaVersion": 1, "outcome": "invalid-config"}),
+}
+
+
+LOADER_TASKS = [LOADER_TASK, LOADER_TASK.replace("a" * 32, "b" * 32), LOADER_TASK.replace("a" * 32, "c" * 32)]
+
+
+def loader_attempt(kind="verified", index=0):
+    """One launcher attempt: ECS task facts around the loader's own outcome document."""
+    if kind == "refused":
+        return {"launch": None, "task": None, "loader": None}
+    stopped = {"lastStatus": "STOPPED", "stoppedAt": STOPPED}
+    launch = {"taskArn": LOADER_TASKS[index]}
+    if kind == "never-ran":
+        task = {**stopped, "stopCode": "TaskFailedToStart", "exitCode": None, "startedAt": None,
+                "stoppedReason": "ResourceInitializationError: unable to pull secrets or registry auth"}
+        return {"launch": launch, "task": task, "loader": None}
+    code, output = LOADER_OUTPUTS[kind]
+    task = {**stopped, "stopCode": "EssentialContainerExited", "exitCode": code, "startedAt": STARTED,
+            "stoppedReason": "Essential container in task exited"}
+    return {"launch": launch, "task": task, "loader": json.loads(json.dumps(output))}
+
+
+def loader_document(*kinds):
+    """The launcher receipt, one attempt per kind; `not-launched` is the watcher's receipt with none."""
+    kinds = kinds or ("verified",)
+    document = {"schemaVersion": 1, **asdict(core.RetirementTarget(ACCOUNT, COMMIT)), "runId": RUN,
+                "sample": SAMPLE, "taskDefinitionArn": TASK_DEFINITION, "clusterArn": ECS_CLUSTER,
+                "neptuneClusterResourceId": NEPTUNE_ID, "attempts": []}
+    if kinds != ("not-launched",):
+        document["attempts"] = [loader_attempt(kind, index) for index, kind in enumerate(kinds)]
+    return document
+
+
+def place_receipt(pins, document, records=None):
+    """Write the receipt and the numbered attempt records the launcher writes before each RunTask."""
+    pins.evidence.write_text(json.dumps(document))
+    for number in range(1, (len(document["attempts"]) if records is None else records) + 1):
+        pins.attempt(number).write_text("{}")
+
+
+def loader_summary(outcome):
+    ran = outcome != "not-launched"
+    return {"outcome": outcome, "taskArn": LOADER_TASK if ran else None, "loadId": LOAD_ID if ran else None,
+            "loadStatus": {"succeeded": "LOAD_COMPLETED", "failed": "LOAD_FAILED"}.get(outcome, "ABSENT")}
+
+
+class LoaderCloud:
+    """Read-only ECS stand-in for the pinned one-shot loader family, one stopped task per launched attempt."""
+
+    def __init__(self, *kinds):
+        kinds = kinds or ("verified",)
+        self.running = []
+        self.missing = False
+        self.unavailable = False
+        self.live = {}
+        for index, kind in enumerate(kinds):
+            task = loader_attempt(kind, index)["task"] if kind not in ("not-launched", "refused") else None
+            if task is None:
+                continue
+            exited = {"name": "neptune-loader", "exitCode": task.get("exitCode")}
+            live = {"taskArn": LOADER_TASKS[index], "clusterArn": ECS_CLUSTER, "taskDefinitionArn": TASK_DEFINITION,
+                    "lastStatus": "STOPPED", "stoppedAt": STOPPED, "containers": [exited]}
+            if task.get("startedAt"):
+                live["startedAt"] = task["startedAt"]
+            self.live[live["taskArn"]] = live
+        self.stopped = list(self.live)
+        self.task = next(iter(self.live.values()), None)
+        self.truncated = False
+        self.calls = []
+
+    def aws(self, service, command, *args, **options):
+        self.calls.append((service, command))
+
+        def flag(name):
+            return args[args.index(name) + 1]
+
+        if self.unavailable:
+            raise ops.AwsCommandError("ThrottlingException")
+        if (service, command) == ("ecs", "list-tasks"):
+            if (flag("--cluster"), flag("--family")) != (ECS_CLUSTER, LOADER_FAMILY):
+                raise AssertionError(args)
+            tasks = self.running if flag("--desired-status") == "RUNNING" else self.stopped
+            return {"taskArns": list(tasks)} | ({"nextToken": "more"} if self.truncated else {})
+        if (service, command) == ("ecs", "describe-tasks"):
+            arn = flag("--tasks")
+            if flag("--cluster") != ECS_CLUSTER or arn not in self.live:
+                raise AssertionError(args)
+            if self.missing:
+                return {"tasks": [], "failures": [{"arn": arn, "reason": "MISSING"}]}
+            return {"tasks": [self.live[arn]], "failures": []}
+        raise AssertionError((service, command, args))
+
+
+class Clock:
+    def __init__(self):
+        self.now, self.sleeps, self.hooks = 0.0, [], []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+        for hook in self.hooks:
+            hook()
+
+
 class WindowDispatcherTest(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
@@ -539,7 +681,9 @@ class WindowDispatcherTest(unittest.TestCase):
                                        plan_sha256=PLAN_SHA, protected=PROTECTED,
                                        archive_prefix="grading/windows", archive_dir=self.archive_dir,
                                        watch_seconds=60, allowed_outcomes=frozenset(window.OUTCOMES), capture_end=None,
-                                       reconcile=False, extra_evidence=(), capture_digest=None)
+                                       reconcile=False, extra_evidence=(), capture_digest=None,
+                                       loader=window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID,
+                                                            self.root / "loader.json"))
         self.release = patch.object(window.release_tools, "clean_commit", return_value=COMMIT)
         self.release.start()
         self.addCleanup(self.release.stop)
@@ -559,8 +703,11 @@ class WindowDispatcherTest(unittest.TestCase):
         spec = {"schemaVersion": 1, "commit": COMMIT, "runId": RUN, "outcome": outcome, "artifacts": artifacts}
         window.release_tools.archive(self.source, spec, self.archive_dir)
 
-    def exercise(self, outcome, fault=None, watched=False):
+    def exercise(self, outcome, fault=None, watched=False, loader=None, wrong_pointer=False, receipt=None,
+                 expect_hold=False):
         cloud = CloudStandIn(outcome)
+        if wrong_pointer:
+            cloud.version_pointer = f"{BASE}:8"
         document = plan_document()
         plan = window.inspect_plan(document, self.request.approval)
         resources = tuple(sorted(core.managed_identity(r["address"], r["change"]["before"])
@@ -569,6 +716,8 @@ class WindowDispatcherTest(unittest.TestCase):
         after = core.Inventory(ACCOUNT, PROTECTED, tuple(r for r in resources if r not in plan.deletions))
         provider = Mock(spec=window.AwsWindowProvider)
         provider.show_saved_plan.return_value = document
+        provider.verify_loader.return_value = loader_summary(loader or {
+            "succeeded": "succeeded", "failed": "failed", "not-started": "not-launched"}[outcome])
         provider.observe_run.side_effect = lambda *args: window.observe_window(cloud, *args,
                                                         now=lambda: NOW, sleep=lambda _: None)
         provider.observe.side_effect = [before, after]
@@ -578,6 +727,13 @@ class WindowDispatcherTest(unittest.TestCase):
         provider.claim_attempt.side_effect = lambda _bundle, _directory, evidence, observed: setattr(
             provider.read_attempt, "return_value", (json.loads(json.dumps(evidence)), observed),
         )
+        if receipt is not None:
+            # The real verify_loader against a real receipt file; "none" means the launcher left nothing.
+            loader_cloud = LoaderCloud("not-launched" if receipt == "none" else receipt)
+            if receipt != "none":
+                place_receipt(self.request.loader, loader_document(receipt))
+            provider.verify_loader.side_effect = lambda signed, pins: window.verify_loader(
+                loader_cloud, signed, pins, now=lambda: NOW)
         if fault == "archive":
             provider.verify_archive.side_effect = ops.OperationError("missing approved object")
         if fault == "presealed":
@@ -585,6 +741,10 @@ class WindowDispatcherTest(unittest.TestCase):
             provider.verify_published_archive.side_effect = ops.OperationError("no matching protected S3 archive")
         if fault == "after":
             provider.observe.side_effect = [before, ops.OperationError("unavailable after-inventory")]
+        if fault == "lost":
+            retained = [item for item in after.resources if item not in plan.updates]
+            provider.observe.side_effect = [before, core.Inventory(ACCOUNT, PROTECTED, tuple(
+                item for item in after.resources if item != retained[0]))]
         if fault == "apply":
             provider.apply_saved_plan.side_effect = ops.OperationError("indeterminate provider apply")
         if fault == "duplicate":
@@ -598,17 +758,21 @@ class WindowDispatcherTest(unittest.TestCase):
             provider.discover_outcome.return_value = outcome
         receipt = self.root / f"{outcome}.json"
         with TemporaryDirectory(dir=self.root) as staging, readback._reserve_receipts(receipt) as outputs:
-            pauses = []
+            pauses, clock = [], Clock()
 
             def sleep(seconds):
                 pauses.append(seconds)
+                clock.sleep(seconds)
+                cloud.version_pointer = VERSION
 
             with patch.object(window, "_now", return_value=NOW):
-                if fault:
-                    with self.assertRaises(ops.OperationError):
-                        window.retire(self.request, provider, Path(staging), outputs, sleep=sleep)
+                if fault or expect_hold:
+                    with self.assertRaises((ops.OperationError, core.RetirementError)):
+                        window.retire(self.request, provider, Path(staging), outputs,
+                                      monotonic=clock.monotonic, sleep=sleep)
                 else:
-                    window.retire(self.request, provider, Path(staging), outputs, sleep=sleep)
+                    window.retire(self.request, provider, Path(staging), outputs,
+                                  monotonic=clock.monotonic, sleep=sleep)
         return provider, receipt, pauses
 
     def test_watched_success_publishes_before_exact_saved_plan_runs(self):
@@ -726,6 +890,799 @@ class WindowDispatcherTest(unittest.TestCase):
         provider.apply_saved_plan.assert_not_called()
         self.assertEqual(json.loads(target.read_bytes())["status"], "RECONCILIATION_UNVERIFIED")
 
+    def held_provider(self, cloud):
+        document = plan_document()
+        resources = tuple(sorted(core.managed_identity(r["address"], r["change"]["before"])
+                                 for r in document["resource_changes"]))
+        provider = Mock(spec=window.AwsWindowProvider)
+        provider.show_saved_plan.return_value = document
+        provider.observe.return_value = core.Inventory(ACCOUNT, PROTECTED, resources)
+        provider.discover_outcome.return_value = cloud.outcome
+        provider.observe_run.side_effect = lambda *args: window.observe_window(
+            cloud, *args, now=lambda: NOW, sleep=lambda _: None)
+        provider.verify_loader.return_value = loader_summary("not-launched")
+        self.request.capture_start, self.request.capture_end = "2026-11-24T21:20:00Z", DEADLINE
+        return provider
+
+    def retire_held(self, provider, name="held.json"):
+        clock, receipt = Clock(), self.root / name
+        with TemporaryDirectory(dir=self.root) as staging, readback._reserve_receipts(receipt) as outputs, \
+                patch.object(window, "_now", return_value=NOW):
+            with self.assertRaises(window.WindowHeld) as caught:
+                window.retire(self.request, provider, Path(staging), outputs,
+                              monotonic=clock.monotonic, sleep=clock.sleep)
+        return receipt, caught.exception, clock
+
+    def assert_nothing_deleted(self, provider):
+        for method in ("publish_archive", "claim_attempt", "apply_saved_plan", "capture_archive"):
+            getattr(provider, method).assert_not_called()
+
+    def test_wrong_pointer_repaired_inside_the_watch_reverifies_then_retires(self):
+        for outcome in ("not-started", "failed"):
+            with self.subTest(outcome=outcome):
+                provider, receipt, pauses = self.exercise(outcome, wrong_pointer=True)
+                self.assertEqual(pauses, [10])
+                self.assertEqual(provider.observe_run.call_count, 2)
+                provider.apply_saved_plan.assert_called_once()
+                self.assertEqual(json.loads(receipt.read_bytes())["status"], "VERIFIED")
+                receipt.unlink(), receipt.with_suffix(".before.json").unlink(), receipt.with_suffix(".after.json").unlink()
+                shutil.rmtree(self.archive_dir)
+
+    def test_wrong_pointer_at_the_deadline_holds_with_receipt_and_current_inventory(self):
+        cloud = CloudStandIn("not-started")
+        cloud.version_pointer = f"{BASE}:8"
+        provider = self.held_provider(cloud)
+        receipt, held, clock = self.retire_held(provider)
+        self.assertRegex(str(held), "bounded watch ended.*live window pointer differs")
+        self.assertEqual(clock.sleeps, [10] * 6)
+        self.assertEqual(provider.observe_run.call_count, 7)
+        self.assert_nothing_deleted(provider)
+        result = json.loads(receipt.read_bytes())
+        self.assertEqual((result["status"], result["planSha256"], result["runId"]), ("HELD", PLAN_SHA, RUN))
+        self.assertIn("live window pointer", result["reason"])
+        self.assertEqual(json.loads(receipt.with_suffix(".before.json").read_bytes())["account"], ACCOUNT)
+
+    def test_loader_hold_stops_before_archive_attempt_or_apply_and_keeps_evidence(self):
+        provider = self.held_provider(CloudStandIn("succeeded"))
+        provider.verify_loader.side_effect = window.WindowHeld(
+            "the pinned loader task is still running", {"loaderEvidenceSha256": "5" * 64})
+        receipt, held, clock = self.retire_held(provider)
+        self.assertEqual(clock.sleeps, [])
+        self.assert_nothing_deleted(provider)
+        result = json.loads(receipt.read_bytes())
+        self.assertEqual((result["status"], result["reason"], result["loaderEvidenceSha256"]),
+                         ("HELD", "the pinned loader task is still running", "5" * 64))
+        self.assertTrue(receipt.with_suffix(".before.json").is_file())
+
+    def test_running_loader_is_retried_inside_the_same_bounded_watch_then_held(self):
+        provider = self.held_provider(CloudStandIn("succeeded"))
+        provider.verify_loader.side_effect = ops.NatDrainError("DRAIN_RETRY", "the pinned loader task is still running")
+        receipt, held, clock = self.retire_held(provider)
+        self.assertRegex(str(held), "bounded watch ended.*loader task is still running")
+        self.assertEqual(provider.verify_loader.call_count, 7)
+        self.assert_nothing_deleted(provider)
+        self.assertEqual(json.loads(receipt.read_bytes())["status"], "HELD")
+
+    def test_unavailable_inventory_still_records_the_held_receipt(self):
+        provider = self.held_provider(CloudStandIn("succeeded"))
+        provider.verify_loader.side_effect = window.WindowHeld("loader state unknown")
+        provider.observe.side_effect = ops.OperationError("inventory unavailable")
+        receipt, _, _ = self.retire_held(provider)
+        self.assertEqual(json.loads(receipt.read_bytes())["inventory"], "unavailable")
+        self.assertFalse(receipt.with_suffix(".before.json").exists())
+
+    def test_reconciliation_also_requires_the_loader_proof(self):
+        provider = self.held_provider(CloudStandIn("succeeded"))
+        provider.verify_loader.side_effect = window.WindowHeld("loader state unknown")
+        self.request.reconcile = True
+        receipt, held, _ = self.retire_held(provider, "reconcile-held.json")
+        self.assertEqual(str(held), "loader state unknown")
+        self.assert_nothing_deleted(provider)
+        provider.read_attempt.assert_not_called()
+        self.assertEqual(json.loads(receipt.read_bytes())["status"], "HELD")
+
+    def test_each_outcome_reads_back_the_archive_and_loader_before_deleting_exactly_the_plan(self):
+        for outcome, loader in (("succeeded", "succeeded"), ("failed", "failed"), ("not-started", "not-launched")):
+            with self.subTest(outcome=outcome):
+                provider, receipt, _ = self.exercise(outcome, loader=loader)
+                methods = [call[0] for call in provider.method_calls]
+                self.assertLess(methods.index("verify_archive"), methods.index("claim_attempt"))
+                self.assertLess(methods.index("verify_loader"), methods.index("claim_attempt"))
+                self.assertLess(methods.index("claim_attempt"), methods.index("apply_saved_plan"))
+                result = json.loads(receipt.read_bytes())
+                self.assertEqual((result["status"], result["loader"]), ("VERIFIED", loader_summary(loader)))
+                plan = window.inspect_plan(plan_document(), approval())
+                self.assertEqual(result["deletions"], [asdict(item) for item in plan.deletions])
+                self.assertEqual(result["afterSha256"], core.inventory_digest(
+                    core.Inventory(ACCOUNT, PROTECTED, tuple(r for r in (
+                        core.managed_identity(x["address"], x["change"]["before"])
+                        for x in plan_document()["resource_changes"]) if r not in plan.deletions))))
+                self.assertEqual(provider.verify_removed.call_count, 1)
+                receipt.unlink(), receipt.with_suffix(".before.json").unlink(), receipt.with_suffix(".after.json").unlink()
+                shutil.rmtree(self.archive_dir)
+                for staged in self.source.iterdir():
+                    staged.unlink()
+
+    def test_real_loader_receipts_that_are_terminal_retire_and_record_their_evidence(self):
+        cases = (("verified", "succeeded", "LOAD_COMPLETED"), ("rejected", "failed", "LOAD_FAILED"),
+                 ("rejected-counters", "failed", "LOAD_COMPLETED"), ("never-ran", "failed", "ABSENT"),
+                 ("invalid-config", "failed", "ABSENT"), ("none", "not-launched", "ABSENT"))
+        for receipt, outcome, status in cases:
+            with self.subTest(receipt=receipt):
+                self.request.loader.evidence.unlink(missing_ok=True)
+                provider, path, _ = self.exercise("succeeded", receipt=receipt)
+                provider.apply_saved_plan.assert_called_once()
+                result = json.loads(path.read_bytes())
+                self.assertEqual((result["status"], result["loader"]["outcome"], result["loader"]["loadStatus"]),
+                                 ("VERIFIED", outcome, status))
+                self.assertEqual(result["loader"]["evidenceSha256"], ops.sha256(self.request.loader.evidence))
+                path.unlink()
+                for sidecar in path.parent.glob(f"{path.stem}.*.json"):
+                    sidecar.unlink()
+                for stale in (self.request.loader.seal, self.request.loader.intent, self.request.loader.attempt(1)):
+                    stale.unlink(missing_ok=True)
+                shutil.rmtree(self.archive_dir, ignore_errors=True)
+
+    def test_real_loader_receipts_that_are_not_terminal_or_not_proven_absent_hold_deletion(self):
+        for receipt in ("pending", "held-in-progress", "held-conflict", "held-unknown", "failed", "timed-out"):
+            with self.subTest(receipt=receipt):
+                provider, path, _ = self.exercise("succeeded", receipt=receipt, expect_hold=True)
+                for method in ("claim_attempt", "apply_saved_plan"):
+                    getattr(provider, method).assert_not_called()
+                result = json.loads(path.read_bytes())
+                self.assertEqual(result["status"], "HELD")
+                if receipt != "pending":
+                    self.assertEqual(result["loaderEvidenceSha256"], ops.sha256(self.request.loader.evidence))
+                path.unlink()
+                for sidecar in path.parent.glob(f"{path.stem}.*.json"):
+                    sidecar.unlink()
+                shutil.rmtree(self.archive_dir, ignore_errors=True)
+
+    def test_signed_neptune_resource_id_must_be_the_cluster_the_plan_deletes(self):
+        self.assertEqual(window.inspect_plan(plan_document(), self.request.approval).neptune_resource_id, NEPTUNE_ID)
+        self.request.loader = replace(self.request.loader, neptune_cluster_id="cluster-ZZZZZZZZZZZZZZZZZZZZZZZZZZ")
+        provider, path, _ = self.exercise("succeeded", expect_hold=True)
+        provider.apply_saved_plan.assert_not_called()
+        provider.verify_loader.assert_not_called()
+
+    def test_plan_without_a_neptune_resource_id_cannot_match_the_signed_pin(self):
+        plan = plan_document()
+        next(item["change"] for item in plan["resource_changes"] if item["address"] == NEPTUNE)["before"].pop(
+            "cluster_resource_id")
+        self.assertIsNone(window.inspect_plan(plan, self.request.approval).neptune_resource_id)
+        provider = Mock(spec=window.AwsWindowProvider)
+        provider.show_saved_plan.return_value = plan
+        receipt = self.root / "unmatched.json"
+        with readback._reserve_receipts(receipt) as outputs, self.assertRaisesRegex(ops.OperationError, "Neptune"):
+            window.retire(self.request, provider, self.root, outputs)
+        provider.connect.assert_not_called()
+
+    def test_extra_resource_missing_after_apply_is_not_verified(self):
+        provider, receipt, _ = self.exercise("succeeded", fault="lost")
+        provider.apply_saved_plan.assert_called_once()
+        result = json.loads(receipt.read_bytes())
+        self.assertEqual(result["status"], "APPLIED_UNVERIFIED")
+        self.assertTrue(receipt.with_suffix(".after.json").is_file())
+
+
+class WatcherRetryTest(unittest.TestCase):
+    """The watcher keeps one bounded retry lane for drain, pointer and loader waits."""
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        (self.root / "archive").mkdir()
+        self.clock = Clock()
+        self.request = SimpleNamespace(
+            approval=approval(), watch_seconds=60, archive_dir=self.root / "archive", capture_end=None,
+            allowed_outcomes=frozenset(window.OUTCOMES),
+            extra_evidence=(), loader=window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID,
+                                                    self.root / "loader.json"))
+
+    def provider(self, cloud):
+        provider = Mock()
+        provider.discover_outcome.return_value = cloud.outcome
+        provider.observe_run.side_effect = lambda signed, outcome: window.observe_window(
+            cloud, signed, outcome, now=lambda: NOW, sleep=lambda _: None)
+        provider.verify_loader.return_value = loader_summary("not-launched")
+        return provider
+
+    def watch(self, provider):
+        return window._await_archive(self.request, provider, monotonic=self.clock.monotonic, sleep=self.clock.sleep)
+
+    def test_valid_but_unsigned_pointer_or_failed_lookup_is_retried_and_the_drain_reverified(self):
+        wrong = {"version_pointer": f"{BASE}:8"}
+        unqualified = {"version_pointer": BASE}
+        denied = {"pointer_error": "AccessDeniedException"}
+        cases = (
+            ("not-started", {}, wrong), ("not-started", {}, unqualified), ("not-started", {}, denied),
+            ("failed", {"rejected_qualifier": True}, wrong), ("failed", {"rejected_qualifier": True}, denied),
+            ("failed", {"admission_failure": ("ReadWindowVersion", "TaskTimedOut", "States.Timeout")}, wrong),
+            ("failed", {"admission_failure": ("ReadWindowVersion", "TaskTimedOut", "States.Timeout")},
+             {"version_pointer": None}),
+        )
+        for outcome, setup, fault in cases:
+            with self.subTest(outcome=outcome, setup=setup, fault=fault):
+                self.clock = Clock()
+                cloud = CloudStandIn(outcome)
+                for name, value in {**setup, **fault}.items():
+                    setattr(cloud, name, value)
+                reads = []
+
+                def repair():
+                    reads.append(cloud.listings)
+                    cloud.version_pointer, cloud.pointer_error = VERSION, None
+
+                self.clock.hooks[:] = [repair]
+                provider = self.provider(cloud)
+                found, proof, staged, loader = self.watch(provider)
+                self.assertEqual((found, staged, self.clock.sleeps), (outcome, True, [10]))
+                self.assertEqual(proof["absenceObservations"], 2)
+                self.assertEqual(provider.observe_run.call_count, 2)
+                self.assertGreaterEqual(cloud.listings - reads[0], 2)
+
+    def test_pointer_wrong_until_the_deadline_is_a_bounded_held_outcome(self):
+        for wrong in ({"version_pointer": f"{BASE}:8"}, {"pointer_error": "AccessDeniedException"}):
+            with self.subTest(wrong=wrong):
+                self.clock = Clock()
+                self.request.watch_seconds = 35
+                cloud = CloudStandIn("not-started")
+                for name, value in wrong.items():
+                    setattr(cloud, name, value)
+                provider = self.provider(cloud)
+                with self.assertRaisesRegex(window.WindowHeld, "bounded watch ended.*live window pointer"):
+                    self.watch(provider)
+                self.assertEqual(self.clock.sleeps, [10, 10, 10, 5])
+                self.assertEqual(provider.observe_run.call_count, 5)
+                provider.capture_archive.assert_not_called()
+
+    def test_drain_retry_remains_bounded_without_a_pointer_fault(self):
+        cloud = CloudStandIn("not-started")
+        cloud.active_cluster = True
+        with self.assertRaisesRegex(window.WindowHeld, "a course workflow cluster is still active"):
+            self.watch(self.provider(cloud))
+        self.assertEqual(self.clock.sleeps, [10] * 6)
+
+    def test_other_operation_errors_still_stop_immediately(self):
+        cloud = CloudStandIn("not-started")
+        cloud.fenced = False
+        with self.assertRaises(ops.OperationError) as caught:
+            self.watch(self.provider(cloud))
+        self.assertNotIsInstance(caught.exception, window.WindowHeld)
+        self.assertEqual(self.clock.sleeps, [])
+
+    def loader_provider(self, loader_cloud):
+        provider = self.provider(CloudStandIn("not-started"))
+        provider.verify_loader.side_effect = lambda signed, pins: window.verify_loader(
+            loader_cloud, signed, pins, now=lambda: NOW)
+        return provider
+
+    def test_running_loader_and_late_evidence_are_retried_until_terminal(self):
+        loader_cloud = LoaderCloud("verified")
+        loader_cloud.running = [LOADER_TASK]
+        self.request.loader.intent.write_text("{}")
+        provider = self.loader_provider(loader_cloud)
+
+        def finish():
+            loader_cloud.running = []
+            if len(self.clock.sleeps) == 2:
+                place_receipt(self.request.loader, loader_document("verified"))
+
+        self.clock.hooks[:] = [finish]
+        found, proof, _, loader = self.watch(provider)
+        self.assertEqual((found, self.clock.sleeps, loader["outcome"]), ("not-started", [10, 10], "succeeded"))
+        self.assertEqual(provider.verify_loader.call_count, 3)
+
+    def test_loader_running_at_the_deadline_is_held(self):
+        loader_cloud = LoaderCloud("verified")
+        loader_cloud.running = [LOADER_TASK]
+        place_receipt(self.request.loader, loader_document("verified"))
+        provider = self.loader_provider(loader_cloud)
+        with self.assertRaisesRegex(window.WindowHeld, "bounded watch ended.*loader task is still running"):
+            self.watch(provider)
+        provider.capture_archive.assert_not_called()
+
+    def test_pending_native_load_is_retried_inside_the_watch_until_the_launcher_reports_it_terminal(self):
+        place_receipt(self.request.loader, loader_document("pending"))
+        loader_cloud = LoaderCloud("pending")
+        provider = self.loader_provider(loader_cloud)
+
+        def advance():
+            loader_cloud.task["containers"][0]["exitCode"] = 4
+            place_receipt(self.request.loader, loader_document("rejected"))
+
+        self.clock.hooks[:] = [advance]
+        found, proof, _, loader = self.watch(provider)
+        self.assertEqual((self.clock.sleeps, loader["outcome"], loader["loadStatus"]), ([10], "failed", "LOAD_FAILED"))
+        self.assertEqual(provider.verify_loader.call_count, 2)
+
+    def test_a_rerun_appends_its_attempt_record_first_and_the_sequence_settles_the_load(self):
+        # The launcher contract: intent once, then attempt 1; each re-run records attempt N before RunTask.
+        place_receipt(self.request.loader, loader_document("pending"))
+        loader_cloud = LoaderCloud("pending", "verified")
+        loader_cloud.stopped = [LOADER_TASKS[0]]
+        provider = self.loader_provider(loader_cloud)
+        steps = []
+
+        def launcher():
+            steps.append(len(self.clock.sleeps))
+            if len(steps) == 1:
+                self.request.loader.attempt(2).write_text("{}")
+            if len(steps) == 2:
+                loader_cloud.stopped = list(loader_cloud.live)
+                place_receipt(self.request.loader, loader_document("pending", "verified"))
+
+        self.clock.hooks[:] = [launcher]
+        found, proof, _, loader = self.watch(provider)
+        self.assertEqual((self.clock.sleeps, loader["outcome"], loader["taskArn"], loader["loadId"]),
+                         ([10, 10], "succeeded", LOADER_TASKS[1], LOAD_ID))
+        self.assertEqual(provider.verify_loader.call_count, 3)
+
+    def test_pending_then_a_task_that_never_ran_holds_deletion_instead_of_recording_absent(self):
+        place_receipt(self.request.loader, loader_document("pending", "never-ran"))
+        provider = self.loader_provider(LoaderCloud("pending", "never-ran"))
+        with self.assertRaisesRegex(window.WindowHeld, "no later attempt shows it terminal"):
+            self.watch(provider)
+        provider.capture_archive.assert_not_called()
+
+    def test_pending_native_load_that_never_finishes_is_held_at_the_deadline(self):
+        place_receipt(self.request.loader, loader_document("pending"))
+        provider = self.loader_provider(LoaderCloud("pending"))
+        with self.assertRaisesRegex(window.WindowHeld, "bounded watch ended.*native Neptune load is still pending"):
+            self.watch(provider)
+        self.assertEqual(self.clock.sleeps, [10] * 6)
+        provider.capture_archive.assert_not_called()
+
+    def test_missing_receipt_is_proven_as_no_launch_by_the_watcher_after_the_deadline(self):
+        provider = self.loader_provider(LoaderCloud("not-launched"))
+        found, proof, _, loader = self.watch(provider)
+        self.assertEqual((self.clock.sleeps, loader["outcome"], loader["reason"]), ([], "not-launched", "no-launch-proven"))
+        self.assertTrue(self.request.loader.evidence.is_file())
+
+    def test_launch_intent_without_a_receipt_is_held_at_the_deadline(self):
+        self.request.loader.intent.write_text("{}")
+        provider = self.loader_provider(LoaderCloud("not-launched"))
+        with self.assertRaisesRegex(window.WindowHeld, "bounded watch ended.*launch intent exists"):
+            self.watch(provider)
+        self.assertFalse(self.request.loader.evidence.exists())
+
+
+class LoaderReconciliationTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.path = self.root / "loader.json"
+        self.pins = window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, self.path)
+
+    def verify(self, cloud, document=None, kind="verified"):
+        document = loader_document(kind) if document is None else document
+        place_receipt(self.pins, document)
+        return window.verify_loader(cloud, approval(), self.pins, now=lambda: NOW)
+
+    def settle(self, kind):
+        """Run the real verify_loader against the receipt and the live stand-in of that kind."""
+        return self.verify(LoaderCloud(kind), kind=kind)
+
+    def mutated(self, kind="verified", **changes):
+        document = loader_document(kind)
+        document.update(changes)
+        return document
+
+    def test_verified_load_is_recorded_as_success_with_the_loaders_own_document(self):
+        self.assertEqual(self.settle("verified"), {
+            "outcome": "succeeded", "sample": SAMPLE, "taskDefinitionArn": TASK_DEFINITION, "clusterArn": ECS_CLUSTER,
+            "neptuneClusterResourceId": NEPTUNE_ID, "taskArn": LOADER_TASK, "exitCode": 0, "loadId": LOAD_ID,
+            "loadStatus": "LOAD_COMPLETED", "loaderOutcome": "verified", "reason": "load-verified",
+            "counters": COUNTERS, "evidenceSha256": ops.sha256(self.path)})
+
+    def test_rejected_terminal_load_is_a_recorded_failure_that_allows_retirement(self):
+        summary = self.settle("rejected")
+        self.assertEqual((summary["outcome"], summary["loaderOutcome"], summary["loadStatus"], summary["exitCode"],
+                          summary["reason"]), ("failed", "rejected", "LOAD_FAILED", 4, "load-failed"))
+        self.assertEqual(summary["evidenceSha256"], ops.sha256(self.path))
+
+    def test_every_documented_terminal_failure_status_is_a_failure(self):
+        for status in sorted(window.LOADER_FAILURES):
+            document = loader_document("rejected")
+            document["attempts"][0]["loader"]["loadStatus"] = status
+            with self.subTest(status=status):
+                self.assertEqual(self.verify(LoaderCloud("rejected"), document)["outcome"], "failed")
+
+    def test_completed_load_with_a_counter_mismatch_is_a_terminal_failure_not_inconsistent(self):
+        summary = self.settle("rejected-counters")
+        self.assertEqual((summary["outcome"], summary["loadStatus"], summary["reason"], summary["counters"]),
+                         ("failed", "LOAD_COMPLETED", "load-completed-with-rejected-counters",
+                          COUNTERS | {"insertErrors": 3}))
+        document = loader_document("rejected-counters")
+        del document["attempts"][0]["loader"]["counters"]
+        with self.assertRaises(window.WindowHeld):
+            self.verify(LoaderCloud("rejected-counters"), document)
+
+    def test_pending_load_is_retried_not_held_at_once(self):
+        for status in sorted(window.LOADER_RUNNING):
+            document = loader_document("pending")
+            document["attempts"][0]["loader"]["loadStatus"] = status
+            with self.subTest(status=status), self.assertRaises(ops.NatDrainError) as caught:
+                self.verify(LoaderCloud("pending"), document)
+            self.assertEqual(caught.exception.status, "DRAIN_RETRY")
+        for status in ("LOAD_FAILED", "LOAD_COMPLETED", "LOAD_SOMETHING_NEW", ""):
+            document = loader_document("pending")
+            document["attempts"][0]["loader"]["loadStatus"] = status
+            with self.subTest(status=status), self.assertRaises(window.WindowHeld):
+                self.verify(LoaderCloud("pending"), document)
+
+    def attempts(self, *kinds, records=None):
+        for stale in self.root.glob("loader.attempt-*.json"):
+            stale.unlink()
+        document = loader_document(*kinds)
+        self.path.write_text(json.dumps(document))
+        for number in range(1, (len(kinds) if records is None else records) + 1):
+            self.pins.attempt(number).write_text("{}")
+        return LoaderCloud(*kinds)
+
+    def settle_attempts(self, *kinds, **options):
+        return window.verify_loader(self.attempts(*kinds, **options), approval(), self.pins, now=lambda: NOW)
+
+    def test_a_later_attempt_that_never_ran_cannot_prove_a_recorded_load_absent(self):
+        # R1: task A returned pending with load X; task B stopped with TaskFailedToStart.
+        for later in ("never-ran", "invalid-config", "failed", "timed-out", "held-unknown"):
+            with self.subTest(later=later), self.assertRaises(window.WindowHeld) as caught:
+                self.settle_attempts("pending", later)
+            self.assertEqual(caught.exception.details["loaderEvidenceSha256"], ops.sha256(self.path))
+
+    def test_every_attempt_counts_and_the_recorded_load_must_reach_a_terminal_state(self):
+        summary = self.settle_attempts("pending", "pending", "rejected")
+        self.assertEqual((summary["outcome"], summary["loadId"], summary["loadStatus"], summary["taskArn"],
+                          summary["exitCode"]), ("failed", LOAD_ID, "LOAD_FAILED", LOADER_TASKS[2], 4))
+        summary = self.settle_attempts("pending", "verified")
+        self.assertEqual((summary["outcome"], summary["taskArn"], summary["evidenceSha256"]),
+                         ("succeeded", LOADER_TASKS[1], ops.sha256(self.path)))
+        for kinds in (("pending", "pending"), ("pending", "refused")):
+            with self.subTest(kinds=kinds), self.assertRaises(ops.NatDrainError) as caught:
+                self.settle_attempts(*kinds)
+            self.assertEqual(caught.exception.status, "DRAIN_RETRY")
+
+    def test_a_terminal_load_is_never_reported_absent_by_a_later_attempt(self):
+        for first, later, outcome, status in (("rejected", "never-ran", "failed", "LOAD_FAILED"),
+                                              ("verified", "invalid-config", "succeeded", "LOAD_COMPLETED"),
+                                              ("verified", "refused", "succeeded", "LOAD_COMPLETED"),
+                                              ("never-ran", "verified", "succeeded", "LOAD_COMPLETED")):
+            with self.subTest(first=first, later=later):
+                summary = self.settle_attempts(first, later)
+                self.assertEqual((summary["outcome"], summary["loadId"], summary["loadStatus"]),
+                                 (outcome, LOAD_ID, status))
+
+    def test_one_load_must_not_change_its_terminal_state_or_return_to_pending(self):
+        for kinds in (("rejected", "verified"), ("verified", "rejected"), ("verified", "pending"),
+                      ("rejected", "pending", "rejected")):
+            with self.subTest(kinds=kinds), self.assertRaises(window.WindowHeld):
+                self.settle_attempts(*kinds)
+
+    def test_a_second_native_load_identifier_holds(self):
+        document = loader_document("pending", "verified")
+        document["attempts"][1]["loader"]["loadId"] = "99999999-2222-3333-4444-555555555555"
+        self.path.write_text(json.dumps(document))
+        for number in (1, 2):
+            self.pins.attempt(number).write_text("{}")
+        with self.assertRaisesRegex(window.WindowHeld, "more than one native load"):
+            window.verify_loader(LoaderCloud("pending", "verified"), approval(), self.pins, now=lambda: NOW)
+
+    def test_every_stopped_loader_task_must_be_in_the_receipt(self):
+        # The earlier stopped task is not hidden by the last attempt's verdict.
+        cloud = self.attempts("rejected")
+        for stopped in ([LOADER_TASKS[0], LOADER_TASKS[1]], [LOADER_TASKS[1]], [LOADER_TASKS[0], "arn:other"]):
+            cloud.stopped = stopped
+            with self.subTest(stopped=stopped), self.assertRaisesRegex(window.WindowHeld, "not accounted for"):
+                window.verify_loader(cloud, approval(), self.pins, now=lambda: NOW)
+        cloud.stopped = [LOADER_TASKS[0]]
+        self.assertEqual(window.verify_loader(cloud, approval(), self.pins, now=lambda: NOW)["outcome"], "failed")
+
+    def test_receipt_that_names_one_task_twice_holds(self):
+        document = loader_document("pending", "rejected")
+        document["attempts"][1]["launch"] = document["attempts"][0]["launch"]
+        self.path.write_text(json.dumps(document))
+        for number in (1, 2):
+            self.pins.attempt(number).write_text("{}")
+        with self.assertRaisesRegex(window.WindowHeld, "one task twice"):
+            window.verify_loader(LoaderCloud("pending", "rejected"), approval(), self.pins, now=lambda: NOW)
+
+    def test_an_attempt_record_without_a_receipt_entry_is_retried_never_settled(self):
+        with self.assertRaises(ops.NatDrainError) as caught:
+            self.settle_attempts("rejected", records=2)
+        self.assertEqual(caught.exception.status, "DRAIN_RETRY")
+
+    def test_a_receipt_attempt_without_its_recorded_intent_holds(self):
+        with self.assertRaisesRegex(window.WindowHeld, "no recorded launch intent"):
+            self.settle_attempts("pending", "rejected", records=1)
+        with self.assertRaises(window.WindowHeld):
+            self.settle_attempts("rejected", records=0)
+
+    def test_attempt_records_must_be_numbered_one_to_n(self):
+        cloud = self.attempts("rejected")
+        self.pins.attempt(1).rename(self.pins.attempt(2))
+        with self.assertRaisesRegex(window.WindowHeld, "without gaps"):
+            window.verify_loader(cloud, approval(), self.pins, now=lambda: NOW)
+        self.pins.attempt(2).rename(self.path.with_name("loader.attempt-01.json"))
+        with self.assertRaisesRegex(window.WindowHeld, "malformed number"):
+            window.verify_loader(cloud, approval(), self.pins, now=lambda: NOW)
+
+    def test_refused_attempts_alone_are_a_no_launch_proven_by_live_absence(self):
+        summary = self.settle_attempts("refused", "refused")
+        self.assertEqual((summary["outcome"], summary["reason"], summary["taskArn"], summary["loadStatus"]),
+                         ("not-launched", "launch-refused", None, "ABSENT"))
+        cloud = self.attempts("refused")
+        cloud.stopped = [LOADER_TASK]
+        with self.assertRaisesRegex(window.WindowHeld, "contradicts"):
+            window.verify_loader(cloud, approval(), self.pins, now=lambda: NOW)
+
+    def test_watcher_receipt_with_attempt_records_needs_the_seal_that_stopped_the_launcher(self):
+        document = loader_document("not-launched")
+        self.path.write_text(json.dumps(document))
+        self.pins.attempt(1).write_text("{}")
+        with self.assertRaisesRegex(window.WindowHeld, "no attempts although"):
+            window.verify_loader(LoaderCloud("not-launched"), approval(), self.pins, now=lambda: NOW)
+        self.pins.seal.write_text("{}")
+        self.assertEqual(window.verify_loader(LoaderCloud("not-launched"), approval(), self.pins,
+                                              now=lambda: NOW)["outcome"], "not-launched")
+
+    def test_unresolved_submission_holds_and_never_counts_as_absent(self):
+        for kind in ("held-in-progress", "held-conflict", "held-unknown", "failed", "timed-out"):
+            with self.subTest(kind=kind), self.assertRaises(window.WindowHeld) as caught:
+                self.settle(kind)
+            self.assertEqual(caught.exception.details["loaderEvidenceSha256"], ops.sha256(self.path))
+
+    def test_only_a_configuration_rejection_proves_that_no_load_was_submitted(self):
+        summary = self.settle("invalid-config")
+        self.assertEqual((summary["outcome"], summary["loadId"], summary["loadStatus"], summary["reason"]),
+                         ("failed", None, "ABSENT", "configuration-rejected-before-any-load"))
+
+    def test_stopped_task_that_never_ran_its_container_is_a_failure_with_absent_load(self):
+        for code, reason in (("TaskFailedToStart", "something new"),
+                             (None, "ResourceInitializationError: failed to validate logger args"),
+                             ("TaskFailedToStart", None)):
+            document = loader_document("never-ran")
+            document["attempts"][0]["task"].update(stopCode=code, stoppedReason=reason)
+            with self.subTest(code=code, reason=reason):
+                summary = self.verify(LoaderCloud("never-ran"), document)
+                self.assertEqual((summary["outcome"], summary["exitCode"], summary["loadId"], summary["loadStatus"],
+                                  summary["reason"], summary["loaderOutcome"]),
+                                 ("failed", None, None, "ABSENT", "task-never-ran", None))
+
+    def test_a_missing_exit_code_is_not_proof_without_a_start_failure(self):
+        edits = {"unknown stop": dict(stopCode="EssentialContainerExited", stoppedReason="Essential container exited"),
+                 "spot interruption": dict(stopCode="SpotInterruption", stoppedReason=None),
+                 "started container": dict(startedAt=STARTED)}
+        for label, edit in edits.items():
+            document = loader_document("never-ran")
+            document["attempts"][0]["task"].update(edit)
+            with self.subTest(label=label), self.assertRaises(window.WindowHeld):
+                self.verify(LoaderCloud("never-ran"), document)
+        document = loader_document("never-ran")
+        document["attempts"][0]["loader"] = LOADER_OUTPUTS["verified"][1]
+        with self.assertRaises(window.WindowHeld):
+            self.verify(LoaderCloud("never-ran"), document)
+
+    def test_live_task_must_agree_that_the_container_never_started(self):
+        cloud = LoaderCloud("never-ran")
+        cloud.task["startedAt"] = STARTED
+        with self.assertRaises(window.WindowHeld):
+            self.verify(cloud, kind="never-ran")
+        cloud = LoaderCloud("never-ran")
+        cloud.task["containers"][0]["exitCode"] = 0
+        with self.assertRaises(window.WindowHeld):
+            self.verify(cloud, kind="never-ran")
+
+    def test_launcher_no_launch_receipt_is_proven_by_live_absence_of_every_loader_task(self):
+        cloud = LoaderCloud("not-launched")
+        summary = self.verify(cloud, kind="not-launched")
+        self.assertEqual((summary["outcome"], summary["taskArn"], summary["loadId"], summary["loadStatus"]),
+                         ("not-launched", None, None, "ABSENT"))
+        self.assertEqual(cloud.calls, [("ecs", "list-tasks")] * 2)
+        cloud = LoaderCloud("not-launched")
+        cloud.running = [LOADER_TASK]
+        with self.assertRaises(ops.NatDrainError):
+            self.verify(cloud, kind="not-launched")
+        cloud = LoaderCloud("not-launched")
+        cloud.stopped = [LOADER_TASK]
+        with self.assertRaisesRegex(window.WindowHeld, "contradicts"):
+            self.verify(cloud, kind="not-launched")
+
+    def test_running_task_is_retryable_and_never_accepted(self):
+        cloud = LoaderCloud("verified")
+        cloud.running = [LOADER_TASK]
+        with self.assertRaises(ops.NatDrainError) as caught:
+            self.verify(cloud)
+        self.assertEqual(caught.exception.status, "DRAIN_RETRY")
+        cloud.running = []
+        cloud.task["lastStatus"] = "DEPROVISIONING"
+        with self.assertRaises(ops.NatDrainError):
+            self.verify(cloud)
+
+    def test_receipt_that_reports_a_running_task_holds(self):
+        document = loader_document("verified")
+        document["attempts"][0]["task"]["lastStatus"] = "RUNNING"
+        with self.assertRaises(window.WindowHeld):
+            self.verify(LoaderCloud("verified"), document)
+
+    def test_receipt_must_be_tied_to_release_sample_definition_cluster_and_neptune_resource(self):
+        for field, value in (("commit", "2" * 40), ("account", "999900001111"), ("runId", "other-run"),
+                             ("sample", "other-sample"), ("taskDefinitionArn", TASK_DEFINITION[:-1] + "4"),
+                             ("clusterArn", ECS_CLUSTER + "-other"),
+                             ("neptuneClusterResourceId", "cluster-ZZZZZZZZZZZZZZZZZZZZZZZZZZ")):
+            with self.subTest(field=field), self.assertRaises(window.WindowHeld):
+                self.verify(LoaderCloud("verified"), self.mutated(**{field: value}))
+
+    def test_loader_document_must_belong_to_this_run_and_neptune_cluster(self):
+        for field, value in (("runId", "other-run"), ("clusterResourceId", "cluster-ZZZZZZZZZZZZZZZZZZZZZZZZZZ")):
+            document = loader_document("verified")
+            document["attempts"][0]["loader"][field] = value
+            with self.subTest(field=field), self.assertRaises(window.WindowHeld):
+                self.verify(LoaderCloud("verified"), document)
+
+    def test_inconsistent_receipts_hold(self):
+        def first(document):
+            return document["attempts"][0]
+
+        cases = {"verified with a failing exit": ("verified", lambda d: first(d)["task"].update(exitCode=4)),
+                 "rejected with a zero exit": ("rejected", lambda d: first(d)["task"].update(exitCode=0)),
+                 "pending with a failing exit": ("pending", lambda d: first(d)["task"].update(exitCode=1)),
+                 "verified with a failed load": ("verified", lambda d: first(d)["loader"].update(
+                     loadStatus="LOAD_FAILED")),
+                 "verified without a load id": ("verified", lambda d: first(d)["loader"].pop("loadId")),
+                 "verified with a malformed load id": ("verified", lambda d: first(d)["loader"].update(
+                     loadId="load-1")),
+                 "verified with negative counters": ("verified", lambda d: first(d)["loader"]["counters"].update(
+                     insertErrors=-1)),
+                 "unexpected loader field": ("verified", lambda d: first(d)["loader"].update(extra=True)),
+                 "task ARN of another cluster": ("verified", lambda d: first(d)["launch"].update(
+                     taskArn=LOADER_TASK.replace("runtime", "x"))),
+                 "unknown loader outcome": ("verified", lambda d: first(d)["loader"].update(outcome="skipped")),
+                 "unhashable loader outcome": ("verified", lambda d: first(d)["loader"].update(
+                     outcome=["verified"])),
+                 "ran without a loader document": ("verified", lambda d: first(d).update(loader=None)),
+                 "exit code without a start": ("verified", lambda d: first(d)["task"].update(startedAt=None)),
+                 "refused attempt that names a launch": ("refused", lambda d: first(d).update(
+                     launch={"taskArn": LOADER_TASK})),
+                 "refused attempt that names a task": ("refused", lambda d: first(d).update(
+                     task={"lastStatus": "STOPPED"})),
+                 "refused attempt that names a load": ("refused", lambda d: first(d).update(
+                     loader=LOADER_OUTPUTS["verified"][1])),
+                 "attempt with an extra field": ("verified", lambda d: first(d).update(extra=True)),
+                 "attempt that is not an object": ("verified", lambda d: d["attempts"].append("x")),
+                 "attempts that are not a list": ("verified", lambda d: d.update(attempts=first(d))),
+                 "the old top-level shape": ("verified", lambda d: d.update(launch=None))}
+        for label, (kind, edit) in cases.items():
+            document = loader_document(kind)
+            edit(document)
+            with self.subTest(label=label), self.assertRaises(window.WindowHeld):
+                self.verify(LoaderCloud(kind), document)
+
+    def test_malformed_duplicate_or_extended_evidence_holds_with_its_digest(self):
+        for text in ('{"schemaVersion":1,"schemaVersion":1}', "[]", "not json", json.dumps({
+                **loader_document("verified"), "extra": True})):
+            self.path.write_text(text)
+            with self.subTest(text=text[:20]), self.assertRaises(window.WindowHeld) as caught:
+                window.verify_loader(LoaderCloud("verified"), approval(), self.pins, now=lambda: NOW)
+            self.assertEqual(caught.exception.details["loaderEvidenceSha256"], ops.sha256(self.path))
+
+    def test_live_task_must_be_the_stopped_pinned_definition_with_the_recorded_exit(self):
+        for label, edit in {"definition": lambda t: t.update(taskDefinitionArn=TASK_DEFINITION[:-1] + "4"),
+                            "cluster": lambda t: t.update(clusterArn=ECS_CLUSTER + "-other"),
+                            "exit": lambda t: t["containers"][0].update(exitCode=1)}.items():
+            cloud = LoaderCloud("verified")
+            edit(cloud.task)
+            with self.subTest(label=label), self.assertRaises(window.WindowHeld):
+                self.verify(cloud)
+
+    def test_task_aged_out_of_ecs_history_is_accepted_only_when_nothing_is_running(self):
+        cloud = LoaderCloud("verified")
+        cloud.missing, cloud.stopped = True, []
+        self.assertEqual(self.verify(cloud)["outcome"], "succeeded")
+        cloud.running = [LOADER_TASK]
+        with self.assertRaises(ops.NatDrainError):
+            self.verify(cloud)
+
+    def test_unavailable_or_incomplete_live_state_is_not_proof(self):
+        cloud = LoaderCloud("verified")
+        cloud.unavailable = True
+        with self.assertRaises(ops.NatDrainError):
+            self.verify(cloud)
+        cloud = LoaderCloud("verified")
+        cloud.truncated = True
+        with self.assertRaises(window.WindowHeld):
+            self.verify(cloud)
+
+
+class LaunchProofTest(unittest.TestCase):
+    """With no receipt the watcher proves, after the launch deadline, that the launcher never ran."""
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.path = self.root / "loader.json"
+        self.pins = window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, self.path)
+
+    def verify(self, cloud=None, now=NOW):
+        return window.verify_loader(cloud or LoaderCloud("not-launched"), approval(), self.pins, now=lambda: now)
+
+    def test_no_receipt_before_the_launch_deadline_is_retried_and_writes_nothing(self):
+        with self.assertRaisesRegex(ops.NatDrainError, "deadline has not passed"):
+            self.verify(now=datetime(2026, 11, 24, 21, 59, tzinfo=timezone.utc))
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), [])
+
+    def test_no_intent_after_the_deadline_is_proven_by_the_watcher_which_writes_the_receipt(self):
+        summary = self.verify()
+        self.assertEqual((summary["outcome"], summary["reason"], summary["taskArn"], summary["loadStatus"]),
+                         ("not-launched", "no-launch-proven", None, "ABSENT"))
+        self.assertEqual(json.loads(self.path.read_bytes()), loader_document("not-launched"))
+        self.assertEqual(summary["evidenceSha256"], ops.sha256(self.path))
+        seal = json.loads(self.pins.seal.read_bytes())
+        self.assertEqual((seal["runId"], seal["sealedAt"]), (RUN, "2026-11-24T22:01:00Z"))
+        self.assertFalse(self.pins.intent.exists())
+        again = self.verify()
+        self.assertEqual(again, summary)
+
+    def test_launcher_intent_without_a_receipt_is_retried_never_proven_absent(self):
+        self.pins.intent.write_text("{}")
+        with self.assertRaisesRegex(ops.NatDrainError, "intent exists"):
+            self.verify()
+        self.assertFalse(self.path.exists())
+        self.assertFalse(self.pins.seal.exists())
+
+    def test_intent_written_after_the_seal_is_still_seen_and_blocks_the_proof(self):
+        original = window._create_once
+
+        def seal_then_intent(path, document):
+            created = original(path, document)
+            if path == self.pins.seal:
+                self.pins.intent.write_text("{}")
+            return created
+
+        with patch.object(window, "_create_once", side_effect=seal_then_intent):
+            with self.assertRaisesRegex(ops.NatDrainError, "intent exists"):
+                self.verify()
+        self.assertTrue(self.pins.seal.exists())
+        self.assertFalse(self.path.exists())
+
+    def test_a_launcher_receipt_that_arrives_later_wins_over_the_seal(self):
+        self.pins.seal.write_text("{}")
+        self.pins.intent.write_text("{}")
+        place_receipt(self.pins, loader_document("verified"))
+        self.assertEqual(self.verify(LoaderCloud("verified"))["outcome"], "succeeded")
+
+    def test_loader_tasks_without_an_intent_hold_instead_of_a_no_launch_receipt(self):
+        cloud = LoaderCloud("not-launched")
+        cloud.stopped = [LOADER_TASK]
+        with self.assertRaisesRegex(window.WindowHeld, "no launch intent"):
+            self.verify(cloud)
+        self.assertFalse(self.path.exists())
+        cloud = LoaderCloud("not-launched")
+        cloud.running = [LOADER_TASK]
+        with self.assertRaises(ops.NatDrainError):
+            self.verify(cloud)
+        self.assertFalse(self.path.exists())
+
+    def test_unavailable_ecs_is_retried_without_writing_a_receipt(self):
+        cloud = LoaderCloud("not-launched")
+        cloud.unavailable = True
+        with self.assertRaises(ops.NatDrainError):
+            self.verify(cloud)
+        self.assertFalse(self.path.exists())
+
+    def test_unwritable_evidence_directory_holds(self):
+        self.pins = window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, self.root / "gone" / "loader.json")
+        with self.assertRaises(window.WindowHeld):
+            self.verify()
+
+    def test_watcher_writes_one_receipt_even_when_the_launcher_wrote_first(self):
+        self.path.write_text("launcher receipt")
+        self.assertFalse(window._create_once(self.path, {"x": 1}))
+        self.assertEqual(self.path.read_text(), "launcher receipt")
+        self.assertEqual([path.name for path in self.root.iterdir()], ["loader.json"])
+
 
 def _varint(number):
     encoded = bytearray()
@@ -782,7 +1739,8 @@ class SignedWindowTest(unittest.TestCase):
         self.args = SimpleNamespace(plan=self.root / "input.tfplan", backend_config=self.root / "backend.hcl",
                                     human_gate="docs/agent-runs/phase-13/human-gate.md", run_id=RUN,
                                     watch_seconds=1800, receipt=self.root / "result.json", reconcile=False,
-                                    extra_evidence_spec=None, dashboard_hashes=self.root / "dashboards.json")
+                                    extra_evidence_spec=None, dashboard_hashes=self.root / "dashboards.json",
+                                    loader_evidence=self.root / "loader-evidence.json")
         p = PROTECTED
         self.args.plan.write_bytes(saved_plan(bucket=p.backend_bucket, key=p.backend_state_key,
                                               region="us-east-2", allowed_account_ids=[ACCOUNT]))
@@ -799,7 +1757,9 @@ class SignedWindowTest(unittest.TestCase):
                   "CAPTURE-START": "2026-11-24T21:25:00Z", "CAPTURE-END": "2026-11-24T22:20:00Z",
                   "CAPTURE-ALB": "none", "COST-ESTIMATE-USD": "0.20", "EXTRA-EVIDENCE-SHA256": "none",
                   "DASHBOARD-HASHES-SHA256": ops.sha256(self.args.dashboard_hashes),
-                  "WRITER-ARN": f"arn:aws:sts::{ACCOUNT}:assumed-role/Project/cli-session"}
+                  "WRITER-ARN": f"arn:aws:sts::{ACCOUNT}:assumed-role/Project/cli-session",
+                  "LOADER-SAMPLE": SAMPLE, "LOADER-TASK-DEFINITION-ARN": TASK_DEFINITION,
+                  "LOADER-CLUSTER-ARN": ECS_CLUSTER, "LOADER-NEPTUNE-RESOURCE-ID": NEPTUNE_ID}
         self.gate = {"APPROVED-COMMIT": COMMIT, "APPROVED-ENVIRONMENT": "course", "BUDGET-REMAINING-USD": "0.30",
                      "APPROVED-DASHBOARD-CAPTURE-SHA256": "2" * 64}
         self.gate.update({f"APPROVED-WINDOW-{name}": value for name, value in fields.items()})
@@ -819,6 +1779,23 @@ class SignedWindowTest(unittest.TestCase):
         self.assertEqual(request.plan_sha256, ops.sha256(self.args.plan))
         self.assertEqual(request.approval.version, VERSION)
         self.assertEqual(request.archive_prefix, "windows")
+
+    def test_signed_gate_pins_the_loader_task_cluster_sample_and_neptune_resource(self):
+        request = self.read()
+        self.assertEqual((request.loader.sample, request.loader.task_definition, request.loader.cluster_arn,
+                          request.loader.neptune_cluster_id), (SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID))
+        self.assertEqual(request.loader.evidence, self.args.loader_evidence.resolve())
+
+    def test_malformed_loader_pins_are_refused(self):
+        for name, value in (("SAMPLE", "bad sample"), ("TASK-DEFINITION-ARN", TASK_DEFINITION.replace(ACCOUNT, "1")),
+                            ("CLUSTER-ARN", ECS_CLUSTER.replace("runtime", "other")),
+                            ("NEPTUNE-RESOURCE-ID", "cluster-lower")):
+            with self.subTest(name=name):
+                gate = dict(self.gate)
+                self.gate[f"APPROVED-WINDOW-LOADER-{name}"] = value
+                with self.assertRaisesRegex(ops.OperationError, "loader"):
+                    self.read()
+                self.gate = gate
 
     def test_changed_plan_even_with_unchanged_sidecar_is_refused(self):
         original = self.args.plan.read_bytes()
