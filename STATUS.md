@@ -116,64 +116,236 @@ the next brief.
 - Do not wait for the human except for AWS spend or a constitutional change.
 - Commit each reviewed task as soon as its check passes.
 
-### Current serial checkpoint
+### Track 1 harness switch, November 29
 
-Continue in Codex on `track-1`.
-Read the latest C14 decisions above, check the worktree and preserve existing drafts.
+Continue in Claude Code, Opus high, in serial mode on `track-1`.
+This handoff supersedes the earlier Codex restart and November 25 deadline.
+The deadline is Monday, November 30, 2026, 23:00 CST (December 1, 05:00 UTC).
+If the paid release cannot be made ready, prioritize the verified offline submission.
 
-- Phase 11a to 11c are committed with local evidence.
-  The rebuilt package returned and retrieved a verified evidence ID.
-  The Neptune test refused an extra CSV, and the Spark replay produced the graph.
-  The shared check finished at 17:05:42 CST with 1,471 passes and three ignored.
-  [Phase 11 checkpoint][p11-c14-checkpoint].
-- Phase 11d is parked under P11-B3.
-  The manual cleanup draft remains uncommitted after 34 author tests.
-  Independent re-review is blocked, and Phase 11 has no gate acceptance.
-- The reviewed Phase 12 runtime permissions and admission guard are at `8094100`.
-  The new provider validation is parked after a tool denial.
-  The saved live plan and human acceptance remain open. [Phase 12 scope][p12-c14].
-- The clean detached checkout at `~/dev/ScholarChain-release` passed check, package,
-  loopback smoke and archive verification at `d0fb346`.
-  The check recorded 141 operations passes and 1,471 Scala passes.
-  That full rehearsal predates the new Phase 12 source.
-  The same checkout later passed 155 operations tests at `87eb099` without running
-  provider validation. [Phase 13 proof][p13-c14].
-- Continue the Phase 13 offline work and Phase 14 handoff.
-  Park the uncommitted automatic retirement draft pending its next repair and review.
-  A wrong SSM version makes the watcher exit before it can resume after recovery.
-  No live release or retirement has been rehearsed. [Review finding][p13-c14].
-- Seven offline experiment plans are committed at `87eb099` without observations.
-  The reviewed Stage A dispatcher is at `b192ac1`.
-  Its clean local operations run passed 174 tests with three skipped. [Proof][p13-c14].
-- The Phase 14 known-answer test is committed at `3636b43`.
-  The packaged roles retrieved all eight citations from the local sample export.
-  The Neptune loader facade at `bc1dec4` verified the four CSVs with local stand-ins.
-  The private loader command at `e9ed015` passed local package tests with 334 rows.
-  The private task binding at `93d65e3` passed provider-free Terraform fixtures.
-  The runner's shared check at 19:04:21 CST had 1,486 passes and three ignored.
-  The clean `bc1dec4` package, loopback smoke and archive remain the local fallback.
-  The paid sample needs a signed private launcher, a tested drain and retirement
-  path, and provider and account setup checks. [Handoff][p14-c14].
+Merge `d577ac3` integrated the reviewed offline release `8ccfa6e`.
+The human confirmed the later Phase 5 gate commit `43d05c0` was pushed.
+The clean `main` checkout and local `origin/main` both show `43d05c0`.
+The **UNREVIEWED** Track 1 preservation checkpoint is
+`1f873c0bbdca88c1ac1265a95c6ac8de67fcbe86` and stays off `main`.
+It preserves 15 **UNREVIEWED** code/test paths, 31 inbox records, the Phase 5 hold
+packet and the human cleanup diff.
+Byte comparison, secret scan and script-only whitespace checks passed.
+Full checkpoint whitespace flagged preserved patch context and Markdown breaks.
+Behavior remains unreviewed.
+The generated `scripts/tests/__pycache__/` remains outside the checkpoint.
+Only the next harness starts implementation or the approved AWS reads.
+Preserve the checkpoint drafts, original inbox reports and ignored evidence.
 
-Review and run `scripts/locked-check.sh check` before committing each passing task.
+#### Work orders in order
 
-If the release is unready at 22:00 CST November 24, write one brief with the blocker,
-time left and options for protecting marks, then continue offline.
-Put pending human decisions in the same Obsidian brief.
-The submission deadline is 23:00 CST November 25.
-Prioritize the integrated demo before the Hadoop diagnostic, evaluation and elasticity.
-The $0.01 AWS plan and the $6 Hadoop proposal are parked.
-No live AWS action is authorized.
+1. **Phase 13 R4, infra-engineer, then fresh code-reviewer.** Start the one bounded
+   watcher-retry repair explicitly approved for Claude Code, then re-review it.
+   R3 exits on signed SSM version `:4` versus observed `:8`, or failed lookup,
+   before recovery inside the deadline because those errors bypass its retry lane.
+   Keep a bounded retry, reject a still-invalid pointer and reverify the drain.
+   Prove success, failure and no-launch with provider-free fixtures.
+   Verify archive readback before deletion and exact post-retirement inventory.
+   Draft files are `scripts/teardown-window.sh`, `scripts/plan.sh`,
+   `scripts/deploy.sh`, `scripts/lib/phase12_ops.py`,
+   `scripts/lib/window_teardown.py`, `scripts/lib/retirement_core.py`,
+   `scripts/lib/retirement_io.py`, `scripts/lib/dashboard_capture.py`,
+   `scripts/tests/test_window_teardown.py` and `scripts/tests/test_dashboard_capture.py`.
+   Independently re-review the repair and keep the Phase 13 gate open until ready.
+   If R4 cannot close the finding, park the paid release and brief the human.
+   A separate release prerequisite is the signed private loader reconciliation.
+   Require proof that the exact ECS task stopped or never started and its native
+   Neptune load is terminal or verified absent before automatic retirement apply.
+   Hold deletion when either state is running or unknown and preserve the evidence.
+   Both recovery and loader reconciliation must pass before a paid release.
+   [R3 evidence and clean rehearsal][p13-c14].
+2. **Phase 11d, infra-engineer and fresh code-reviewer.** Use the human-supplied
+   [cleanup diff][p11-cleanup-review] as review input.
+   The previous independent review was blocked by the guard after 34 author tests.
+   Drafts cover `scripts/cleanup.sh`, `scripts/lib/course_cleanup.py`,
+   `scripts/lib/course_cleanup_cli.py`, `scripts/tests/test_course_cleanup.py` and
+   `scripts/tests/test_course_cleanup_cli.py`.
+   Verify protection for the grading archive, its KMS key and the state backend,
+   the reviewed delete list and before and after inventories.
+   Cleanup is disabled and human-only.
+   Never execute it in an agent session.
+   The Phase 11 gate remains open after reviewed local proofs for 11a to 11c.
+   [Phase 11 evidence][p11-c14-checkpoint].
+3. **Phase 12, infra-engineer and code-reviewer.** Check the exact revised source
+   under `infra/terraform/environments/course/` through an authorized provider
+   validation path, and report any denial verbatim.
+   Relevant reviewed commits are runtime/admission `8094100`, private task
+   binding `93d65e3` and fixture-only repair `aa55c88`.
+   Review changed infrastructure and the eventual exact saved plan separately.
+   The changed scope still needs human gate acceptance.
+   [Phase 12 evidence and prior denial][p12-c14].
+4. **Phase 14, Claude Code preflight, then infra-engineer and deploy-engineer.**
+   Use only `scholarchain-readonly` in `us-east-2` for the authorized listed reads.
+   Run identity first and record the account the profile resolves to.
+   The human supplied no expected account ID.
+   Compare against a known course account ID if available and stop on a mismatch.
+   The other approved reads are EC2 and EMR quotas, Neptune orderability, S3
+   Vectors availability and Titan Embed v2 and Nova Lite Bedrock model access.
+   Use the [exact preflight commands][p14-preflight], without changing any settings.
+   The state bucket, API configuration secret, ACM certificate, HTTPS hostname
+   and allowed operator IPv4 CIDR do not exist.
+   The previous assumption of an existing state bucket was wrong.
+   Draft the encrypted, versioned private Ohio state bucket and lock setup,
+   backend config, owner label and expiry offline.
+   Account separately for API configuration, certificate, DNS and narrow ingress.
+   Provisioning, writes and spend all require fresh approval.
+   The signed private launcher and retirement reconciliation remain open after
+   the reviewed service command `e9ed015` and Terraform task binding `93d65e3`.
+   Inputs include `neptune_loader.tf`, `scripts/lib/phase12_ops.py` and the
+   service's `NeptuneLoadCommand.scala` and `NeptuneLoadConfig.scala`.
+   After separate approval, verify sample binding and CSV freeze before signing a
+   fresh retirement plan, then sign the private launch separately.
+   Use the 12,587-byte DBLP sample, deployed collaboration query and evidence GET.
+   Keep Hadoop-only as an optional diagnostic.
+   [Setup, signed order, and smoke expectations][p14-c14].
+5. **Phase 15, implementation owners and experiment-engineer.**
+   Close these four blockers offline before proposing the integrated run or A-F.
+   - Dataset-engineer, hadoop-engineer and infra-engineer own the larger input.
+     The J09 Hadoop launcher pins the 12,587-byte sample and exact hash.
+     Use `datasets/dataset-manifest.yaml`, `scripts/lib/bounded_hadoop_publication.py`
+     and course `emr.tf` and `workflow.tf` to prove a bounded cloud-side producer
+     stages at least 100,000 DBLP works with pinned enrichment and checksums.
+   - Spark-engineer and infra-engineer own the handoff above the current Spark
+     staging caps of 64 MiB and 256 objects.
+     Prove the larger J09 handoff fits reviewed object/byte limits in `workflow.tf`,
+     `scripts/lib/phase12_ops.py` and the Spark export contracts.
+   - Infra-engineer owns EMR scaling and run limits.
+     Enriched EMR has a fixed primary and core, no burst scaling, a 57-minute
+     workflow limit and a 10-minute Spark step limit.
+     Prove bounded capacity, timeout and scale-in/out settings in `workflow.tf`
+     before running the baseline and burst manifests.
+   - Infra-engineer owns ECS scaling with service-engineer for runtime evidence.
+     ECS allows zero or one task per service and has no load-driven scaling.
+     Prove bounded policies and metrics in course `runtime.tf`,
+     `runtime_variables.tf` and `observability.tf` before backlog and load runs.
+   The embedding queue producer, bounded runtime reader (32 MiB and 100,000 rows),
+   signed loader launch and native retirement reconciliation still need proof.
+   Use `experiments/phase15-course/` for the seven reviewed drafts at `87eb099`.
+   Stage A dispatcher `b192ac1` has local proof and no deployed trace.
+   Preserve raw observations, failures and reproducible plots when runs are approved.
+   [Size and scaling gates][p15-size-gates].
+
+#### Verified offline release and submission fallback
+
+Phases 11a to 11c proved packaged evidence readback, extra Neptune CSV refusal
+and a local Hadoop-to-Spark graph replay for the EMR Spark 8.2.0 launcher.
+The Spark library pin from 3.5.9 to 4.1.3 (`9b0c00a`) remains approved.
+`~/dev/ScholarChain-release` is clean and detached at `aa55c88` after the human moved it.
+That exact source passed 1,486 Scala tests with three ignored and 181 operations
+tests with three skipped, plus package, loopback smoke, the real DBLP eight-citation
+test and the private loader's 334-row replay with local stand-ins.
+The verified local `offline-final-rehearsal` archive manifest SHA-256 is
+`4d4911819e9670bb08d647c3d07c8b6dca8924c38071f7fe1af0b01748ba9fee`.
+The retained full backend-free provider validation applies only to `d0fb346`.
+No newer provider check outcome has been observed. [Commands and receipts][p13-c14].
+
+For the pinned offline recording, use the exact `bc1dec4` package, checkout and
+archive in the [demo run sheet][p17-demo], even though the release checkout now
+points to `aa55c88`.
+The [report draft][p17-report] and [30-question benchmark][p16-questions] are ready
+for local submission work.
+Leave managed results unfilled until observed.
+Keep only samples on the Mac and acquire bounded corpora in cloud after approval.
+
+#### Ohio budget assumptions from Phase 14
+
+These are November 24 public-price forecasts in USD before prior spend and tax.
+Assume standard Ohio rates, no credits and room for three free dashboards.
+Use one verified `m6g.xlarge` On-Demand primary and core if orderable for EMR 8.2.0.
+The pair is $0.386/h plus $0.021/h EBS.
+The current launcher uses `m5.xlarge`.
+Only up to two extra task nodes may use Spot, priced at On-Demand in the estimate.
+Run Hadoop and Spark sequentially for vCPU headroom.
+Allow $0.050/h for NAT and its IPv4 plus traffic, $0.0405/h for one ALB with one
+LCU and two IPv4s, and $0.0395/h for four small ARM Fargate tasks.
+Allow $0.1608 to $0.3216/h for one Neptune serverless writer plus storage and I/O.
+Check the cheaper `db.t4g.medium` smoke option for orderability before using it.
+Price embedding, synthesis, vector storage, queries, logs and retained state as in
+the [detailed pricing assumptions][p14-prices].
+
+| Work | Input and time limit | Estimate |
+| --- | --- | ---: |
+| Phase 14 smoke | 12,587 B sample, <=2h services, <=45m EMR | $1.23 |
+| Integrated run | >=100k DBLP + pinned enrichment, 4h EMR, 5h NAT | $3.69 |
+| A. Baseline | Same 100k, 3h minimum EMR capacity | $1.50 |
+| B. Burst | Start at 250k, target >=1M edges, 5h EMR, 4 Spot node-hours | $3.34 |
+| C. Backlog | Controlled 1k-chunk split of the 10k corpus, <=1h | $0.45 |
+| D. Load | 1/10/50/100 clients, <=600 requests, <=45m | $0.75 |
+| E. Retrieval | 30 questions x 3 modes, <=90 queries, <=30m | $0.30 |
+| F. Recovery | One controlled failed message, <=30m | $0.30 |
+| Shared C-F | 3h Neptune, NAT, ALB, and four capped Fargate tasks | $1.36 |
+| Retained | First-month storage, keys, secrets, DNS, and logs | $2.70 |
+| **Combined** | Before tax, credits, or prior course spend | **$15.62** |
+
+The cap is $25 all-in, with prior spend unverified.
+The proposed $20 planning limit reserves $4.38 within it and leaves $5 for prior
+spend or remaining work.
+The `m5.xlarge` fallback adds $1.32 and three chargeable dashboards add $9.
+Together they total $25.94 before reserve or prior spend and exceed the cap.
+The original $0.01 AWS plan and $6 Hadoop proposal stay parked.
+Reprice the smoke for private task startup and logs, and any extra release/NAT time.
+The integrated run includes 10,000 vector chunks at an assumed 2.25 seconds each,
+or about 6.25 worker-hours and up to four elapsed hours with two workers.
+The five-hour integrated NAT forecast assumes measured overlap or faster ingestion.
+Budget roughly three more NAT hours if both stages use their full window in sequence.
+Reuse A only with the same inputs and measurements, to save $1.50.
+Price retained snapshots and ALB hours until separately approved removal.
+Keep at most three dashboards with at most 50 metrics each throughout the final run.
+Create them once at deploy for service health, pipeline and elasticity.
+Archive each JSON plus screenshot before removal.
+
+#### Verify and resume
+
+Keep C21 briefs, C22 independent reviews and C23 queued checks in force.
+Use the [standing decisions][t1-switch-decisions].
+Record human-only gates and pending choices in one Obsidian brief and continue
+offline work that has no dependency on them.
+Commit each reviewed passing task on `track-1` and preserve unrelated drafts.
+Run the following read-only checks first in the worktree.
 
 ```sh
-cd /Users/talha/dev/ScholarChain-t1
-codex 'Read Track 1 STATUS.md and resume the offline release reviews and rehearsal.'
+git status --short
+git log -5 --oneline
+git rev-parse HEAD main origin/main
+git worktree list
+bash .agents/render.sh --check
+```
+
+For R4, use the provider-free operations suite and a queued shared check after changes.
+The pinned Terraform path below is local to this machine.
+
+```sh
+export SC_TERRAFORM=/Users/talha/dev/ScholarChain-t2/target/phase-12-tools/terraform
+SC_RUN_SPARK_REPLAY=0 python3 -B -m unittest discover -s scripts/tests
+bash scripts/locked-check.sh check
+```
+
+Start the incoming harness with this command.
+
+```sh
+cd ~/dev/ScholarChain-t1
+claude 'Read the Track 1 harness switch in STATUS.md and continue.'
 ```
 
 [p11-c14-checkpoint]: docs/agent-runs/phase-11/phase-report-c14-offline.md
 [p12-c14]: docs/agent-runs/phase-12/runtime-retirement-c14-checkpoint.md
 [p13-c14]: docs/agent-runs/phase-13/offline-release-rehearsal.md
 [p14-c14]: docs/agent-runs/phase-14/offline-handoff.md
+[p11-cleanup-review]: docs/agent-runs/phase-11/human-cleanup-diff.txt
+[p14-preflight]:
+ docs/agent-runs/phase-14/offline-handoff.md#read-only-preflight-after-confirmation
+[p14-prices]: docs/agent-runs/phase-14/offline-handoff.md#ohio-cost-estimates
+[p15-size-gates]:
+ docs/agent-runs/phase-14/offline-handoff.md#evidence-and-size-gates-before-phase-15
+[p16-questions]: modules/rag/evaluation/collaboration-v1.json
+[p17-demo]: reports/demo-run-sheet.md
+[p17-report]: reports/final-report.md
+[t1-switch-decisions]: docs/agent-runs/human-decisions-2026-11-23.md
 
 ### Superseded fresh-session handoff
 
