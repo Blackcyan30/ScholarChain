@@ -1,0 +1,70 @@
+{
+    "Steps": [
+        {
+            "Id": "s-0793448CBT537NLY9JY",
+            "Name": "Approved bounded Spark analytics",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "spark-submit",
+                    "--master",
+                    "yarn",
+                    "--deploy-mode",
+                    "cluster",
+                    "--class",
+                    "scholarchain.spark.SparkExportMain",
+                    "--conf",
+                    "spark.dynamicAllocation.enabled=false",
+                    "--num-executors",
+                    "2",
+                    "--executor-cores",
+                    "1",
+                    "--executor-memory",
+                    "2g",
+                    "s3://scholarchain-course-762197749394-us-east-2-artifact/releases/6cc9fcffc7877470bdcf3d5173767db91bdbf3c7/jobs/sparkAnalytics-0.1.0-SNAPSHOT.jar",
+                    "--j09",
+                    "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/j09/",
+                    "--j09-manifest-sha256",
+                    "045f7e97a7e5e12c70ce0819890ea73c0ad692cba8583d8bbe0035be700cd8b5",
+                    "--input-inventory",
+                    "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/j09/_input-inventory.json",
+                    "--input-inventory-sha256",
+                    "56e3168e841f6155d30beb4f1a80711b17aa6a0059b40d4eae744238e6742e59",
+                    "--bucket",
+                    "scholarchain-course-762197749394-us-east-2-graph",
+                    "--start-year",
+                    "1989",
+                    "--end-year",
+                    "2026",
+                    "--partitions",
+                    "16",
+                    "--code-version",
+                    "6cc9fcffc7877470bdcf3d5173767db91bdbf3c7",
+                    "--max-input-bytes",
+                    "2147483648",
+                    "--max-input-objects",
+                    "8192",
+                    "--max-vector-documents",
+                    "10500",
+                    "--output-root",
+                    "hdfs:///tmp/scholarchain/spark/p15-spark-100k-1",
+                    "--publish-root",
+                    "s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-1/spark/"
+                ]
+            },
+            "ActionOnFailure": "CONTINUE",
+            "Status": {
+                "State": "CANCELLED",
+                "StateChangeReason": {
+                    "Message": "Job terminated"
+                },
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-30T07:20:48.173000-06:00",
+                    "StartDateTime": "2026-11-30T07:20:48.615000-06:00"
+                }
+            }
+        }
+    ]
+}

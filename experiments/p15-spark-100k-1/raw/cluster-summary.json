@@ -1,0 +1,175 @@
+{
+    "Cluster": {
+        "Id": "j-012568932YV76HLTLDLT",
+        "Name": "scholarchain-course-bounded-pipeline-p15-spark-100k-1",
+        "Status": {
+            "State": "TERMINATED",
+            "StateChangeReason": {
+                "Code": "USER_REQUEST",
+                "Message": "Terminated by user request"
+            },
+            "Timeline": {
+                "CreationDateTime": "2026-11-30T07:16:29.041000-06:00",
+                "ReadyDateTime": "2026-11-30T07:20:44.833000-06:00",
+                "EndDateTime": "2026-11-30T08:32:17.117000-06:00"
+            }
+        },
+        "Ec2InstanceAttributes": {
+            "Ec2SubnetId": "subnet-0ed8dc33f38d6d704",
+            "RequestedEc2SubnetIds": [
+                "subnet-0ed8dc33f38d6d704"
+            ],
+            "Ec2AvailabilityZone": "us-east-2a",
+            "RequestedEc2AvailabilityZones": [],
+            "IamInstanceProfile": "scholarchain-course-emr-ec2",
+            "EmrManagedMasterSecurityGroup": "sg-02ad86b937c5fb902",
+            "EmrManagedSlaveSecurityGroup": "sg-04f07e6e637286a0d",
+            "ServiceAccessSecurityGroup": "sg-0f7dc621c75b55af7"
+        },
+        "InstanceCollectionType": "INSTANCE_GROUP",
+        "LogUri": "s3n://scholarchain-course-762197749394-us-east-2-log/emr/",
+        "ReleaseLabel": "emr-spark-8.2.0",
+        "AutoTerminate": false,
+        "TerminationProtected": false,
+        "UnhealthyNodeReplacement": true,
+        "VisibleToAllUsers": true,
+        "Applications": [
+            {
+                "Name": "Spark",
+                "Version": "4.1.3"
+            }
+        ],
+        "Tags": [
+            {
+                "Key": "Project",
+                "Value": "ScholarChain"
+            },
+            {
+                "Key": "Owner",
+                "Value": "scholarchain-course"
+            },
+            {
+                "Key": "Expiration",
+                "Value": "2026-12-02"
+            },
+            {
+                "Key": "Environment",
+                "Value": "course"
+            },
+            {
+                "Key": "ScholarChainWorkflow",
+                "Value": "scholarchain-course-bounded-pipeline"
+            },
+            {
+                "Key": "ScholarChainRun",
+                "Value": "p15-spark-100k-1"
+            },
+            {
+                "Key": "for-use-with-amazon-emr-managed-policies",
+                "Value": "true"
+            },
+            {
+                "Key": "Course",
+                "Value": "CS441"
+            }
+        ],
+        "ServiceRole": "scholarchain-course-emr-service",
+        "NormalizedInstanceHours": 32,
+        "MasterPublicDnsName": "ip-10-72-10-36.us-east-2.compute.internal",
+        "Configurations": [],
+        "SecurityConfiguration": "scholarchain-course-bounded-v1",
+        "ScaleDownBehavior": "TERMINATE_AT_TASK_COMPLETION",
+        "KerberosAttributes": {},
+        "ClusterArn": "arn:aws:elasticmapreduce:us-east-2:762197749394:cluster/j-012568932YV76HLTLDLT",
+        "StepConcurrencyLevel": 1,
+        "PlacementGroups": [],
+        "OSReleaseLabel": "2023.12.20261109.0",
+        "BootstrapActions": [],
+        "InstanceGroups": [
+            {
+                "Id": "ig-00311333SO12HZJAZ9BE",
+                "Name": "Core",
+                "Market": "ON_DEMAND",
+                "InstanceGroupType": "CORE",
+                "InstanceType": "m6g.xlarge",
+                "RequestedInstanceCount": 1,
+                "RunningInstanceCount": 0,
+                "Status": {
+                    "State": "TERMINATED",
+                    "StateChangeReason": {
+                        "Code": "CLUSTER_TERMINATED",
+                        "Message": "Job flow terminated"
+                    },
+                    "Timeline": {
+                        "CreationDateTime": "2026-11-30T07:16:29.055000-06:00",
+                        "ReadyDateTime": "2026-11-30T07:20:44.833000-06:00",
+                        "EndDateTime": "2026-11-30T08:32:17.092000-06:00"
+                    }
+                },
+                "Configurations": [],
+                "ConfigurationsVersion": 0,
+                "LastSuccessfullyAppliedConfigurations": [],
+                "LastSuccessfullyAppliedConfigurationsVersion": 0,
+                "EbsBlockDevices": [
+                    {
+                        "VolumeSpecification": {
+                            "VolumeType": "gp2",
+                            "SizeInGB": 32
+                        },
+                        "Device": "/dev/sdb"
+                    },
+                    {
+                        "VolumeSpecification": {
+                            "VolumeType": "gp2",
+                            "SizeInGB": 32
+                        },
+                        "Device": "/dev/sdc"
+                    }
+                ],
+                "ShrinkPolicy": {}
+            },
+            {
+                "Id": "ig-01903013B3Y8S2VAXWNS",
+                "Name": "Primary",
+                "Market": "ON_DEMAND",
+                "InstanceGroupType": "MASTER",
+                "InstanceType": "m6g.xlarge",
+                "RequestedInstanceCount": 1,
+                "RunningInstanceCount": 0,
+                "Status": {
+                    "State": "TERMINATED",
+                    "StateChangeReason": {
+                        "Code": "CLUSTER_TERMINATED",
+                        "Message": "Job flow terminated"
+                    },
+                    "Timeline": {
+                        "CreationDateTime": "2026-11-30T07:16:29.055000-06:00",
+                        "ReadyDateTime": "2026-11-30T07:19:26.596000-06:00",
+                        "EndDateTime": "2026-11-30T08:32:17.092000-06:00"
+                    }
+                },
+                "Configurations": [],
+                "ConfigurationsVersion": 0,
+                "LastSuccessfullyAppliedConfigurations": [],
+                "LastSuccessfullyAppliedConfigurationsVersion": 0,
+                "EbsBlockDevices": [
+                    {
+                        "VolumeSpecification": {
+                            "VolumeType": "gp2",
+                            "SizeInGB": 32
+                        },
+                        "Device": "/dev/sdb"
+                    },
+                    {
+                        "VolumeSpecification": {
+                            "VolumeType": "gp2",
+                            "SizeInGB": 32
+                        },
+                        "Device": "/dev/sdc"
+                    }
+                ],
+                "ShrinkPolicy": {}
+            }
+        ]
+    }
+}
