@@ -157,10 +157,13 @@ variable "bounded_pipeline" {
   validation {
     condition = try(var.bounded_pipeline.spark.max_vector_documents == null, true) || try(
       floor(var.bounded_pipeline.spark.max_vector_documents) == var.bounded_pipeline.spark.max_vector_documents &&
-      var.bounded_pipeline.spark.max_vector_documents >= 1 && var.bounded_pipeline.spark.max_vector_documents <= 50000,
+      var.bounded_pipeline.spark.max_vector_documents >= 1 && var.bounded_pipeline.spark.max_vector_documents <= 50000 &&
+      # A larger run must export the spec's minimum of 10,000 vectors, so a typo fails here,
+      # not in the ingestion check after the Spark spend.
+      (var.bounded_pipeline.run_size == "sample" || var.bounded_pipeline.spark.max_vector_documents >= 10000),
       false,
     )
-    error_message = "Set the Spark vector document cap to a whole number from 1 to 50000, or leave it unset."
+    error_message = "Set the Spark vector document cap to a whole number from 1 to 50000 (at least 10000 for a non-sample run), or leave it unset."
   }
 }
 
