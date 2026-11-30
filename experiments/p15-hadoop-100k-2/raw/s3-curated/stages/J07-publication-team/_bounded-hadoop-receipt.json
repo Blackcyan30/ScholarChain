@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "stage": "snapshot=dblp.2026-11-01/run_id=f602221e0b4b5347509c33dad692e4b2/J07-publication-team",
+  "artifacts": {
+    "_SUCCESS": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "_counters.json": "sha256:ea9d8a813240c4baf1f020950c523ef3f4a307882cce7a432ccb35f9f46e994c",
+    "_run-manifest.json": "sha256:a6cd7f5d6fc40f0de7ab9523192a294963029811f526259d48ee8c3e8f602830",
+    "authorship/": "directory",
+    "authorship/part-r-00000.gz": "sha256:eec1aeda4a13ab2273e75cf0c94750c7443015535a7bb2041eb30d8b720766ae",
+    "teams/": "directory",
+    "teams/part-r-00000.gz": "sha256:e26a213d8986b529deac7fe3950477486a6fbb4f2ffa069972daf0f89e6b6365"
+  }
+}

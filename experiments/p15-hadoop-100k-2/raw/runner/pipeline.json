@@ -1,0 +1,76 @@
+{
+  "account": "762197749394",
+  "approval": {
+    "approvedLimitUsd": "1.05",
+    "deploymentReceiptSha256": "657733cb1fefeaa93fad4dcaf93ee37150ce2db4c0e0b33e365ba5e222438a3f",
+    "estimatedCostUsd": "1.05",
+    "gate": "docs/agent-runs/phase-14/human-gate.md",
+    "planSha256": "9fa24fa2fe64dca047ac5600954cb352033506e7f2ceeda17fee48034d294267",
+    "profile": "scholarchain-project"
+  },
+  "awsStatus": "SUCCEEDED",
+  "clusterReconciliation": {
+    "clusterName": "scholarchain-course-bounded-pipeline-p15-hadoop-100k-2",
+    "releaseLabel": "emr-7.14.0",
+    "workflowTag": "scholarchain-course-bounded-pipeline"
+  },
+  "clusterTermination": {
+    "clusterId": "j-0476320106TQFZCU2QHB",
+    "endedAt": "2026-11-30T09:13:05.834000+00:00",
+    "releaseLabel": "emr-7.14.0",
+    "state": "TERMINATED"
+  },
+  "commit": "afba930bf5d95a2edd28abf36cba074101afaa18",
+  "definitionSha256": "dbfd22a6e5b9925426a5aa77dfb79ec07ea828d2379aee1c93b8800f2f0b71cf",
+  "environment": "course",
+  "executionArn": "arn:aws:states:us-east-2:762197749394:execution:scholarchain-course-bounded-pipeline:p15-hadoop-100k-2",
+  "hadoopReadback": {
+    "acceptedRecords": 1404602,
+    "codeVersion": "afba930bf5d95a2edd28abf36cba074101afaa18",
+    "datasetSnapshot": "2026-11-01",
+    "evidencePrefix": "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/",
+    "hadoopAcceptedRecords": 101999,
+    "hadoopInputRecords": 132631,
+    "inputInventoryS3Uri": "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/j09/_input-inventory.json",
+    "inputInventorySha256": "56e3168e841f6155d30beb4f1a80711b17aa6a0059b40d4eae744238e6742e59",
+    "j09ManifestSha256": "045f7e97a7e5e12c70ce0819890ea73c0ad692cba8583d8bbe0035be700cd8b5",
+    "j09S3Uri": "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/j09/",
+    "manifestS3Uri": "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/j09/_run-manifest.json",
+    "mode": "hadoop-j09",
+    "pairRecords": 609304,
+    "publicationIndexS3Uri": "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/_publication-index.json",
+    "publicationIndexSha256": "be4509d2d10a97aa4e15b9e5e20850dd3ad4a4339b4fe01fa6dc31e483259446",
+    "publicationSealS3Uri": "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/_PUBLICATION_SUCCESS",
+    "rejectedRecords": 0,
+    "runId": "p15-hadoop-100k-2",
+    "schemaVersion": 1,
+    "sourceSha256": "5696daa8b0a29fb687ec9f9ee8d7f293ffdaed6c7d7cb27d854c133bb2e1b34b",
+    "stageRunIds": [
+      "run:b3cc51f6c0b05e0e69608b280c9639a2",
+      "run:f602221e0b4b5347509c33dad692e4b2",
+      "run:a96b7f5a3e24b27718a327d53c6e63c2",
+      "run:b41fee12ef9a14b472ec1bdcabcf7ba9"
+    ]
+  },
+  "missingPointers": [],
+  "output": {
+    "clusterId": "j-0476320106TQFZCU2QHB",
+    "codeVersion": "afba930bf5d95a2edd28abf36cba074101afaa18",
+    "datasetSnapshot": "2026-11-01",
+    "evidencePrefix": "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/",
+    "logUri": "s3://scholarchain-course-762197749394-us-east-2-log/emr/j-0476320106TQFZCU2QHB/",
+    "manifestS3Uri": "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/j09/_run-manifest.json",
+    "mode": "hadoop-j09",
+    "publicationSealS3Uri": "s3://scholarchain-course-762197749394-us-east-2-curated/pipeline-work/p15-hadoop-100k-2/hadoop/_PUBLICATION_SUCCESS",
+    "releaseLabel": "emr-7.14.0",
+    "runId": "p15-hadoop-100k-2"
+  },
+  "region": "us-east-2",
+  "runId": "p15-hadoop-100k-2",
+  "startedAt": "2026-11-30T02:57:29.111000-06:00",
+  "stateMachineArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline",
+  "stateMachineVersionArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline:5",
+  "status": "SUCCEEDED",
+  "stoppedAt": "2026-11-30T03:13:41.889000-06:00",
+  "traceHeader": "Root=1-6b0d3a6f-1a2983bf50583c4b0fde69e9;Parent=421f51cce4fd52b1;Sampled=0"
+}

@@ -1,0 +1,49 @@
+{
+  "account": "762197749394",
+  "approvalGitCommit": "6b592f74c0ffef0221e148a98bf98f4fd418a163",
+  "approvedRun": {
+    "approvedLimitUsd": "1.05",
+    "deploymentReceiptSha256": "657733cb1fefeaa93fad4dcaf93ee37150ce2db4c0e0b33e365ba5e222438a3f",
+    "estimatedCostUsd": "1.05",
+    "planSha256": "9fa24fa2fe64dca047ac5600954cb352033506e7f2ceeda17fee48034d294267"
+  },
+  "attemptStartedAt": "2026-11-30T08:57:19.607363Z",
+  "attemptTraceHeader": "Root=1-6b0d3a6f-1a2983bf50583c4b0fde69e9;Parent=421f51cce4fd52b1;Sampled=0",
+  "commit": "afba930bf5d95a2edd28abf36cba074101afaa18",
+  "dataset": {
+    "inputSha256": "5696daa8b0a29fb687ec9f9ee8d7f293ffdaed6c7d7cb27d854c133bb2e1b34b",
+    "snapshot": "2026-11-01"
+  },
+  "deploymentReceiptSha256": "657733cb1fefeaa93fad4dcaf93ee37150ce2db4c0e0b33e365ba5e222438a3f",
+  "environment": "course",
+  "experimentId": "integrated",
+  "limits": {
+    "clusterIdleSeconds": 300,
+    "coreOnDemand": 1,
+    "instanceType": "m6g.xlarge",
+    "maxCostUsd": "1.05",
+    "pollSeconds": 7680,
+    "primaryOnDemand": 1,
+    "spotTasks": 0,
+    "workflowSeconds": 7200
+  },
+  "manifestSha256": "e97022ce5b03823077e2eafe35dc10f7943558c8a01cfc36f79720974b6a856b",
+  "metricLocations": {
+    "workflow": {
+      "dimensions": {
+        "StateMachineArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline"
+      },
+      "namespace": "AWS/States"
+    }
+  },
+  "mode": "hadoop-j09",
+  "planSha256": "9fa24fa2fe64dca047ac5600954cb352033506e7f2ceeda17fee48034d294267",
+  "profile": "scholarchain-project",
+  "region": "us-east-2",
+  "runGate": "docs/agent-runs/phase-14/human-gate.md",
+  "runId": "p15-hadoop-100k-2",
+  "schemaVersion": 1,
+  "stateMachineArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline",
+  "stateMachineVersionArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline:5",
+  "status": "STARTED"
+}

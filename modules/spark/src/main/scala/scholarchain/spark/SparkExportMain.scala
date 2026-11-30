@@ -49,7 +49,8 @@ object SparkExportMain:
       inputInventory: Option[String] = None,
       inputInventorySha256: Option[String] = None,
       maxInputBytes: Long = CloudInputStaging.Limits.CeilingBytes,
-      maxInputObjects: Int = CloudInputStaging.Limits.CeilingObjects
+      maxInputObjects: Int = CloudInputStaging.Limits.CeilingObjects,
+      maxVectorDocuments: Option[Int] = None
   ):
     private[spark] val inputLimits = CloudInputStaging.Limits(maxInputBytes, maxInputObjects)
     require(
@@ -115,6 +116,7 @@ object SparkExportMain:
         coreMaxRounds >= 1 && coreMaxRounds <= MaximumRounds,
       s"component and k-core round limits must be 1-$MaximumRounds"
     )
+    require(maxVectorDocuments.forall(_ >= 1), "vector document cap must be at least 1")
 
   final case class Result(
       outputPath: String,
@@ -167,7 +169,8 @@ object SparkExportMain:
       "--input-inventory",
       "--input-inventory-sha256",
       "--max-input-bytes",
-      "--max-input-objects"
+      "--max-input-objects",
+      "--max-vector-documents"
     )
     require(args.length % 2 == 0, "expected --option value pairs")
     val pairs = args.grouped(2).map(pair => pair(0) -> pair(1)).toVector
@@ -218,7 +221,8 @@ object SparkExportMain:
       maxInputBytes = number(options, "--max-input-bytes", "bytes")(_.toLongOption)
         .getOrElse(CloudInputStaging.Limits.CeilingBytes),
       maxInputObjects = number(options, "--max-input-objects", "objects")(_.toIntOption)
-        .getOrElse(CloudInputStaging.Limits.CeilingObjects)
+        .getOrElse(CloudInputStaging.Limits.CeilingObjects),
+      maxVectorDocuments = number(options, "--max-vector-documents", "documents")(_.toIntOption)
     )
     (spec, options)
 
@@ -398,6 +402,11 @@ object SparkExportMain:
         hash
       )
       try
+        val vectors = spec.maxVectorDocuments.map(
+          VectorSelection.select(evidence.documents, _, spec.partitions)
+        )
+        // A cap narrows every semantic output together: vector lines, texts and Parquet rows.
+        val exported = vectors.fold(evidence)(v => evidence.copy(documents = v.documents))
         def write(
             comparisons: Option[org.apache.spark.rdd.RDD[TemporalComparison]]
         ): Vector[String] =
@@ -407,7 +416,7 @@ object SparkExportMain:
             baseline.graph,
             baseline.temporal,
             records,
-            evidence,
+            exported,
             baseline.analytics,
             selected,
             comparisons
@@ -438,7 +447,7 @@ object SparkExportMain:
           baseline.temporal,
           records,
           baseline.analytics.states.values.map(_.metrics),
-          evidence,
+          exported,
           tables,
           spec.partitions,
           records.nodes.count() + records.edges.count()
@@ -479,6 +488,15 @@ object SparkExportMain:
           parquetCounts("path-queries") == selected.queries.size.toLong,
           "path query count disagrees"
         )
+        val semanticDocuments = parquetCounts("semantic-documents")
+        val vectorLines = loads.iterator
+          .filter(_.destination == "S3_VECTORS")
+          .map(_.recordCount)
+          .sum
+        require(
+          vectorLines == semanticDocuments && vectors.forall(_.kept == semanticDocuments),
+          "vector job count disagrees with the semantic documents or the vector cap"
+        )
         ParquetTables.writeManifests(spark, root, loads)
         val counts = parquetCounts ++ Map(
           "hadoop-authorship" -> baseline.graph.hadoopAuthorshipCount,
@@ -493,7 +511,7 @@ object SparkExportMain:
           "integrity-violations" -> 0L,
           "runtime-metrics" -> runtimeMetricCount,
           "load-manifests" -> loads.size.toLong
-        )
+        ) ++ vectors.fold(Map.empty[String, Long])(_.counters)
         (loads, counts)
       finally
         evidence.unpersist()
@@ -596,7 +614,8 @@ object SparkExportMain:
           "maxInputBytes" -> spec.maxInputBytes.toString,
           "maxInputObjects" -> spec.maxInputObjects.toString
         )
-      ) ++ runtimeVersions
+      ) ++ spec.maxVectorDocuments.toVector.flatMap(VectorSelection.parameters) ++
+      runtimeVersions
     val digest = IdHash.textHash(
       ujson.write(ujson.Obj.from(params.toVector.sorted.map((k, v) => k -> ujson.Str(v))))
     )

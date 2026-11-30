@@ -1,0 +1,16 @@
+{
+  "ACCEPTED_RECORDS": 90105,
+  "EMITTED_PAIRS": 609304,
+  "FIELD_DROPS": 0,
+  "INPUT_RECORDS": 90105,
+  "REJECTED_RECORDS": 0,
+  "REJECTS_WRITTEN": 0,
+  "ScholarChain.TeamSizes.le_0001": 18964,
+  "ScholarChain.TeamSizes.le_0002": 18981,
+  "ScholarChain.TeamSizes.le_0004": 31365,
+  "ScholarChain.TeamSizes.le_0008": 18095,
+  "ScholarChain.TeamSizes.le_0016": 2484,
+  "ScholarChain.TeamSizes.le_0032": 197,
+  "ScholarChain.TeamSizes.le_0064": 19,
+  "TEAMS_WITHOUT_PAIRS": 18964
+}

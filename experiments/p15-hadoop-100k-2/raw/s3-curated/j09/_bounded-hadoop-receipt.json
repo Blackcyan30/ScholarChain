@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "stage": "snapshot=dblp.2026-11-01/run_id=b41fee12ef9a14b472ec1bdcabcf7ba9/J09-graph-candidate-export",
+  "artifacts": {
+    "_SUCCESS": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "_counters.json": "sha256:bd327af6bd20bd59df2441eb98d236eab38a8893d3fd0f94d2dd730e35860e99",
+    "_run-manifest.json": "sha256:045f7e97a7e5e12c70ce0819890ea73c0ad692cba8583d8bbe0035be700cd8b5",
+    "affiliations/": "directory",
+    "authorship/": "directory",
+    "authorship/part-r-00000.gz": "sha256:0d0436379ce2c38e0ba4a7c51c46c01d603ac872c749626d55616e2dde9eefbb",
+    "decisions/": "directory",
+    "institutions/": "directory",
+    "mentions/": "directory",
+    "mentions/part-r-00000.gz": "sha256:e7ed99014b33d171099615aa42f954c2f913b189150408f5822743778bae4d65",
+    "metadata/": "directory",
+    "pairs/": "directory",
+    "pairs/part-r-00000.gz": "sha256:5d76366ea314278cc1c8bd020af26ac9da72092df1535e0d86387a608e5c95ff",
+    "rejects/": "directory",
+    "teams/": "directory",
+    "teams/part-r-00000.gz": "sha256:e26a213d8986b529deac7fe3950477486a6fbb4f2ffa069972daf0f89e6b6365",
+    "topics/": "directory",
+    "works/": "directory",
+    "works/part-r-00000.gz": "sha256:864b1326df19e8a0b49712ea1eec13bd95c9545eebd634f9ffa488576b40f642"
+  }
+}

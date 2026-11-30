@@ -233,7 +233,7 @@ private[spark] object InitialEvidence extends Serializable:
       documents
     )
 
-  private def semantic(
+  private[spark] def semantic(
       kind: DocumentType,
       entityId: String,
       content: String,

@@ -94,6 +94,40 @@ over the byte bound without writing a byte; a check during the copy remains as a
 backstop for objects that grow after listing.
 The J09 manifest checksum must match both the inventory and the staged bytes.
 The staged file contents come from the same stream used for SHA-256 verification.
+
+### Vector document cap
+
+`--max-vector-documents <n>` (a whole number of at least 1, local or cloud) bounds the
+`replay/vector-jobs` lines, the S3_VECTORS embedding jobs, to exactly `min(n, total)`.
+Each line is one whole SemanticDocument with no ordinal, so one line is one chunk and
+one vector; a document is kept or dropped whole, never cut.
+Inside each type, documents order by ascending `textHash`, then `documentId`.
+The selection deals rounds across the types: round `i` takes the `i`-th document of
+every type that still has one, in the priority `RESEARCHER_PROFILE`,
+`COLLABORATION_PATH`, `COMMUNITY_SUMMARY`, `TOPIC_INSTITUTION_SUMMARY`,
+`PAPER_ABSTRACT`, and the first `n` documents of that order are kept.
+Every type is represented, a small type such as topics is kept whole, and
+researcher profiles and paths take any remainder of a round before abstracts.
+A strict type priority was rejected: at the integrated scale researcher profiles
+alone would fill the cap and leave the path, community, topic and abstract indexes
+empty, while the benchmark questions cover all of them.
+The content hash leads inside a type because a path document's ID embeds its
+run-scoped evidence ID, so the kept texts are the same at any partition count.
+The driver receives five type counts and one selection key per type the cap cuts.
+The run manifest records `maxVectorDocuments`, `vectorSelectionPolicy`
+(`vector-type-round-robin-text-hash-v1`) and `vectorSelectionPriority`, so a cap
+gives its own run ID.
+`_counters.json` records `vector-documents-total` (before the cap),
+`vector-documents-kept` and `vector-documents-kept-<type>` for each type.
+The cap narrows every semantic output together: the vector lines, the `texts/` files
+and the Parquet `semantic-documents` rows hold exactly the kept documents.
+A dropped document has no text file and no Parquet row, so no `textS3Uri` dangles,
+and native S3 publication still finds one staged text per vector line.
+Its `semantic-documents` counter is then the kept count; the total is in the counters.
+The export fails before publication when the vector lines, the Parquet rows and the
+kept count disagree.
+Without the option the export is unchanged, byte for byte outside Spark SQL Parquet
+parts, and none of these parameters or counters appear.
 Spark reads only the verified copies and retains compressed file extensions.
 The run manifest records the original decision URIs and hashes, the inventory URI
 and checksum, and the driver-observed Spark, Scala, JVM and Hadoop versions.

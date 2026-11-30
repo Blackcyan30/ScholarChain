@@ -1,0 +1,48 @@
+{
+    "Steps": [
+        {
+            "Id": "s-06131571FRYCVDULM1SX",
+            "Name": "Bounded DBLP J01 J07 J08 J09",
+            "Config": {
+                "Jar": "command-runner.jar",
+                "Properties": {},
+                "Args": [
+                    "bash",
+                    "-c",
+                    "#!/usr/bin/env bash\nset -euo pipefail\n\nif (( $# != 20 )); then\n  printf '%s\\n' '==> Expected twenty pinned Hadoop step arguments' >&2\n  exit 2\nfi\n\nartifact_bucket=$1\ncurated_bucket=$2\naccount=$3\nrevision=$4\njar=$5\njar_sha=$6\npublisher_sha=$7\nops_sha=$8\nraw_bucket=$9\nsource_key=${10}\nsource_sha=${11}\nsnapshot_label=${12}\nsource_bytes=${13}\nsource_max_bytes=${14}\nsource_works=${15}\nhandoff_max_bytes=${16}\nhandoff_max_objects=${17}\nhadoop_timeout=${18}\npublish_timeout=${19}\nrun_id=${20}\n\nif [[ ! $revision =~ ^[0-9a-f]{40}$ || ! $account =~ ^[0-9]{12}$ ||\n      ! $jar =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}[.]jar$ ||\n      ! $run_id =~ ^[a-z0-9][a-z0-9-]{0,47}$ ||\n      ! $source_sha =~ ^[0-9a-f]{64}$ ||\n      ! $source_key =~ ^[A-Za-z0-9_=./-]{1,250}[.]xml$ || $source_key == *..* ||\n      ! $source_bytes =~ ^[1-9][0-9]{0,12}$ || ! $source_max_bytes =~ ^[1-9][0-9]{0,12}$ ||\n      $source_bytes -gt 536870912 || $source_max_bytes -gt 536870912 ||\n      ! $source_works =~ ^[0-9]{1,12}$ ||\n      ! $handoff_max_bytes =~ ^[1-9][0-9]{0,12}$ || ! $handoff_max_objects =~ ^[1-9][0-9]{0,6}$ ||\n      ! $hadoop_timeout =~ ^[1-9][0-9]{1,5}$ || ! $publish_timeout =~ ^[1-9][0-9]{1,4}$ ]]; then\n  printf '%s\\n' '==> Invalid pinned Hadoop step arguments' >&2\n  exit 2\nfi\n\numask 077\nscratch=$(mktemp -d)\ntrap 'rm -rf -- \"$scratch\"' EXIT\nmkdir -p -- \"$scratch/scripts/lib\"\nresult_file=\"$scratch/driver-result.json\"\n\nexport AWS_MAX_ATTEMPTS=1 AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true AWS_PAGER=''\n\nfetch_release_file() {\n  local name=$1 digest=$2 destination=$3\n  if [[ ! $digest =~ ^[A-Za-z0-9+/]{43}=$ ]]; then\n    printf '==> Invalid SHA-256 for %s\\n' \"$name\" >&2\n    exit 2\n  fi\n  timeout --kill-after=5s 25s aws --region us-east-2 --no-cli-pager \\\n    --cli-connect-timeout 5 --cli-read-timeout 15 s3api get-object \\\n    --bucket \"$artifact_bucket\" --expected-bucket-owner \"$account\" \\\n    --key \"releases/$revision/jobs/$name\" \"$destination\" >/dev/null\n  local actual\n  actual=$(openssl dgst -sha256 -binary \"$destination\" | openssl base64 -A)\n  if [[ $actual != \"$digest\" ]]; then\n    printf '==> Release SHA-256 mismatch for %s\\n' \"$name\" >&2\n    exit 1\n  fi\n}\n\nprintf '%s\\n' '==> Fetch and verify the bounded Hadoop release'\nfetch_release_file \"$jar\" \"$jar_sha\" \"$scratch/$jar\"\nfetch_release_file bounded_hadoop_publication.py \"$publisher_sha\" \\\n  \"$scratch/scripts/lib/bounded_hadoop_publication.py\"\nfetch_release_file phase12_ops.py \"$ops_sha\" \"$scratch/scripts/lib/phase12_ops.py\"\n\nprintf '%s\\n' '==> Verify the exact staged input object, its bound and its FULL_OBJECT SHA-256'\n# S3 stores a FULL_OBJECT SHA-256 only for a single PutObject. A multipart upload (aws s3 cp -\n# or aws s3 mv) has no full-object digest, so such an input is refused here, before any EMR work.\nexpected_checksum=$(python3 -E -B -c \\\n  'import base64, sys; print(base64.b64encode(bytes.fromhex(sys.argv[1])).decode())' \"$source_sha\")\nstaged=$(timeout --kill-after=5s 25s aws --region us-east-2 --no-cli-pager \\\n  --cli-connect-timeout 5 --cli-read-timeout 15 s3api head-object \\\n  --bucket \"$raw_bucket\" --expected-bucket-owner \"$account\" --key \"$source_key\" \\\n  --checksum-mode ENABLED --query '[ContentLength,ChecksumType,ChecksumSHA256]' --output text)\nread -r staged_bytes staged_type staged_checksum <<<\"$staged\"\nif [[ ! ${staged_bytes:-} =~ ^[0-9]+$ ]] || (( staged_bytes != source_bytes || staged_bytes > source_max_bytes )); then\n  printf '==> Staged input size %s differs from the signed %s bytes or exceeds %s\\n' \\\n    \"${staged_bytes:-}\" \"$source_bytes\" \"$source_max_bytes\" >&2\n  exit 1\nfi\nif [[ ${staged_type:-} != FULL_OBJECT || ${staged_checksum:-} == None || -z ${staged_checksum:-} ]]; then\n  printf '==> Staged input has no FULL_OBJECT SHA-256 (type %s); upload it with one single PutObject and --checksum-sha256, not in parts\\n' \\\n    \"${staged_type:-none}\" >&2\n  exit 1\nfi\nif [[ $staged_checksum != \"$expected_checksum\" ]]; then\n  printf '==> Staged input SHA-256 differs from the signed %s\\n' \"$source_sha\" >&2\n  exit 1\nfi\n\nprintf '%s\\n' '==> Run J01, J07, J08 and J09'\ntimeout --kill-after=10s \"${hadoop_timeout}s\" hadoop jar \"$scratch/$jar\" \\\n  scholarchain.hadoop.graphoutput.BoundedDblpGraphPipeline \\\n  --input \"s3://$raw_bucket/$source_key\" --source-sha256 \"$source_sha\" \\\n  --output-base \"hdfs:///tmp/scholarchain/$run_id/hadoop\" \\\n  --snapshot-label \"$snapshot_label\" --code-version \"$revision\" --reducers 1 \\\n  --max-input-bytes \"$source_bytes\" --result-file \"$result_file\"\n\nprintf '%s\\n' '==> Publish and seal verified J09 bytes'\ntimeout --kill-after=10s \"${publish_timeout}s\" python3 -E -B \\\n  \"$scratch/scripts/lib/bounded_hadoop_publication.py\" \\\n  publish --bucket \"$curated_bucket\" --expected-bucket-owner \"$account\" \\\n  --run-id \"$run_id\" --snapshot-label \"$snapshot_label\" --code-version \"$revision\" \\\n  --source-sha256 \"$source_sha\" --min-accepted-works \"$source_works\" \\\n  --max-bytes \"$handoff_max_bytes\" --max-objects \"$handoff_max_objects\" \\\n  --result-file \"$result_file\"\n",
+                    "scholarchain-bounded-hadoop",
+                    "scholarchain-course-762197749394-us-east-2-artifact",
+                    "scholarchain-course-762197749394-us-east-2-curated",
+                    "762197749394",
+                    "afba930bf5d95a2edd28abf36cba074101afaa18",
+                    "hadoop-0.1.0-SNAPSHOT.jar",
+                    "5YrgjFTLuVVU//p6tO5TPVeaFj9L0n2jnr7UsPIXue4=",
+                    "iWgtmPDOM1QvOQ4wq1GSPIdKIhTb1eWLh2M77ThmB4k=",
+                    "MVQfO0MgvXqBnAo9JEGJIZIorqOV7uiOc3UC6b7Gkuc=",
+                    "scholarchain-course-762197749394-us-east-2-raw",
+                    "dblp-subset/snapshot_date=2026-11-01/integrated-100k/dblp-2026-11-01.integrated-100k.xml",
+                    "5696daa8b0a29fb687ec9f9ee8d7f293ffdaed6c7d7cb27d854c133bb2e1b34b",
+                    "2026-11-01",
+                    "71036857",
+                    "104857600",
+                    "100000",
+                    "2147483648",
+                    "8192",
+                    "3200",
+                    "600",
+                    "p15-hadoop-100k-2"
+                ]
+            },
+            "ActionOnFailure": "CONTINUE",
+            "Status": {
+                "State": "COMPLETED",
+                "FailureDetails": {},
+                "Timeline": {
+                    "CreationDateTime": "2026-11-30T03:01:33.485000-06:00",
+                    "StartDateTime": "2026-11-30T03:01:34.345000-06:00",
+                    "EndDateTime": "2026-11-30T03:09:44.586000-06:00"
+                }
+            }
+        }
+    ]
+}

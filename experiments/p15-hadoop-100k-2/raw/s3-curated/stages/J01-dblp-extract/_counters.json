@@ -1,0 +1,23 @@
+{
+  "ACCEPTED_RECORDS": 101999,
+  "DETAILS_WRITTEN": 101999,
+  "EDITORS_SKIPPED": 3359,
+  "FIELD_DROPS": 0,
+  "INPUT_RECORDS": 132631,
+  "MENTIONS_WRITTEN": 301597,
+  "MISSING_FIELD_RECORDS": 1,
+  "REJECTED_RECORDS": 30632,
+  "REJECTS_WRITTEN": 30632,
+  "REPEATED_AUTHORS": 2,
+  "ScholarChain.RecordTypes.article": 3,
+  "ScholarChain.RecordTypes.book": 4718,
+  "ScholarChain.RecordTypes.data": 30631,
+  "ScholarChain.RecordTypes.incollection": 44798,
+  "ScholarChain.RecordTypes.inproceedings": 52251,
+  "ScholarChain.RecordTypes.mastersthesis": 6,
+  "ScholarChain.RecordTypes.phdthesis": 3,
+  "ScholarChain.RecordTypes.proceedings": 221,
+  "UNSUPPORTED_RECORDS": 30631,
+  "WORKS_WITHOUT_AUTHORS": 11894,
+  "WORKS_WRITTEN": 101999
+}
