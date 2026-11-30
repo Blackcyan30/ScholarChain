@@ -15,11 +15,23 @@ live on :8, staging p14-stage-11 VERIFIED 844ff3e0.
 B moves the EMR grants to the X release objects and admits the one new Spark run
 p15-spark-100k-2 before launch_by 2026-11-30T20:00:00Z. Starts stay off; C enables them.
 
+B landed: "Apply complete! Resources: 0 added, 3 changed, 0 destroyed.", fence observation
+passed (revisionId 7aa3140a-d26b-4b03-b393-3a937a884640), starts off on :8.
+
+## C at X: starts on, then the integrated Spark run p15-spark-100k-2
+
+C enables starts for the one admitted run, which must start before 14:00 CST.
+
 APPROVED-COMMIT: 76b58b1b28c023c5977c839fc46875507b5d1e41
 APPROVED-ENVIRONMENT: course
-APPROVED-PLAN-SHA256: 4bde2b112939971ef8eb1f0d4bd44ba0309467f2a0acc16b2a0bd848a48a7d3c
-COST-ESTIMATE-USD: 0.45
-BUDGET-REMAINING-USD: 22.65
+APPROVED-PLAN-SHA256: 4e9c92ad690fa4bf49513e12a01dfa11267076d792686a10f472758b3ff91f60
+COST-ESTIMATE-USD: 1.40
+BUDGET-REMAINING-USD: 22.20
+APPROVED-RUN-ID: p15-spark-100k-2
+APPROVED-AWS-ACCOUNT: 762197749394
+APPROVED-AWS-PROFILE: scholarchain-project
+APPROVED-STATE-MACHINE-ARN: arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline
+APPROVED-RUN-LIMIT-USD: 1.40
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
 APPROVED-STAGING-COMMIT: 76b58b1b28c023c5977c839fc46875507b5d1e41
 APPROVED-STAGING-ENVIRONMENT: course
