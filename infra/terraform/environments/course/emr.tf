@@ -40,6 +40,9 @@ variable "bounded_pipeline" {
       input_inventory_sha256   = string
       start_year               = number
       end_year                 = number
+      # The signed cap on the exported S3 Vectors documents (--max-vector-documents, 1 to
+      # 50,000, the ingestion runner's list ceiling). Null passes no cap (the sample path).
+      max_vector_documents = optional(number)
     }))
     # Signed handoff bounds shared by the Hadoop publisher and the Spark staging reader.
     handoff = optional(object({
@@ -149,6 +152,18 @@ variable "bounded_pipeline" {
       var.bounded_pipeline.handoff.max_objects >= 1 && var.bounded_pipeline.handoff.max_objects <= local.pipeline_handoff_ceiling.max_objects
     )
     error_message = "Use run size sample, baseline, integrated or burst (larger sizes need an enriched mode and m6g.xlarge or m5.xlarge), with handoff bounds of 1 to 2 GiB and 1 to 8192 objects."
+  }
+
+  validation {
+    condition = try(var.bounded_pipeline.spark.max_vector_documents == null, true) || try(
+      floor(var.bounded_pipeline.spark.max_vector_documents) == var.bounded_pipeline.spark.max_vector_documents &&
+      var.bounded_pipeline.spark.max_vector_documents >= 1 && var.bounded_pipeline.spark.max_vector_documents <= 50000 &&
+      # A larger run must export the spec's minimum of 10,000 vectors, so a typo fails here,
+      # not in the ingestion check after the Spark spend.
+      (var.bounded_pipeline.run_size == "sample" || var.bounded_pipeline.spark.max_vector_documents >= 10000),
+      false,
+    )
+    error_message = "Set the Spark vector document cap to a whole number from 1 to 50000 (at least 10000 for a non-sample run), or leave it unset."
   }
 }
 

@@ -1,0 +1,4 @@
+Mode,Scored,Excluded,Exclusion reasons,Cited evidence IDs without a selector,Cases citing forbidden evidence
+fused,24,6,no positive labels=5; unscorable (not ok)=1,0,0
+graph-only,24,6,no positive labels=6,0,0
+vector-only,24,6,no positive labels=6,0,0

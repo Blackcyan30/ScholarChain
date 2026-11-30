@@ -565,7 +565,7 @@ class EmbeddingBatchSuite extends FunSuite:
       .asInstanceOf[BedrockRuntimeClient]
     val embedder = new BedrockTitanEmbedder(
       client,
-      BedrockEmbeddingConfig(dimensions = 256),
+      BedrockEmbeddingConfig(dimensions = 256, maxRequestsPerMinute = 0),
       _ => { entered.countDown(); Thread.sleep(60000) }
     )
     val vectors =

@@ -1,0 +1,4 @@
+Resource,Event,Start (UTC),Target running,Seconds
+query-service,scale out,2026-11-30T10:00:00Z,2,90.0000
+query-service,scale in,2026-11-30T10:10:00Z,1,not reached
+worker,recovery,2026-11-30T10:20:00Z,-,45.0000

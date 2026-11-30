@@ -17,7 +17,7 @@ private[runtime] object EmbeddingWorker:
   private val VisibilitySeconds = 180
   private val VisibilityNanos = Duration.ofSeconds(VisibilitySeconds).toNanos
   private val MinimumDeliveryNanos = Duration.ofMinutes(12).toNanos
-  private val SliceNanos = Duration.ofSeconds(150).toNanos
+  private[runtime] val SliceNanos = Duration.ofSeconds(150).toNanos
   private val QueueCallNanos = Duration.ofSeconds(15).toNanos
   private val RenewedSliceNanos = QueueCallNanos + SliceNanos
   private val ReadManifestNanos = Duration.ofSeconds(15).toNanos

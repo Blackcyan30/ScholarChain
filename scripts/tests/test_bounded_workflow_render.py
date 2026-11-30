@@ -1077,6 +1077,53 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
             ):
                 self.render(rejected)
 
+    def test_signed_vector_document_cap_reaches_spark_only_when_set(self):
+        # P15-T10: the integrated run signs --max-vector-documents 11000 (spark P15-T6).
+        argv = self.spark_command(self.render(self.spark_settings()))
+        self.assertNotIn("--max-vector-documents", argv)
+        settings = self.spark_settings() | {"run_size": "integrated"}
+
+        def capped(value):
+            return settings | {"spark": settings["spark"] | {"max_vector_documents": value}}
+
+        argv = self.spark_command(self.render(capped(11000)))
+        self.assertEqual(argv.count("--max-vector-documents"), 1)
+        self.assertEqual(argv[argv.index("--max-vector-documents") + 1], "11000")
+        self.assertEqual(argv[-2:], ["--max-vector-documents", "11000"])
+        self.assertEqual(self.spark_command(self.render(capped(50000)))[-1], "50000")
+        # P15-T14: a larger run must keep at least the spec's 10,000 vectors, so a typo such as
+        # 1100 fails the plan instead of the ingestion check after the Spark spend.
+        self.assertEqual(self.spark_command(self.render(capped(10000)))[-1], "10000")
+        burst = self.spark_settings() | {"run_size": "burst"}
+        for bad in (0, -1, 1.5, 50001, 1100, 9999):
+            for base in (settings, burst):
+                with self.subTest(bad=bad, size=base["run_size"]), self.assertRaisesRegex(
+                    AssertionError, "vector document cap",
+                ):
+                    self.render(base | {"spark": base["spark"] | {"max_vector_documents": bad}})
+        sample = self.spark_settings()
+        sample_argv = self.spark_command(self.render(
+            sample | {"spark": sample["spark"] | {"max_vector_documents": 1100}}))
+        self.assertEqual(sample_argv[-2:], ["--max-vector-documents", "1100"])
+        graph = self.graph_settings()
+        with self.assertRaisesRegex(AssertionError, "configure only approved Hadoop inputs"):
+            self.render(graph | {"spark": capped(11000)["spark"]})
+
+    def test_the_signed_binding_carries_the_vector_cap_only_when_set(self):
+        # P15-T14: the independent readback compares the Spark manifest with this value.
+        from scripts.lib.phase12_ops import pipeline_binding
+
+        settings = self.spark_settings() | {"run_size": "integrated"}
+        plain = self.render(settings, binding=True)
+        self.assertNotIn("maxVectorDocuments", plain)
+        capped = self.render(
+            settings | {"spark": settings["spark"] | {"max_vector_documents": 11000}}, binding=True)
+        self.assertIs(type(capped["maxVectorDocuments"]), int)
+        self.assertEqual(capped, plain | {"maxVectorDocuments": 11000})
+        signed = pipeline_binding(capped | {"revision": REVISION}, REVISION)
+        self.assertEqual(signed["maxVectorDocuments"], 11000)
+        self.assertNotIn("maxVectorDocuments", self.render(self.large_settings(), binding=True))
+
 
 
 class WorkflowDependencyTest(unittest.TestCase):

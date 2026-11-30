@@ -1,0 +1,5 @@
+{"direction": "out", "kind": "trigger", "resource": "query-service", "target": 2, "ts_utc": "2026-11-30T10:00:00Z"}
+{"kind": "capacity", "resource": "query-service", "running": 2, "ts_utc": "2026-11-30T10:01:30Z"}
+{"direction": "in", "kind": "trigger", "resource": "query-service", "target": 1, "ts_utc": "2026-11-30T10:10:00Z"}
+{"kind": "failure", "resource": "worker", "ts_utc": "2026-11-30T10:20:00Z"}
+{"kind": "recovered", "resource": "worker", "ts_utc": "2026-11-30T10:20:45Z"}

@@ -1,0 +1,7 @@
+Mode,Dimension,Ratings,Mean,95% bootstrap CI
+graph-only,usefulness,30,4.0000,"[3.7333, 4.3000]"
+graph-only,clarity,30,4.0000,"[3.7333, 4.3000]"
+vector-only,usefulness,30,4.0000,"[3.7333, 4.3000]"
+vector-only,clarity,30,4.0000,"[3.7333, 4.3000]"
+fused,usefulness,29,4.0000,"[3.6897, 4.2759]"
+fused,clarity,29,3.9655,"[3.6552, 4.2414]"

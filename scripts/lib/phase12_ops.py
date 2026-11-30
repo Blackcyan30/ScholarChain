@@ -1029,7 +1029,9 @@ def pipeline_binding(binding, commit):
     required = base_fields | spark_fields if spark else base_fields
     # Signed bounds are optional here so older receipts keep their sample defaults.
     optional = {"maxInputBytes", "maxInputObjects"} | (set() if spark else {"sourceSha256", "minAcceptedWorks"})
-    require(required <= binding.keys() <= required | optional | {"executionSeconds"}
+    # The signed Spark vector cap is independent of the all-or-none handoff bounds.
+    independent = {"executionSeconds"} | ({"maxVectorDocuments"} if spark else set())
+    require(required <= binding.keys() <= required | optional | independent
             and (binding.keys() & optional in (set(), optional)),
             "invalid Terraform pipeline run binding")
     require(binding["mode"] in PIPELINE_RELEASES and binding["revision"] == commit,
@@ -1050,6 +1052,9 @@ def pipeline_binding(binding, commit):
         require(type(binding["executionSeconds"]) is int
                 and 60 <= binding["executionSeconds"] <= PIPELINE_MAX_EXECUTION,
                 "invalid signed run window in Terraform pipeline binding")
+    if "maxVectorDocuments" in binding:
+        require(type(binding["maxVectorDocuments"]) is int and 1 <= binding["maxVectorDocuments"] <= 50000,
+                "invalid signed vector document cap in Terraform pipeline binding")
     if "sourceSha256" in binding:
         require(isinstance(binding["sourceSha256"], str) and re.fullmatch(HEX_SHA, binding["sourceSha256"])
                 and type(binding["minAcceptedWorks"]) is int and 0 <= binding["minAcceptedWorks"] <= 10**12,
@@ -1807,6 +1812,9 @@ def verify_spark_publication(read, prefix, binding):
     if "maxInputBytes" in binding:
         params |= {"maxInputBytes": str(binding["maxInputBytes"]),
                    "maxInputObjects": str(binding["maxInputObjects"])}
+    if "maxVectorDocuments" in binding:
+        # Spark records the cap it applied as a decimal string (VectorSelection.parameters).
+        params["maxVectorDocuments"] = str(binding["maxVectorDocuments"])
     require(isinstance(manifest, dict) and isinstance(manifest.get("parameters"), dict)
             and manifest.get("recordType") == "RunManifest" and manifest.get("schemaVersion") == 1
             and manifest.get("runId") == run_id and manifest.get("codeVersion") == binding["revision"]

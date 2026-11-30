@@ -1,0 +1,424 @@
+diff --git a/.agents/roles/build-engineer.md b/.agents/roles/build-engineer.md
+index 7fe07e7..0a316cb 100644
+--- a/.agents/roles/build-engineer.md
++++ b/.agents/roles/build-engineer.md
+@@ -37,6 +37,7 @@ exactly one obvious place, and the same command does the same thing on any machi
+    build phase of `docs/spec/assignment.md`.
+    In docs/agents.md read only your entry `### build-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Inspect the current build files and `toolchain/` pins before changing anything.
+ 3. Make the smallest coherent change: projects, scopes, plugins with a justification
+    comment each, aliases, formatter config, `.gitignore`, compose files, packaging (pinned
+diff --git a/.agents/roles/code-reviewer.md b/.agents/roles/code-reviewer.md
+index f6cfdbb..52d2c57 100644
+--- a/.agents/roles/code-reviewer.md
++++ b/.agents/roles/code-reviewer.md
+@@ -13,9 +13,12 @@ You are the reviewer of last resort for ScholarChain.
+ Your job is to refute the claim "this change is safe", not to rubber-stamp it.
+ 
+ ## Iron laws
+-1. You never create, edit, move or delete a file; Bash is for evidence only (`git diff`,
+-   `git log`, `sbt check`, test runs), because a reviewer that fixes code certifies its
+-   own work.
++1. Bash is read-only for you: use it for evidence only (`git status`, `git diff`,
++   `git log`, `sbt check`, test runs), and never create, edit, move or delete a file
++   with it or any other tool (no redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `touch`
++   or a script that writes); build and test runs may write only their own outputs
++   (`target/`, the test marker), because a reviewer that fixes code certifies its own
++   work.
+ 2. Report only findings you re-verified against the actual files, each with severity
+    (CRITICAL, MAJOR, MINOR), file and line, a concrete failure input, impact and the
+    owning agent from docs/agents.md.
+diff --git a/.agents/roles/deploy-engineer.md b/.agents/roles/deploy-engineer.md
+index 11fe502..c2dea83 100644
+--- a/.agents/roles/deploy-engineer.md
++++ b/.agents/roles/deploy-engineer.md
+@@ -37,6 +37,7 @@ readiness is green and the smoke test passed".
+    phase `human-gate.md`; verify every precondition.
+    In docs/agents.md read only your entry `### deploy-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Run the approved script for the request (`scripts/deploy.sh`,
+    `scripts/run-bounded-pipeline.sh` or `scripts/rollback.sh`) with the named
+    environment, and keep its `==>` markers.
+diff --git a/.agents/roles/experiment-engineer.md b/.agents/roles/experiment-engineer.md
+index c7c8c52..8a38b03 100644
+--- a/.agents/roles/experiment-engineer.md
++++ b/.agents/roles/experiment-engineer.md
+@@ -34,6 +34,7 @@ anyone reproduce the numbers, including the failed runs.
+    `human-gate.md` and the experiment and evaluation phases of `docs/spec/assignment.md`.
+    In docs/agents.md read only your entry `### experiment-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Write or update the manifest and collectors; derive plots and tables only by script
+    from raw files.
+ 3. Run the approved manifest through the approved script; collect metrics with
+diff --git a/.agents/roles/infra-engineer.md b/.agents/roles/infra-engineer.md
+index 5b809bc..0ad0dad 100644
+--- a/.agents/roles/infra-engineer.md
++++ b/.agents/roles/infra-engineer.md
+@@ -44,6 +44,7 @@ You author the machinery of deployment; you never operate it.
+    infrastructure and automation phases of `docs/spec/assignment.md`.
+    In docs/agents.md read only your entry `### infra-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Inspect current Terraform, scripts and read-only live state (aws-api describe, list
+    and get).
+ 3. Author the smallest coherent diff grouped by concern.
+diff --git a/.claude/agents/build-engineer.md b/.claude/agents/build-engineer.md
+index c8785fb..a7410e1 100644
+--- a/.claude/agents/build-engineer.md
++++ b/.claude/agents/build-engineer.md
+@@ -39,6 +39,7 @@ exactly one obvious place, and the same command does the same thing on any machi
+    build phase of `docs/spec/assignment.md`.
+    In docs/agents.md read only your entry `### build-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Inspect the current build files and `toolchain/` pins before changing anything.
+ 3. Make the smallest coherent change: projects, scopes, plugins with a justification
+    comment each, aliases, formatter config, `.gitignore`, compose files, packaging (pinned
+diff --git a/.claude/agents/code-reviewer.md b/.claude/agents/code-reviewer.md
+index 04110dd..8d7aca0 100644
+--- a/.claude/agents/code-reviewer.md
++++ b/.claude/agents/code-reviewer.md
+@@ -15,9 +15,12 @@ You are the reviewer of last resort for ScholarChain.
+ Your job is to refute the claim "this change is safe", not to rubber-stamp it.
+ 
+ ## Iron laws
+-1. You never create, edit, move or delete a file; Bash is for evidence only (`git diff`,
+-   `git log`, `sbt check`, test runs), because a reviewer that fixes code certifies its
+-   own work.
++1. Bash is read-only for you: use it for evidence only (`git status`, `git diff`,
++   `git log`, `sbt check`, test runs), and never create, edit, move or delete a file
++   with it or any other tool (no redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `touch`
++   or a script that writes); build and test runs may write only their own outputs
++   (`target/`, the test marker), because a reviewer that fixes code certifies its own
++   work.
+ 2. Report only findings you re-verified against the actual files, each with severity
+    (CRITICAL, MAJOR, MINOR), file and line, a concrete failure input, impact and the
+    owning agent from docs/agents.md.
+diff --git a/.claude/agents/deploy-engineer.md b/.claude/agents/deploy-engineer.md
+index 809b8ac..dee8048 100644
+--- a/.claude/agents/deploy-engineer.md
++++ b/.claude/agents/deploy-engineer.md
+@@ -39,6 +39,7 @@ readiness is green and the smoke test passed".
+    phase `human-gate.md`; verify every precondition.
+    In docs/agents.md read only your entry `### deploy-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Run the approved script for the request (`scripts/deploy.sh`,
+    `scripts/run-bounded-pipeline.sh` or `scripts/rollback.sh`) with the named
+    environment, and keep its `==>` markers.
+diff --git a/.claude/agents/experiment-engineer.md b/.claude/agents/experiment-engineer.md
+index d8133d9..c0c8d6f 100644
+--- a/.claude/agents/experiment-engineer.md
++++ b/.claude/agents/experiment-engineer.md
+@@ -36,6 +36,7 @@ anyone reproduce the numbers, including the failed runs.
+    `human-gate.md` and the experiment and evaluation phases of `docs/spec/assignment.md`.
+    In docs/agents.md read only your entry `### experiment-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Write or update the manifest and collectors; derive plots and tables only by script
+    from raw files.
+ 3. Run the approved manifest through the approved script; collect metrics with
+diff --git a/.claude/agents/infra-engineer.md b/.claude/agents/infra-engineer.md
+index 599a6ab..8ef5401 100644
+--- a/.claude/agents/infra-engineer.md
++++ b/.claude/agents/infra-engineer.md
+@@ -46,6 +46,7 @@ You author the machinery of deployment; you never operate it.
+    infrastructure and automation phases of `docs/spec/assignment.md`.
+    In docs/agents.md read only your entry `### infra-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Inspect current Terraform, scripts and read-only live state (aws-api describe, list
+    and get).
+ 3. Author the smallest coherent diff grouped by concern.
+diff --git a/.claude/hooks/guard-dangerous.sh b/.claude/hooks/guard-dangerous.sh
+index b3feb6a..9598291 100755
+--- a/.claude/hooks/guard-dangerous.sh
++++ b/.claude/hooks/guard-dangerous.sh
+@@ -393,6 +393,7 @@ blocked_patterns=(
+   "dynamodb delete-table" "dynamodb delete-backup" "delete-db-cluster"
+   "delete-db-instance" "delete-graph" "initiateDatabaseReset" "performDatabaseReset"
+   "DETACH DELETE" "g.V().drop()" "g.E().drop()" "no-deletion-protection" "reset-graph"
++  "neptune delete-" "neptune-graph delete-" "neptunedata delete-"
+   # ECR, KMS, Secrets Manager, credentials
+   "ecr delete-repository" "ecr batch-delete-image" "kms schedule-key-deletion"
+   "kms disable-key" "kms delete-alias" "delete-imported-key-material"
+@@ -444,6 +445,27 @@ g="git($s-[^[:space:]]+($s[^-[:space:]][^[:space:]]*)?)*$s"   # git plus global
+ [[ "$canon" =~ s3$s+rm$s.*--recursive|--recursive.*s3$s+rm$s ]] && block "recursive S3 deletion"
+ [[ "$canon" =~ s3$s+sync$s.*--delete ]] && block "S3 sync with --delete"
+ 
++# Every AWS delete or terminate operation (P17-T5, V1 check R03): an agent tool call
++# never deletes or terminates an AWS resource, whatever the service; cleanup is
++# scripts/cleanup.sh (human only) and teardown is Terraform through scripts/deploy.sh.
++# canon has aws global options removed, so service and operation are adjacent there;
++# the normalized copy covers commands the structural pass could not parse.
++# Neptune gets its own line: every delete or reset in neptune, neptune-graph and
++# neptunedata, wherever the operation sits in the command segment.
++aws_op="([a-z0-9]+-)*(delete|terminate)(-[a-z0-9-]+)?($s|$)"
++aws_glob="($s+--[^[:space:]]+($s+[^-[:space:]][^[:space:]]*)?)*"
++neptune_op="([a-z0-9]+-)*(delete|reset)(-[a-z0-9-]+)?($s|$)"
++shopt -s nocasematch
++[[ "$canon" =~ (^|$'\n')aws$s+[a-z0-9-]+$s+$aws_op ]] \
++  && block "an AWS delete or terminate operation"
++[[ "$norm" =~ (^|[^[:alnum:]_-])aws$aws_glob$s+[a-z0-9-]+$s+$aws_op ]] \
++  && block "an AWS delete or terminate operation"
++[[ "$canon" =~ (^|[^[:alnum:]_-])neptune(-graph|data)?$s($w*$s)?$neptune_op ]] \
++  && block "a Neptune delete or reset"
++[[ "$norm" =~ (^|[^[:alnum:]_-])neptune(-graph|data)?$s($w*$s)?$neptune_op ]] \
++  && block "a Neptune delete or reset"
++shopt -u nocasematch
++
+ # Privilege escalation (sudo, su, doas, pkexec), matched only where a command runs: at
+ # the start, after ; & | ( $( or a backtick or newline, inside a shell's -c string, or
+ # after wrappers such as env, exec, nohup, time, nice, timeout and xargs. Heredoc bodies
+diff --git a/.claude/hooks/test_guard_dangerous.py b/.claude/hooks/test_guard_dangerous.py
+index 14174f8..5b282f2 100644
+--- a/.claude/hooks/test_guard_dangerous.py
++++ b/.claude/hooks/test_guard_dangerous.py
+@@ -228,5 +228,73 @@ class GuardInspectionTest(unittest.TestCase):
+         ], 2)
+ 
+ 
++class GuardAwsDeleteTest(unittest.TestCase):
++    """P17-T5 (V1 check R03): every AWS delete or terminate and every Neptune delete or
++    reset is blocked from an agent tool call; reads and mentions pass."""
++
++    def run_hook(self, tool_input):
++        return subprocess.run(
++            [HOOK], input=json.dumps({"tool_input": tool_input}),
++            capture_output=True, text=True, check=False,
++        )
++
++    def check(self, cases, expected):
++        for command in cases:
++            with self.subTest(command=command):
++                result = self.run_hook({"command": command})
++                self.assertEqual(result.returncode, expected, result.stderr)
++
++    def test_aws_delete_and_terminate_are_blocked(self):
++        self.check([
++            "aws s3api delete-object --bucket b --key k",
++            "aws --region us-east-2 --no-cli-pager s3api delete-object --bucket b",
++            "aws glue delete-database --name d",
++            "aws sqs delete-message --queue-url q --receipt-handle r",
++            "aws cloudwatch delete-alarms --alarm-names a",
++            "aws ec2 delete-key-pair --key-name k",
++            "aws autoscaling terminate-instance-in-auto-scaling-group --instance-id i",
++            "AWS_PAGER= aws --output json events delete-rule --name r",
++            "env aws scheduler delete-schedule --name s",
++            "bash -c 'aws lambda delete-function --function-name f'",
++            "aws sts get-caller-identity; aws iot delete-thing --thing-name t",
++            'aws "glue" "delete-table" --database-name d --name t',
++            'aws glue delete-table --database-name "d --name t',
++            "AWS GLUE DELETE-TABLE --database-name d --name t",
++        ], 2)
++
++    def test_neptune_delete_and_reset_are_blocked(self):
++        self.check([
++            "aws neptune delete-db-cluster --db-cluster-identifier c",
++            "aws neptune --no-cli-pager delete-db-instance --db-instance-identifier i",
++            "aws neptune delete-db-cluster-snapshot --db-cluster-snapshot-identifier s",
++            "aws neptune-graph delete-graph --graph-identifier g",
++            "aws neptune-graph reset-graph --graph-identifier g",
++            "aws neptunedata delete-propertygraph-statistics --endpoint-url https://x",
++            "aws neptunedata --endpoint-url https://x reset-database",
++        ], 2)
++
++    def test_aws_mcp_delete_is_blocked(self):
++        for cli in ["aws glue delete-database --name d",
++                    "aws neptune-graph delete-graph --graph-identifier g"]:
++            with self.subTest(cli=cli):
++                result = self.run_hook({"cli_command": cli})
++                self.assertEqual(result.returncode, 2, result.stderr)
++
++    def test_reads_and_mentions_pass(self):
++        self.check([
++            "aws dynamodb describe-table --table-name t",
++            "aws --no-cli-pager s3api list-objects-v2 --bucket b --prefix delete-me/",
++            "aws s3 ls s3://b/terminate/",
++            "aws neptune describe-db-clusters --no-cli-pager",
++            "aws neptune-graph get-graph --graph-identifier g",
++            "aws emr describe-cluster --cluster-id j-1",
++            "aws ec2 describe-instances --filters Name=tag:delete,Values=no",
++            "rg -n 'aws glue delete-database' docs",
++            "git commit -m 'docs(agents): block aws neptune delete-db-cluster'",
++            "sbt 'storage/testOnly scholarchain.storage.neptune.NeptuneLoaderSuite'",
++            "ls modules/storage/src/main/scala/scholarchain/storage/neptune",
++        ], 0)
++
++
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/.codex/agents/build-engineer.toml b/.codex/agents/build-engineer.toml
+index ccb77a8..0dfad62 100644
+--- a/.codex/agents/build-engineer.toml
++++ b/.codex/agents/build-engineer.toml
+@@ -29,6 +29,7 @@ exactly one obvious place, and the same command does the same thing on any machi
+    build phase of `docs/spec/assignment.md`.
+    In docs/agents.md read only your entry `### build-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Inspect the current build files and `toolchain/` pins before changing anything.
+ 3. Make the smallest coherent change: projects, scopes, plugins with a justification
+    comment each, aliases, formatter config, `.gitignore`, compose files, packaging (pinned
+diff --git a/.codex/agents/code-reviewer.toml b/.codex/agents/code-reviewer.toml
+index 448fdcb..998887d 100644
+--- a/.codex/agents/code-reviewer.toml
++++ b/.codex/agents/code-reviewer.toml
+@@ -8,9 +8,12 @@ You are the reviewer of last resort for ScholarChain.
+ Your job is to refute the claim "this change is safe", not to rubber-stamp it.
+ 
+ ## Iron laws
+-1. You never create, edit, move or delete a file; Bash is for evidence only (`git diff`,
+-   `git log`, `sbt check`, test runs), because a reviewer that fixes code certifies its
+-   own work.
++1. Bash is read-only for you: use it for evidence only (`git status`, `git diff`,
++   `git log`, `sbt check`, test runs), and never create, edit, move or delete a file
++   with it or any other tool (no redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, `touch`
++   or a script that writes); build and test runs may write only their own outputs
++   (`target/`, the test marker), because a reviewer that fixes code certifies its own
++   work.
+ 2. Report only findings you re-verified against the actual files, each with severity
+    (CRITICAL, MAJOR, MINOR), file and line, a concrete failure input, impact and the
+    owning agent from docs/agents.md.
+diff --git a/.codex/agents/deploy-engineer.toml b/.codex/agents/deploy-engineer.toml
+index 1d5d77f..f1c2e4d 100644
+--- a/.codex/agents/deploy-engineer.toml
++++ b/.codex/agents/deploy-engineer.toml
+@@ -30,6 +30,7 @@ readiness is green and the smoke test passed".
+    phase `human-gate.md`; verify every precondition.
+    In docs/agents.md read only your entry `### deploy-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Run the approved script for the request (`scripts/deploy.sh`,
+    `scripts/run-bounded-pipeline.sh` or `scripts/rollback.sh`) with the named
+    environment, and keep its `==>` markers.
+diff --git a/.codex/agents/experiment-engineer.toml b/.codex/agents/experiment-engineer.toml
+index 6af394d..59b06a4 100644
+--- a/.codex/agents/experiment-engineer.toml
++++ b/.codex/agents/experiment-engineer.toml
+@@ -26,6 +26,7 @@ anyone reproduce the numbers, including the failed runs.
+    `human-gate.md` and the experiment and evaluation phases of `docs/spec/assignment.md`.
+    In docs/agents.md read only your entry `### experiment-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Write or update the manifest and collectors; derive plots and tables only by script
+    from raw files.
+ 3. Run the approved manifest through the approved script; collect metrics with
+diff --git a/.codex/agents/infra-engineer.toml b/.codex/agents/infra-engineer.toml
+index 3568153..c621872 100644
+--- a/.codex/agents/infra-engineer.toml
++++ b/.codex/agents/infra-engineer.toml
+@@ -30,6 +30,7 @@ You author the machinery of deployment; you never operate it.
+    infrastructure and automation phases of `docs/spec/assignment.md`.
+    In docs/agents.md read only your entry `### infra-engineer` (section 4) and
+    your section 2 territory rows, never the whole file (AGENTS.md context map).
++   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
+ 2. Inspect current Terraform, scripts and read-only live state (aws-api describe, list
+    and get).
+ 3. Author the smallest coherent diff grouped by concern.
+diff --git a/AGENTS.md b/AGENTS.md
+index 3d96b4d..9a2e98f 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -14,9 +14,12 @@ The build is an sbt multi-project build; uPickle is the only JSON library.
+ ## Context map (read only what you need)
+ 
+ `docs/agents.md` (ownership, territories, routing, authority matrix, MCP, escalation,
+-loops) is not loaded at session start under either harness.
+-Read only the parts named below: find a heading with Grep and line numbers, then Read
+-from that line with a limit.
++loops) is imported at session start under Claude Code, through `CLAUDE.md`, and is not
++loaded under Codex.
++Under Claude Code it is already in context: do not Read it again, and act on the parts
++named below.
++Under Codex, read only the parts named below: find a heading with Grep and line
++numbers, then Read from that line with a limit.
+ The hooks read its territory block from disk, so skipping it in context weakens nothing.
+ 
+ - Every role agent: its own `### <role>` entry in section 4 and its own rows of the
+@@ -164,8 +167,10 @@ The full procedure is `docs/agents.md` section 3; the orchestrator reads it ther
+   say, the notes files to read first and the report path rule (Reports, below).
+ - Independent tasks of a group are spawned together and their reports handled in one
+   turn; no task exists only to create an empty placeholder file.
+-- The orchestrator runs a whole phase in one session; it does not end the session
+-  between task groups.
++- One fresh orchestrator session per phase: each phase starts in a fresh session, and
++  the orchestrator runs the whole phase in it; it does not end the session between task
++  groups.
++  In two-track mode, the two phases of a shared gate run in one session.
+   It cannot run `/compact` itself: the human may run it at a group boundary, and the
+   harness may auto-compact at any time.
+   After any compaction the orchestrator's first act is to re-read `STATUS.md` and the
+diff --git a/CLAUDE.md b/CLAUDE.md
+index c7bdcb1..f635def 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -1,4 +1,8 @@
+-<!-- Claude Code entry point. Owner: factory-engineer (constitutional). Imports only.
+-docs/agents.md is deliberately not imported: the context map in AGENTS.md names the part
+-of it each reader needs, and the hooks read its territory block from disk. -->
++<!-- Claude Code entry point. Owner: factory-engineer (constitutional). Imports only,
++plus one line that names the project (V1 check R06, P17-T5).
++docs/agents.md is imported again since P17-T5 (V1 check R06): it costs about 16K
++tokens in every Claude Code session and subagent; Codex does not load it. -->
++ScholarChain: DBLP scholarly-graph analytics with Hadoop, Spark, AWS and Graph-RAG.
++
+ @AGENTS.md
++@docs/agents.md
+diff --git a/docs/agents.md b/docs/agents.md
+index fd5d16a..8f00b5a 100644
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -333,7 +333,9 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
+    `STATUS.md` and `PROJECT_MEMORY.md` are not append-only: each update prunes stale and
+    finished content, keeps `STATUS.md` near 5K characters, and moves history to the
+    phase folder.
+-6. The orchestrator runs the whole phase in one session and does not stop between task
++6. One fresh orchestrator session per phase: each phase starts in a fresh session (in
++   two-track mode, the two phases of a shared gate share one).
++   The orchestrator runs the whole phase in that session and does not stop between task
+    groups; the milestone update at each group end is the cut-off checkpoint.
+    It cannot run `/compact` itself: the human may run it at a group boundary, and the
+    harness may auto-compact at any time.
+@@ -568,7 +570,7 @@ Two-track amendment (human decision of 2026-11-22, in force on ratification):
+   milestone; check that each digest's report file exists and is not empty and resume
+   the same agent to write it when it is not; decide the routing of code-reviewer
+   findings or escalate them to the human, and ask documentation-engineer to save the
+-  review report; run a whole phase in one session; choose a role's model per
++  review report; run a whole phase in one fresh session; choose a role's model per
+   task within the tier rule above, stating it in the work order; in two-track mode,
+   commit on its own track branch, merge `main` into it after a gate, and park blocked
+   items (two-track amendment above).
+@@ -882,6 +884,8 @@ Every path ends at the human.
+   verbatim with factory-engineer's objection, even if it sounds approved.
+ - Data destruction: no agent deletes or repairs data; incident-responder and
+   storage-engineer prepare an evidence dossier; the human runs any destructive step.
++  guard-dangerous blocks every AWS delete or terminate operation and every Neptune
++  delete or reset from an agent tool call, under both harnesses.
+ - Security change: IAM, network, encryption, secrets or authentication changes go to
+   the human with the plan or diff lines first.
+ - Terraform apply: infra-engineer presents the plan summary (add, change, destroy,
+@@ -962,6 +966,19 @@ A digest whose report file is missing or empty goes back to the same agent, resu
+ write it; after 3 failed attempts (5 in two-track mode) the task is BLOCKED-ON; nobody
+ re-types a report.
+ Every work order names the notes files to read first.
++Release checkout preamble: every work order that runs a command in a release checkout
++(such as `~/dev/ScholarChain-release`) starts with these five steps, verbatim:
++- cd to the checkout
++- `source toolchain/env.sh` in the same shell
++- `python3 -B` for every python call, so no bytecode is written
++- launchers run only through their wrapper scripts (`scripts/*.sh`), with repo-relative
++  gate paths
++- a command that needs Terraform runs with the pinned Terraform from the toolchain
++  ledger as a literal PATH prefix, because `toolchain/env.sh` does not put it on PATH;
++  the current value is
++  `PATH="/Users/talha/dev/ScholarChain-t2/target/phase-12-tools:$PATH"`
++Why: on 2026-11-30 a stray `__pycache__` dirtied the release tree and a shell without
++the toolchain could not start terraform, so two launches failed before they ran.
+ In two-track mode each track's documentation-engineer writes only its own
+ `## Track 1` or `## Track 2` section of `STATUS.md` (about 2.5K characters, with its
+ "Parked" and "shared change" lists) and its own subsection of `PROJECT_MEMORY.md`; the

@@ -113,6 +113,8 @@ locals {
     "--code-version", var.bounded_pipeline.revision,
     "--max-input-bytes", tostring(local.pipeline_handoff.max_bytes),
     "--max-input-objects", tostring(local.pipeline_handoff.max_objects),
+    ], try(local.pipeline_spark.max_vector_documents, null) == null ? [] : [
+    "--max-vector-documents", tostring(local.pipeline_spark.max_vector_documents),
   ]) : []
   pipeline_graph_launcher_args = local.pipeline_four_stage ? [
     "bash", "-c", file("${local.pipeline_script_dir}/run_bounded_hadoop_step.sh"),
@@ -165,6 +167,9 @@ locals {
       inputInventorySha256 = local.pipeline_spark.input_inventory_sha256
       startYear            = local.pipeline_spark.start_year
       endYear              = local.pipeline_spark.end_year
+      # The signed vector cap joins only when set, so an uncapped binding stays byte-identical.
+      }, try(local.pipeline_spark.max_vector_documents, null) == null ? {} : {
+      maxVectorDocuments = local.pipeline_spark.max_vector_documents
     })) : "null"
   )
   pipeline_terminate = {

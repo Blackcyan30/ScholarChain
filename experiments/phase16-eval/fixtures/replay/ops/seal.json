@@ -1,0 +1,15 @@
+{
+  "data_class": "offline replay fixture",
+  "files": {
+    "capacity.jsonl": {
+      "lines": 5,
+      "sha256": "c4f5a8c50688610112f80036f08dfdf47ab81d30623cae91d28d68cf3b18837e"
+    },
+    "costs.json": {
+      "lines": 15,
+      "sha256": "6360e8978fbc7318d8929d8857ca9e2789cc1805557b7ea6d9cc4af4b5a52423"
+    }
+  },
+  "rehearsal": true,
+  "run_id": "replay"
+}

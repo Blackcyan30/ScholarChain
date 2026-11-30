@@ -65,6 +65,20 @@ variable "runtime_scaling_bounds" {
   }
 }
 
+variable "runtime_worker_embedding_rpm" {
+  description = "Optional Titan embedding requests per minute for each worker task (SCHOLARCHAIN_EMBEDDING_RPM). Unset, the worker binary paces at its default of 50. At least 4, because each Titan call has a 17 s deadline and below 4 rpm the paced gap between calls (60 / rpm s) outlasts it. The 60 rpm Titan V2 quota is account-wide and cannot be raised, so while the worker can run tasks its max_capacity times this rate must stay at most 55, which leaves 5 rpm for the query path."
+  type        = number
+  default     = null
+
+  validation {
+    condition = var.runtime_worker_embedding_rpm == null || try(
+      var.runtime_worker_embedding_rpm == floor(var.runtime_worker_embedding_rpm) &&
+      var.runtime_worker_embedding_rpm >= 4 && var.runtime_worker_embedding_rpm <= 60, false
+    )
+    error_message = "Pace each worker at a whole number of embedding requests per minute from 4 to 60; below 4 the gap between calls outlasts the 17 s Titan call deadline."
+  }
+}
+
 variable "runtime_cpu_target_percent" {
   description = "Average CPU percentage that the query and graph services track."
   type        = number

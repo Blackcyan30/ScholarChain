@@ -95,6 +95,9 @@ evidence_archive_operator_role_arn = "arn:aws:iam::111122223333:role/managed/Acc
 #     input_inventory_sha256   = "<hadoopReadback.inputInventorySha256>"
 #     start_year               = 1989
 #     end_year                 = 2026
+#     # Optional: the signed S3 Vectors document cap (--max-vector-documents), 1 to 50000;
+#     # the Phase 15 integrated run signs 11000 to match the ingestion maxChunks.
+#     # max_vector_documents   = 11000
 #   }
 # }
 
@@ -105,11 +108,17 @@ evidence_archive_operator_role_arn = "arn:aws:iam::111122223333:role/managed/Acc
 #   bounds     = ["integrated-100k", "burst-250k"]
 #   expires_at = "<UTC end of the fetch sitting, e.g. 2026-12-01T05:00:00Z>"
 # }
-# The ingestion window: ~16 shards of ~625 chunks scale the worker 0 to 1 to 2 and back.
+# The ingestion window: ~16 shards of ~625 chunks wake the worker from 0 and back.
 # runtime_worker_backlog_target           = 4
 # runtime_worker_backlog_counts_in_flight = true
+# Titan V2 allows 60 rpm per account; an open worker window needs max x rate <= 55.
+# The rate is 4 to 60 rpm: below 4 the gap between calls outlasts the 17 s call deadline.
+# Two workers at 27 rpm (54) keep experiment C's 0 to 2 scale-out and embed 11,000 chunks
+# in about 204 minutes; one worker alone at 27 rpm would need about 407, over the 240 cap.
+# runtime_scaling_bounds       = { worker = { min_capacity = 0, max_capacity = 2 } }
+# runtime_worker_embedding_rpm = 27
 # The Phase 15 release keeps query and graph up for D, E and the demo's /v1/graph (G6).
-# The worker needs a nonzero count to get its 0 to 2 range; with an empty queue it scales
+# The worker needs a nonzero count to get its range; with an empty queue it scales
 # in to 0 within about 15 minutes, and the ingestion runner refuses until it is idle.
 # runtime_desired_counts = { query = 1, graph = 1, evidence = 1, worker = 1 }
 # runtime_stop_at must leave the last experiment, the 45-minute recording window and

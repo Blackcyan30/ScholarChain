@@ -1,0 +1,15 @@
+{
+  "estimate": true,
+  "items": [
+    {
+      "name": "replay compute",
+      "usd": 0.4,
+      "basis": "synthetic"
+    },
+    {
+      "name": "replay NAT",
+      "usd": 0.15,
+      "basis": "synthetic"
+    }
+  ]
+}

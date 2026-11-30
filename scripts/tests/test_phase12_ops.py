@@ -1049,6 +1049,20 @@ class Phase12OpsTests(unittest.TestCase):
         with self.assertRaises(ops.OperationError):
             ops.pipeline_binding(partial, COMMIT)
 
+    def test_only_a_spark_binding_may_sign_a_whole_vector_document_cap(self):
+        # P15-T14: the signed cap is optional and independent of the handoff bounds.
+        for cap in (1, 11000, 50000):
+            with self.subTest(cap=cap):
+                capped = SPARK_BINDING | {"maxVectorDocuments": cap}
+                self.assertEqual(ops.pipeline_binding(capped, COMMIT), capped)
+        signed = {"maxInputBytes": 1 << 30, "maxInputObjects": 4096, "maxVectorDocuments": 11000}
+        self.assertEqual(ops.pipeline_binding(SPARK_BINDING | signed, COMMIT), SPARK_BINDING | signed)
+        for bad in (0, 50001, "11000", 11000.0, True, None):
+            with self.subTest(bad=bad), self.assertRaises(ops.OperationError):
+                ops.pipeline_binding(SPARK_BINDING | {"maxVectorDocuments": bad}, COMMIT)
+        with self.assertRaises(ops.OperationError):
+            ops.pipeline_binding(GRAPH_BINDING | {"maxVectorDocuments": 11000}, COMMIT)
+
     def test_spark_pipeline_binding_requires_pinned_hadoop_digests(self):
         self.assertEqual(ops.pipeline_binding(SPARK_BINDING, COMMIT), SPARK_BINDING)
         for changed in ({"hadoopRunId": "../other"}, {"startYear": 1989.5},
@@ -1311,6 +1325,27 @@ class Phase12OpsTests(unittest.TestCase):
         with self.assertRaisesRegex(ops.OperationError, "oversized|budget|exceeds|Spark"):
             ops.verify_spark_execution(target, signed | {"maxInputBytes": 50}, evidence,
                                        ops.time.monotonic() + 30)
+        objects["_run-manifest.json"] = plain_manifest
+        seal()
+        # P15-T14: a signed vector cap must equal the manifest's maxVectorDocuments exactly.
+        capped = SPARK_BINDING | {"maxVectorDocuments": 11000}
+        with self.assertRaisesRegex(ops.OperationError, "Spark manifest does not match"):
+            ops.verify_spark_execution(target, capped, evidence, ops.time.monotonic() + 30)
+        for recorded in ("1100", "11001", "011000"):
+            recorded_manifest = json.loads(plain_manifest)
+            recorded_manifest["parameters"]["maxVectorDocuments"] = recorded
+            objects["_run-manifest.json"] = json.dumps(recorded_manifest).encode()
+            seal()
+            with self.subTest(recorded=recorded), self.assertRaisesRegex(
+                ops.OperationError, "Spark manifest does not match",
+            ):
+                ops.verify_spark_execution(target, capped, evidence, ops.time.monotonic() + 30)
+        recorded_manifest["parameters"]["maxVectorDocuments"] = "11000"
+        objects["_run-manifest.json"] = json.dumps(recorded_manifest).encode()
+        seal()
+        ops.verify_spark_execution(target, capped, evidence, ops.time.monotonic() + 30)
+        # Without a signed cap the readback stays as before and ignores the manifest field.
+        ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
         objects["_run-manifest.json"] = plain_manifest
         seal()
         original = objects[edge_file]
