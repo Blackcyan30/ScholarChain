@@ -358,24 +358,46 @@ human-only and agents never run it.
 
 Run this only inside the [recording window][window], after the last Phase 15 experiment
 and before the signed teardown.
-Every AWS command here is not yet observed, because no Phase 15 resource exists yet.
+Every AWS command here is not yet observed.
 The B16 test command is local and was observed.
 Demo queries come after the experiments, so they never mix into D or E raw data.
+
+Replanned on 2026-11-30 after the release at `950e631` and its query fixes.
+What the live service can answer today:
+
+- Neptune graph neighbors (B11), once the loader has verified its load.
+  The graph service crash-looped on a missing cursor key in the shared secret; the key was
+  added, and the service needs a fresh deployment to read it.
+- Metric-based collaboration queries with evidence-backed claims (B11b, B14 to B16), for
+  example "Who has the most distinct coauthors?".
+  The live query runs with the metrics-only replay scope and the metric version
+  `researcher-graph-analytics-v1`, so it answers over the Spark metric rows.
+- Shortest paths and communities are not in the live query today.
+  They are shown from the Spark export on S3 (BS), run `p15-spark-100k-2`.
+  A per-kind reader that would serve them live is future work.
+
+Items marked **[needs ingestion]** depend on today's embedding ingestion having filled
+S3 Vectors.
+Items marked **[needs loader]** depend on the Neptune loader rerun, which had ended
+held-unknown at its first attempt (see the final report).
+If a dependency did not complete, skip that item and say so on camera; never fake it.
 
 ### Minute budget
 
 | Step | Items | Minutes |
 | --- | --- | ---: |
 | B0 preflight (off camera) | none | 4 |
-| B11 Neptune graph query | 11 | 5 |
+| B11 Neptune graph neighbors [needs loader] | 11 | 5 |
+| B11b metric query | 14 | 3 |
+| BS Spark path and community outputs from S3 | 10 | 3 |
 | B12 DynamoDB record | 12 | 3 |
-| B13 S3 Vectors query | 13 | 5 |
-| B14 full user query | 14 | 5 |
+| B13 S3 Vectors query [needs ingestion] | 13 | 4 |
+| B14 full user query | 14 | 4 |
 | B15 evidence and explain | 15 | 4 |
 | B16 live claim verification | 16 | 5 |
 | B19 elasticity dashboard | 19 | 4 |
 | B20 scale-out and scale-in | 20 | 3 |
-| Slack | | 7 |
+| Slack | | 3 |
 | Total | | 45 |
 
 ### B0. Preflight (off camera, 4 minutes)
@@ -428,9 +450,17 @@ warm_query=$(sc_field "$demo/warm.json" queryId)
   `sc_api "$SC_ORIGIN/v1/jobs/<jobId>/result"` after a few seconds.
 - If `answer.researchers` is empty, take a researcher ID from a cited evidence record
   instead (`sourceRecordId` in item 15).
+- The warm query is a metric question, so it needs only the Spark metric rows, not the
+  ingestion and not the loader.
+  If it returns 503, the query task is not ready; check `/readyz` before going on.
 - Also run the B16 `locked-check.sh` test command once here, so it is warm on camera.
 
-### B11. Neptune graph query (item 11, 5 minutes)
+### B11. Neptune graph neighbors (item 11, 5 minutes) [needs loader]
+
+The graph routes read Neptune live, so they work only after the loader has verified its
+load and the graph service runs with the cursor key.
+Check first, off camera: `sc_api "$SC_ORIGIN/v1/graph/nodes/$node"` must answer 200.
+A 404 or 503 means the load or the service is not ready; skip B11 and say so.
 
 ```sh
 aws neptune describe-db-clusters \
@@ -484,8 +514,9 @@ s"""MATCH (origin) WHERE id(origin) = $$nodeId
 - Line 133 sends each statement through `executeOpenCypherQuery` with the prefix
   `USING QUERY:TIMEOUTMILLISECONDS <ms>`.
 
-Neptune load status, after S7 (Phase 14 has not loaded yet, so none exists today).
-The S7 loader launcher writes its receipt to
+Neptune load status, from the loader rerun with the 60 second submit timeout (the first
+attempt ended `held-unknown` and was ruled by the human not to have loaded anything).
+The loader launcher writes its receipt to
 `target/deploy-engineer/p14/loader.json` (one `loader.task-N.json` per launch attempt
 next to it).
 Open it with this local read, no AWS call:
@@ -504,10 +535,59 @@ print(last["outcome"], last["loadId"], last["loadStatus"])' \
   (`modules/services/src/main/scala/scholarchain/services/runtime/`
   `NeptuneLoadCommand.scala` line 153).
   `scripts/lib/phase12_ops.py` line 917 accepts only `verified` and `LOAD_COMPLETED`.
-- If S7 did not write `loader.json`, skip the load status line and say so on camera.
+- If the loader did not write a `verified` receipt, skip the load status line and say so
+  on camera.
 - Say: "So this goes through the API to Neptune, it's this openCypher query on the real
   graph, and the loader says the load completed.
   Like these are this researcher's actual coauthors, one hop out."
+
+### B11b. Metric-based collaboration queries (item 14, 3 minutes)
+
+These need only the Spark metric rows, so they work without the loader or the ingestion.
+
+```sh
+sc_post m1 '{"question":"Who has the most distinct coauthors from 1989 to 2026?",
+  "retrieval":{"mode":"graph-only"}}' > "$demo/m1.json"
+python3 -m json.tool "$demo/m1.json" | head -60
+sc_post m2 '{"question":"Who publishes with the largest teams from 1989 to 2026?",
+  "retrieval":{"mode":"graph-only"}}' > "$demo/m2.json"
+python3 -m json.tool "$demo/m2.json" | head -60
+```
+
+- You see: for each question an answer summary, the ranked researchers, and claims with
+  `verificationStatus` and `evidenceIds`.
+  Both questions use the published window 1989 to 2026; the export has no other window.
+- The second question is the largest-team measure of research question 1; if the planner
+  abstains on it, say so and keep the first answer.
+- Say: "These are the metric questions. The numbers come from the Spark metric rows, and
+  every claim carries the evidence it was checked against."
+
+### BS. Spark path and community outputs from S3 (item 10, 3 minutes)
+
+Path and community views are not in the live query today (see the top of Part B), so
+show what Spark published for run `p15-spark-100k-2`.
+
+```sh
+python3 -B -c "import json
+c=json.load(open('experiments/p15-spark-100k-2/raw/s3-graph/_counters.json'))
+for k in ('path-evidence','path-queries','component-sizes','community-sizes',
+          'cross-community-edges','bridges'): print(k, c[k])"
+prefix=s3://scholarchain-course-762197749394-us-east-2-graph
+prefix=$prefix/pipeline-work/p15-spark-100k-2/spark
+prefix=$prefix/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026
+aws s3 ls "$prefix/parquet/path-evidence/" | head -5
+aws s3 ls "$prefix/parquet/community-memberships/" | head -5
+```
+
+- You see: the counters (observed in the committed raw file: 209,408 path-evidence rows,
+  0 path queries, 88,182 component sizes, 227,553 community sizes, 395,953 cross-community
+  edges, 297,590 bridge rows), then the Parquet parts of both outputs in S3.
+  The listing is not yet observed; if your role cannot list the graph bucket, use
+  `experiments/p15-spark-100k-2/raw/s3-listing.txt`, which holds the same 16 parts for
+  each.
+- Say: "Spark also stores the path evidence and the community memberships. The live
+  query does not read those two yet, so here they are straight from S3. The run had no
+  path queries configured, so these are evidence rows, not answered paths."
 
 ### B12. DynamoDB run or query record (item 12, 3 minutes)
 
@@ -528,7 +608,9 @@ aws dynamodb get-item --table-name scholarchain-course-query-session \
   model versions ran.
   So you can go back and see exactly how an answer was made."
 
-### B13. S3 Vectors query returning source pointers (item 13, 5 minutes)
+### B13. S3 Vectors query returning source pointers (item 13, 4 minutes)
+
+**[needs ingestion]** Skip this item if the ingestion did not finish filling the index.
 
 ```sh
 sc_post vec '{"question":"Which papers discuss distributed consensus or recovery?",
@@ -553,10 +635,15 @@ aws s3vectors list-vectors \
   And every hit points back to the source, like the S3 object of the text and the run
   that made it."
 
-### B14. A complete user query through the API (item 14, 5 minutes)
+### B14. A complete user query through the API (item 14, 4 minutes)
+
+The pinned D cohort question `DQ-04` asks for 2010 to 2019, but the only published
+window is 1989 to 2026, so the live question below uses that window.
+Fused retrieval needs the vectors **[needs ingestion]**; without them use
+`"mode":"graph-only"` and say so.
 
 ```sh
-sc_post q14 '{"question":"Who has the most distinct coauthors from 2010 to 2019?",
+sc_post q14 '{"question":"Who has the most distinct coauthors from 1989 to 2026?",
   "retrieval":{"mode":"fused"}}' > "$demo/q14.json"
 python3 -m json.tool "$demo/q14.json"
 q14=$(sc_field "$demo/q14.json" queryId)
@@ -566,7 +653,7 @@ ev14=$(sc_field "$demo/q14.json" claims.0.evidenceIds.0)
 - You see: HTTP 200 with `queryId`, `answer.summary`, `answer.researchers`, `claims` each
   with `verificationStatus` and `evidenceIds`, and `links.explain`.
   The question is `DQ-04` of the pinned D cohort
-  (`load-tests/phase15-query-load/d-query-cohort.json`).
+  (`load-tests/phase15-query-load/d-query-cohort.json`) moved to the published window.
 - Say: "Okay so this is the full thing, a real question, fused retrieval, graph plus
   vectors, and the model writes the answer.
   But every claim comes back with its evidence IDs, so nothing is just made up."
@@ -732,11 +819,11 @@ Commands are short forms; the full command is in the step named in the Part colu
 | 7 | Clean `sbt check` | A7 | no | `locked-check.sh check` | `[success]` |
 | 8 | Manifest, samples | A8 | no | `datasets/dataset-manifest.yaml` | pinned sources |
 | 9 | Hadoop counters | A9 | no | `p15-hadoop-100k-2/raw` files | J01 to J09, counters |
-| 10 | Spark outputs | A10 | no | `sparkAnalytics/test`; G1 | graph outputs |
-| 11 | Neptune query | B11 | yes | `/v1/graph`, `loader.json` | `LOAD_COMPLETED` |
+| 10 | Spark outputs | A10, BS | BS yes | `_counters.json`, `s3 ls` | path, community |
+| 11 | Neptune query | B11 | yes | `/v1/graph`, `loader.json` | neighbors, load done |
 | 12 | DynamoDB record | B12 | yes | `dynamodb get-item` `audit-v1` | query audit record |
 | 13 | S3 Vectors query | B13 | yes | vector-only query, `list-vectors` | pointers |
-| 14 | Full API query | B14 | yes | fused `POST /v1/query` (DQ-04) | cited claims |
+| 14 | Full API query | B11b, B14 | yes | `POST /v1/query` (DQ-04) | cited claims |
 | 15 | Evidence, explain | B15 | yes | `GET /v1/evidence`, `/v1/explain` | URI, plan |
 | 16 | Claim check | B16, A16 | B16 yes | explain, forged test, `audit-v1` | dropped |
 | 17 | Reproduction | A17 | no | `README.md`, rehearsal record | clean bounded run |
@@ -766,6 +853,12 @@ Commands are short forms; the full command is in the step named in the Part colu
 - G5: the Phase 15 `runtime_stop_at` and any retirement watcher must leave the 45 minute
   window after the last experiment, or ECS scales to zero mid-recording
   ([recording window][window]).
+- G7 (2026-11-30): live Part B depends on today's work.
+  Neptune neighbors need the loader rerun and a graph deployment with the cursor key.
+  Vector and fused items need the ingestion.
+  Paths and communities are not live; BS shows them from S3.
+- G8 (2026-11-30): the final-run values for the live items (HTTP results, evidence IDs,
+  loader receipt) are TODO(live) until Part B is recorded.
 - G6: the graph component must have a nonzero desired count in the Phase 15 release, or
   `/v1/graph` returns nothing (the Phase 14 runbook sets query 1, graph 1, evidence 1).
 
