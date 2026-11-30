@@ -354,7 +354,9 @@ No agent approved its own work in any of them.
   agent's passing check was newer than its last change, recording Part B of the demo
   during experiment E, and a hard decision at about 12:30: a Spark run over 50 minutes
   would cut E, and a Spark failure would end the live work.
-  Experiment B stayed cut, and F was cut or made conditional.
+  Experiments B and F stayed cut.
+  The human's rule was to re-decide F only if the ingestion ended by about 12:55, and the
+  ingestion did not run before then.
 - **Deploy with the CA bundle.**
   At about 12:10 the human allowed deploy-engineer to prefix the deploy script with the
   CA bundle path, passing the path only and never reading or printing the file.
@@ -441,10 +443,14 @@ file.
 The human ran the deploy.
 
 **Missing backend argument.**
-The work order for this report lists a deploy command from the orchestrator that omitted
-the Terraform backend argument.
-The decision notes and inbox files that this report may cite do not describe that event.
-TODO(source: orchestrator): the date, the error text and the correction.
+At about 12:16 CST the orchestrator handed the human a deploy command for the Z release
+without the required backend configuration argument.
+The command had not been checked against the argument parser of the deploy library.
+The deploy script failed on usage before doing anything.
+The human reran it with the backend file added.
+Since then every command given to the human is checked against the script's parser first.
+The source is the human's own message in the orchestrator session, as recorded by the
+orchestrator.
 
 **Expired login mid-apply.**
 The Z release (commit `c964343`) stopped part way through its apply when the AWS login

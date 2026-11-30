@@ -80,7 +80,7 @@ All times are CST on 2026-11-30 and come from the raw EMR files cited.
 | C embedding backlog | Drain time at 2 workers | TODO(live): ingestion raw files |
 | D query load | Latency at several concurrencies | TODO(live): D raw directory |
 | E retrieval modes | Graph, vector, fused | TODO(live): E raw directory |
-| F recovery | Retry and recovery times | Cut or conditional; final state TODO(live) |
+| F recovery | Retry and recovery times | Cut by human decision |
 
 Experiment drafts: [experiments README](../experiments/phase15-course/README.md).
 Method for each (workload, capacity records, clock sync) is in the
