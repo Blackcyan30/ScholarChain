@@ -285,6 +285,169 @@ class BoundedGraphReadersSuite extends munit.FunSuite:
     assert(load(other).isLeft)
   }
 
+  test("the export caps are 4 GiB, 512 MiB per object, 400,000 entries and 5,000,000 rows") {
+    assertEquals(BoundedGraphExport.MaxExportBytes, 4L * 1024 * 1024 * 1024)
+    assertEquals(BoundedGraphExport.MaxObjectBytes, 512L * 1024 * 1024)
+    assertEquals(BoundedGraphExport.MaxIndexEntries, 400000)
+    assertEquals(BoundedGraphExport.MaxReplayRows, 5000000L)
+    assertEquals(BoundedGraphExport.LoadDeadline, java.time.Duration.ofMinutes(8))
+  }
+
+  private def replay(
+      content: Map[String, String],
+      byteBudget: Long,
+      entryLimit: Int,
+      rowLimit: Long = BoundedGraphExport.MaxReplayRows
+  ): Vector[ResearcherMetrics] =
+    new BoundedGraphExport(
+      new S3Fixture(content),
+      scope,
+      base + manifestFile,
+      hash(content(manifestFile)),
+      byteBudget,
+      entryLimit,
+      rowLimit
+    ).records("replay/runtime-metrics", "S3") { (row, _) =>
+      BoundedGraphExport.decode[ResearcherMetrics](row)
+    }.get
+
+  private def refused(run: => Unit): String =
+    intercept[BoundedGraphExport.InvalidExport](run).getMessage
+
+  test("the byte budget admits exactly its size and refuses one byte more") {
+    val content = frozen(Vector(metric(alpha, 2), metric(beta, 1)))
+    val read = Vector("_SUCCESS", indexFile, manifestFile, metricFile)
+    val total = read.map(content(_).getBytes(UTF_8).length).sum
+    assertEquals(replay(content, total, 10).map(_.researcherId), Vector(alpha, beta))
+    assertEquals(refused(replay(content, total - 1, 10)), "graph export exceeds its byte limit")
+  }
+
+  test("the index and load manifests admit exactly the entry limit and refuse one more") {
+    // The index lists the manifest and the metric shard: 2 entries.
+    val one = frozen(Vector(metric(alpha, 2)))
+    assertEquals(replay(one, 1 << 20, 2).map(_.researcherId), Vector(alpha))
+    assertEquals(
+      refused(replay(one, 1 << 20, 1)),
+      "invalid graph export inventory size or duplicate paths"
+    )
+    // Three index entries and two load manifest lines: the manifest limit is not the binding one.
+    val other = ("replay/runtime-researchers/part-00000", "S3", Vector(Wire.write(metric(beta, 1))))
+    val two = frozen(Vector(metric(alpha, 2)), otherShards = Vector(other))
+    assertEquals(replay(two, 1 << 20, 3).map(_.researcherId), Vector(alpha))
+    assertEquals(
+      refused(replay(two, 1 << 20, 2)),
+      "invalid graph export inventory size or duplicate paths"
+    )
+  }
+
+  test("the replay row budget admits exactly its row count and refuses one more") {
+    val content = frozen(Vector(metric(alpha, 2), metric(beta, 1)))
+    assertEquals(replay(content, 1 << 20, 10, 2L).size, 2)
+    assertEquals(
+      refused(replay(content, 1 << 20, 10, 1L)),
+      "invalid graph export replay shard manifest"
+    )
+  }
+
+  private val communityShard = (
+    "replay/dynamodb/part-00000",
+    "DYNAMODB",
+    Vector(
+      Wire.write(CommunityMembership(alpha, alpha, 2015, 2020, provenance)),
+      Wire.write(CommunitySize(alpha, 1, 2015, 2020, provenance))
+    )
+  )
+  // A record type no reader understands: any load that opens this shard is refused.
+  private val graphShard =
+    ("replay/graph/part-00000", "S3", Vector("""{"recordType":"Unreplayed"}"""))
+
+  private def metricsOnly(
+      content: Map[String, String],
+      expected: Option[String] = None
+  ): (S3Fixture, Either[QueryIssue, BoundedGraphReaders]) =
+    val client = new S3Fixture(content)
+    (
+      client,
+      BoundedGraphReaders.load(
+        client,
+        scope,
+        base + manifestFile,
+        expected.getOrElse(hash(content(manifestFile))),
+        replayScope = ReplayScope.MetricsOnly
+      )
+    )
+
+  test("metrics-only replay serves metrics and identity and never opens the other shards") {
+    val content = frozen(
+      Vector(metric(beta, 2), metric(alpha, 1)),
+      otherShards = Vector(communityShard, graphShard)
+    )
+    val (client, loaded) = metricsOnly(content)
+    val readers = loaded.toOption.get
+    assertEquals(readers.replayScope, ReplayScope.MetricsOnly)
+    assertEquals(client.opened.toSet, Set("_SUCCESS", indexFile, manifestFile, metricFile))
+    val ranked =
+      MetricSelection(scope, rankingMetric = Some(CollaborationMetric.DistinctCoauthorCount))
+    assertEquals(
+      new CollaborationMetrics(readers.metrics).retrieve(ranked).toOption.get.records.size,
+      2
+    )
+    assertEquals(
+      readers.identity.find(IdentityLookup.ExactName("alex"), 5).swap.toOption.map(_.getClass),
+      Some(classOf[QueryIssue.Unsupported])
+    )
+  }
+
+  test("metrics-only replay reports community and path support as not replayed") {
+    val content = frozen(
+      Vector(metric(alpha, 2)),
+      otherShards = Vector(communityShard, graphShard)
+    )
+    val readers = metricsOnly(content)._2.toOption.get
+    assertEquals(
+      readers.communities.read(CommunitySelection(scope, researcherIds = Vector(alpha))),
+      Left(QueryIssue.Unsupported("community replay was not loaded (metrics-only replay scope)"))
+    )
+    assertEquals(
+      readers.pathSupport.read(scope, Vector.empty, 10),
+      Left(QueryIssue.Unsupported("path support was not loaded (metrics-only replay scope)"))
+    )
+    assert(!readers.supportsPaths(scope))
+    // Without any community or graph shard the answer is the same refusal, never an empty success.
+    val bare = metricsOnly(frozen(Vector(metric(alpha, 2))))._2.toOption.get
+    assert(
+      bare.communities
+        .read(CommunitySelection(scope, researcherIds = Vector(alpha)))
+        .swap
+        .toOption
+        .exists(_.isInstanceOf[QueryIssue.Unsupported])
+    )
+  }
+
+  test("metrics-only replay still verifies the index, manifest and metric shard") {
+    val content = frozen(Vector(metric(alpha, 2)), otherShards = Vector(graphShard))
+    assert(metricsOnly(content - "_SUCCESS")._2.isLeft)
+    assert(metricsOnly(content.updated(metricFile, content(metricFile) + "\n"))._2.isLeft)
+    assert(metricsOnly(content, Some("sha256:" + "0" * 64))._2.isLeft)
+    assert(metricsOnly(frozen(Vector(metric(alpha, 2), metric(alpha, 2))))._2.isLeft)
+  }
+
+  test("full replay is the default and still opens and validates the other shards") {
+    val content = frozen(Vector(metric(alpha, 2)), otherShards = Vector(graphShard))
+    assert(load(content).isLeft)
+    val withCommunities = frozen(Vector(metric(alpha, 2)), otherShards = Vector(communityShard))
+    val client = new S3Fixture(withCommunities)
+    val readers = BoundedGraphReaders
+      .load(client, scope, base + manifestFile, hash(withCommunities(manifestFile)))
+      .toOption
+      .get
+    assertEquals(readers.replayScope, ReplayScope.Full)
+    assert(client.opened.contains("replay/dynamodb/part-00000"))
+    assert(
+      readers.communities.read(CommunitySelection(scope, researcherIds = Vector(alpha))).isRight
+    )
+  }
+
   test("canonical identity records resolve exactly and preserve ambiguity") {
     def researcher(id: String) = CanonicalResearcher(
       id,

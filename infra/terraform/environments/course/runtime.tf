@@ -45,7 +45,12 @@ locals {
       SCHOLARCHAIN_ANSWER_MODEL_VERSION = var.runtime_answer_model_version == null ? "" : var.runtime_answer_model_version
       SCHOLARCHAIN_LLM_MAX_INFLIGHT     = "1"
       SCHOLARCHAIN_LLM_MAX_TOKENS       = "2048"
-    }, local.runtime_mantle_env)
+      }, local.runtime_mantle_env,
+      # P15-T49: the query service's graph replay scope (service-engineer's name; absent means
+      # full): full for paths, or metrics-only (rag P15-T47-R1 fallback, about 0.65 to 0.8 GB peak
+      # heap), so a fallback is a tfvars change.
+      { SCHOLARCHAIN_GRAPH_REPLAY_SCOPE = var.runtime_graph_replay_scope },
+    )
     graph    = local.runtime_graph_env
     evidence = {}
     worker = merge(local.runtime_vector_env, {
@@ -68,6 +73,16 @@ locals {
   # P15-T32: with runtime_worker_embedding_regions each listed Region is its own 60 rpm quota and
   # every worker task sends the same rate to each, so the 55 ceiling holds in every Region
   # (storage P15-T31 EmbeddingRegions.MaxPerRegionRate); var.region keeps 5 rpm for queries.
+  # P15-T49: the image sets -XX:MaxRAMPercentage=75 (docker/services/Dockerfile:23). The query task
+  # replays the Spark export at startup (BoundedGraphReaders.load in bindQuery). Paths need the full
+  # replay of p15-spark-100k-2 (about 2.5 GB, 3.83 M rows; rag P15-T47-R1), so it runs at 2 vCPU
+  # and 16384 MiB (the largest Fargate memory at 2 vCPU), a 12288 MiB heap. Every other role keeps
+  # 0.25 vCPU and 512 MiB (384 MiB heap).
+  runtime_task_cpu    = { query = "2048" }
+  runtime_task_memory = { query = "16384" }
+  # The query task is listening (and /readyz healthy) only after that replay, so ALB health checks
+  # get a grace period instead of killing a task that is still loading.
+  runtime_health_check_grace_seconds   = 600
   runtime_worker_default_embedding_rpm = 50
   runtime_worker_embedding_rpm_ceiling = 55
   runtime_worker_embedding_rpm         = coalesce(var.runtime_worker_embedding_rpm, local.runtime_worker_default_embedding_rpm)
@@ -289,8 +304,8 @@ resource "aws_ecs_task_definition" "runtime" {
   family                   = "${local.name_prefix}-${each.value}"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
-  cpu                      = "256"
-  memory                   = "512"
+  cpu                      = lookup(local.runtime_task_cpu, each.value, "256")
+  memory                   = lookup(local.runtime_task_memory, each.value, "512")
   execution_role_arn       = aws_iam_role.runtime_execution.arn
   task_role_arn            = aws_iam_role.runtime_component[each.value].arn
 
@@ -333,8 +348,10 @@ resource "aws_ecs_service" "runtime" {
   desired_count                      = lookup(var.runtime_desired_counts, each.value, 0)
   deployment_maximum_percent         = 100
   deployment_minimum_healthy_percent = 0
-  propagate_tags                     = "SERVICE"
-  enable_execute_command             = false
+  # Only a service behind the ALB takes a grace period (ECS refuses it without a load balancer).
+  health_check_grace_period_seconds = local.runtime_public && each.value != "worker" ? local.runtime_health_check_grace_seconds : null
+  propagate_tags                    = "SERVICE"
+  enable_execute_command            = false
 
   deployment_circuit_breaker {
     enable   = true

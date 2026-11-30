@@ -11,7 +11,8 @@ import scholarchain.rag.runtime.{
   ApprovedGraphViews,
   GraphScope,
   MantleAnswerConfig,
-  MantleTokenParameter
+  MantleTokenParameter,
+  ReplayScope
 }
 import scholarchain.rag.semantic.YearWindow
 import scholarchain.services.http.{ApiError, Authorization, Caller, HttpJson, RouteAccess}
@@ -61,7 +62,8 @@ private[runtime] final case class TenantGraph(
 
 private[runtime] final case class GraphConfig(
     endpoint: URI,
-    tenants: Map[String, TenantGraph]
+    tenants: Map[String, TenantGraph],
+    replayScope: ReplayScope = ReplayScope.Full
 )
 
 private[runtime] final case class VectorConfig(
@@ -359,6 +361,16 @@ private[runtime] object ServiceConfig:
       cursorKey
     )
 
+  /** SCHOLARCHAIN_GRAPH_REPLAY_SCOPE: `full` (default, also when absent or blank) or
+    * `metrics-only`; anything else is refused.
+    */
+  private def replayScope(environment: Map[String, String]): Either[StartupIssue, ReplayScope] =
+    environment.get("SCHOLARCHAIN_GRAPH_REPLAY_SCOPE").map(_.trim).filter(_.nonEmpty) match
+      case None                 => Right(ReplayScope.Full)
+      case Some("full")         => Right(ReplayScope.Full)
+      case Some("metrics-only") => Right(ReplayScope.MetricsOnly)
+      case Some(_)              => Left(InvalidGraphConfig)
+
   private def graphConfig(environment: Map[String, String]): Either[StartupIssue, GraphConfig] =
     def window(start: ujson.Value, end: ujson.Value): YearWindow =
       def year(value: ujson.Value): Int =
@@ -411,7 +423,8 @@ private[runtime] object ServiceConfig:
           tenant -> TenantGraph(ApprovedGraphViews(base, additional), snapshot, publication)
         }.toMap
       }
-    yield GraphConfig(endpoint, tenants)
+      scope <- replayScope(environment)
+    yield GraphConfig(endpoint, tenants, scope)
 
   private def decodePublication(location: String, hash: String): GraphPublication =
     val uri = URI.create(location)

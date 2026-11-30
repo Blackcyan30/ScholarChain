@@ -24,6 +24,20 @@ mock_provider "aws" {
   mock_resource "aws_cloudwatch_log_group" {
     defaults = { arn = "arn:aws:logs:us-east-2:111122223333:log-group:course-fixture" }
   }
+
+  mock_resource "aws_lb" {
+    defaults = {
+      arn        = "arn:aws:elasticloadbalancing:us-east-2:111122223333:loadbalancer/app/fixture/0123456789abcdef"
+      arn_suffix = "app/fixture/0123456789abcdef"
+    }
+  }
+
+  mock_resource "aws_lb_target_group" {
+    defaults = {
+      arn        = "arn:aws:elasticloadbalancing:us-east-2:111122223333:targetgroup/fixture/0123456789abcdef"
+      arn_suffix = "targetgroup/fixture/0123456789abcdef"
+    }
+  }
 }
 
 variables {
@@ -238,4 +252,86 @@ run "window_refuses_four_workers_at_14_in_three_regions" {
   }
 
   expect_failures = [aws_ecs_cluster.runtime]
+}
+
+# P15-T49: the query task replays the whole Spark export at startup in a 75% heap, so it runs at
+# 2 vCPU and 16384 MiB (12288 MiB heap); the other roles keep 0.25 vCPU and 512 MiB.
+run "query_task_has_room_for_the_export_replay" {
+  command = apply
+
+  assert {
+    condition = (
+      aws_ecs_task_definition.runtime["query"].memory == "16384" &&
+      aws_ecs_task_definition.runtime["query"].cpu == "2048" &&
+      aws_ecs_task_definition.runtime["worker"].memory == "512" &&
+      aws_ecs_task_definition.runtime["worker"].cpu == "256"
+    )
+    error_message = "Only the query task grows, to 2 vCPU and 16384 MiB."
+  }
+
+  assert {
+    condition     = aws_ecs_service.runtime["worker"].health_check_grace_period_seconds == null || aws_ecs_service.runtime["worker"].health_check_grace_period_seconds == 0
+    error_message = "A service without a load balancer takes no health check grace period."
+  }
+}
+
+run "the_public_query_service_waits_out_its_startup_replay" {
+  command = apply
+
+  variables {
+    enable_public_ingress           = true
+    ingress_ipv4_cidrs              = ["198.51.100.7/32"]
+    runtime_ingress_certificate_arn = "arn:aws:acm:us-east-2:111122223333:certificate/11111111-1111-1111-1111-111111111111"
+  }
+
+  assert {
+    condition = (
+      aws_ecs_service.runtime["query"].health_check_grace_period_seconds == 600 &&
+      (aws_ecs_service.runtime["worker"].health_check_grace_period_seconds == null ||
+      aws_ecs_service.runtime["worker"].health_check_grace_period_seconds == 0)
+    )
+    error_message = "The query service behind the ALB gets 600 s of health check grace; the worker none."
+  }
+}
+
+# P15-T49: the query graph replay scope hook, SCHOLARCHAIN_GRAPH_REPLAY_SCOPE (service-engineer's name).
+run "the_default_replay_scope_is_full" {
+  command = apply
+
+  assert {
+    condition = [
+      for setting in jsondecode(aws_ecs_task_definition.runtime["query"].container_definitions)[0].environment :
+      setting.value if setting.name == "SCHOLARCHAIN_GRAPH_REPLAY_SCOPE"
+    ] == ["full"]
+    error_message = "The query task defaults to the full graph replay."
+  }
+}
+
+run "the_metrics_only_scope_reaches_only_the_query_task" {
+  command = apply
+
+  variables {
+    runtime_graph_replay_scope = "metrics-only"
+  }
+
+  assert {
+    condition = [
+      for setting in jsondecode(aws_ecs_task_definition.runtime["query"].container_definitions)[0].environment :
+      setting.value if setting.name == "SCHOLARCHAIN_GRAPH_REPLAY_SCOPE"
+      ] == ["metrics-only"] && length([
+        for setting in jsondecode(aws_ecs_task_definition.runtime["worker"].container_definitions)[0].environment :
+        setting if setting.name == "SCHOLARCHAIN_GRAPH_REPLAY_SCOPE"
+    ]) == 0
+    error_message = "Only the query task carries SCHOLARCHAIN_GRAPH_REPLAY_SCOPE."
+  }
+}
+
+run "an_unknown_replay_scope_is_refused" {
+  command = plan
+
+  variables {
+    runtime_graph_replay_scope = "everything"
+  }
+
+  expect_failures = [var.runtime_graph_replay_scope]
 }

@@ -22,7 +22,10 @@ private[runtime] final class BoundedGraphExport(
     client: S3Client,
     scope: GraphScope,
     manifestUri: String,
-    manifestSha256: String
+    manifestSha256: String,
+    byteBudget: Long = BoundedGraphExport.MaxExportBytes,
+    maxIndexEntries: Int = BoundedGraphExport.MaxIndexEntries,
+    rowBudget: Long = BoundedGraphExport.MaxReplayRows
 ):
   import BoundedGraphExport.*
 
@@ -39,9 +42,9 @@ private[runtime] final class BoundedGraphExport(
   )
   private val prefix = key.stripSuffix(Manifest)
   private val root = s"s3://$bucket/$prefix"
-  private val deadline = System.nanoTime() + Duration.ofMinutes(1).toNanos
-  private var bytesLeft = 32 * 1024 * 1024
-  private var rowsLeft = 100000L
+  private val deadline = System.nanoTime() + LoadDeadline.toNanos
+  private var bytesLeft: Long = byteBudget
+  private var rowsLeft = rowBudget
   private var filesLeft = 2000
 
   private val index: Map[String, String] =
@@ -54,7 +57,7 @@ private[runtime] final class BoundedGraphExport(
     val contents = read("_publication-index.ndjson", bytesLeft)
     check(hash(contents) == digest, "graph export index checksum mismatch")
     val entries = lines(contents)
-      .take(MaxIndexEntries + 1)
+      .take(maxIndexEntries + 1)
       .map { line =>
         val entry = json(line).obj
         check(entry.keySet == Set("path", "sha256"), "invalid graph export index entry")
@@ -69,7 +72,7 @@ private[runtime] final class BoundedGraphExport(
       .toVector
     val indexed = entries.toMap
     check(
-      entries.size <= MaxIndexEntries && entries.size == indexed.size,
+      entries.size <= maxIndexEntries && entries.size == indexed.size,
       "invalid graph export inventory size or duplicate paths"
     )
     indexed
@@ -81,7 +84,7 @@ private[runtime] final class BoundedGraphExport(
       "graph export manifest checksum mismatch"
     )
     val entries = lines(bytes)
-      .take(MaxIndexEntries + 1)
+      .take(maxIndexEntries + 1)
       .map { line =>
         val record = decode[LoadManifest](json(line))
         val path = record.artifactUri.stripPrefix(root)
@@ -95,7 +98,7 @@ private[runtime] final class BoundedGraphExport(
       .toVector
     val byPath = entries.toMap
     check(
-      entries.size <= MaxIndexEntries && entries.size == byPath.size,
+      entries.size <= maxIndexEntries && entries.size == byPath.size,
       "invalid graph load manifest inventory size or duplicate paths"
     )
     byPath
@@ -152,10 +155,10 @@ private[runtime] final class BoundedGraphExport(
       }
     }
 
-  private def read(path: String, maxBytes: Int): Array[Byte] =
+  private def read(path: String, maxBytes: Long): Array[Byte] =
     val remaining = deadline - System.nanoTime()
     if remaining <= 0 then throw new ExportUnavailable
-    val limit = math.min(bytesLeft, maxBytes)
+    val limit = math.min(math.min(bytesLeft, maxBytes), MaxObjectBytes)
     val timeout = Duration.ofNanos(math.min(remaining, Duration.ofSeconds(5).toNanos))
     val overrides = AwsRequestOverrideConfiguration
       .builder()
@@ -185,7 +188,22 @@ private[runtime] object BoundedGraphExport:
   private val Manifest = "_load-manifests.ndjson"
   private val RunManifestFile = "_run-manifest.json"
   private val MaxRunManifestBytes = 1024 * 1024
-  private val MaxIndexEntries = 100000
+
+  /** Total bytes one load may read from the export, index and shards together (4 GiB). */
+  private[runtime] val MaxExportBytes = 4L * 1024 * 1024 * 1024
+
+  /** Bytes of any single object; each object is held as one array while it is verified (512 MiB).
+    */
+  private[runtime] val MaxObjectBytes = 512L * 1024 * 1024
+
+  /** Total replay rows one load may decode across all shards (5,000,000). */
+  private[runtime] val MaxReplayRows = 5000000L
+
+  /** Wall-clock limit for the whole startup load; a slower load fails closed as unavailable. */
+  private[runtime] val LoadDeadline = Duration.ofMinutes(8)
+
+  /** Most entries accepted in the publication index and in the load manifests (400,000). */
+  private[runtime] val MaxIndexEntries = 400000
   private val MaxLineLength = 1024 * 1024
 
   final class InvalidExport(message: String) extends IllegalArgumentException(message)
@@ -206,18 +224,35 @@ private[runtime] object BoundedGraphExport:
   private def hash(bytes: Array[Byte]): String =
     "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-  private def text(bytes: Array[Byte]): String =
+  private def text(bytes: Array[Byte]): String = utf8(bytes, 0, bytes.length)
+
+  private def utf8(bytes: Array[Byte], offset: Int, length: Int): String =
     StandardCharsets.UTF_8
       .newDecoder()
       .onMalformedInput(CodingErrorAction.REPORT)
       .onUnmappableCharacter(CodingErrorAction.REPORT)
-      .decode(ByteBuffer.wrap(bytes))
+      .decode(ByteBuffer.wrap(bytes, offset, length))
       .toString
 
+  /** Splits on `\n` over the raw bytes and decodes each line strictly, so the whole object is never
+    * held a second time as UTF-16 characters and a String. A multi-byte UTF-8 sequence never
+    * contains the byte `\n`, so this is equivalent to decoding first.
+    */
   private def lines(bytes: Array[Byte]): Iterator[String] =
-    val contents = text(bytes)
-    check(contents.isEmpty || contents.endsWith("\n"), "incomplete graph export NDJSON")
-    contents.linesIterator
+    check(
+      bytes.isEmpty || bytes(bytes.length - 1) == '\n'.toByte,
+      "incomplete graph export NDJSON"
+    )
+    new Iterator[String]:
+      private var start = 0
+      def hasNext: Boolean = start < bytes.length
+      def next(): String =
+        if !hasNext then throw new NoSuchElementException
+        var end = start
+        while bytes(end) != '\n'.toByte do end += 1
+        val line = utf8(bytes, start, end - start)
+        start = end + 1
+        line
 
   private def json(line: String): ujson.Value =
     check(line.nonEmpty && line.length <= MaxLineLength, "invalid graph export NDJSON row length")

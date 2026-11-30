@@ -749,6 +749,33 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
     intercept[IllegalArgumentException](verifier(f, heapBytes = 0L))
   }
 
+  test("the publication index accepts exactly the row cap and refuses one more") {
+    def rows(n: Int) =
+      (1 to n).iterator.map(i => f"replay/graph/part-$i%08d" -> s"sha256:${"a" * 64}")
+    assertEquals(S3NeptuneArtifactVerifier.MaxIndexRows, 400000)
+    assertEquals(
+      S3NeptuneArtifactVerifier.uniqueDigests(rows(S3NeptuneArtifactVerifier.MaxIndexRows)).size,
+      S3NeptuneArtifactVerifier.MaxIndexRows
+    )
+    intercept[IllegalArgumentException](
+      S3NeptuneArtifactVerifier.uniqueDigests(rows(S3NeptuneArtifactVerifier.MaxIndexRows + 1))
+    )
+  }
+
+  test("a metadata read of exactly the byte cap passes the size bound, one above fails it") {
+    assertEquals(S3NeptuneArtifactVerifier.MaxMetadataBytes, 64L * 1024 * 1024)
+    val at = new Fixture(graphWithEdge)
+    at.reportedLength =
+      Map(s"$root/_load-manifests.ndjson" -> S3NeptuneArtifactVerifier.MaxMetadataBytes)
+    val atError = intercept[IllegalArgumentException](verifyApproved(at))
+    assert(!atError.getMessage.contains("exceeds the approved read"), atError.getMessage)
+    val above = new Fixture(graphWithEdge)
+    above.reportedLength =
+      Map(s"$root/_load-manifests.ndjson" -> (S3NeptuneArtifactVerifier.MaxMetadataBytes + 1L))
+    val aboveError = intercept[IllegalArgumentException](verifyApproved(above))
+    assert(aboveError.getMessage.contains("exceeds the approved read"), aboveError.getMessage)
+  }
+
   test("object reads above the per-object bounds are refused before their bytes are consumed") {
     val typed = new Fixture(graphWithEdge)
     typed.reportedLength = Map(

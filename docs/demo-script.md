@@ -182,21 +182,49 @@ yet observed.
 
 ### A10. Spark job execution evidence and graph outputs (item 10)
 
-Real EMR evidence for the integrated Spark run is not filed yet.
-Every value below is TODO after `p15-spark-100k-1`, read from
-`experiments/p15-spark-100k-1/raw/` (same layout as the Hadoop run above).
-Nothing here is observed.
+Real EMR evidence for the integrated Spark run `p15-spark-100k-2` is filed.
+Everything below is read from `experiments/p15-spark-100k-2/raw/` (same layout as the
+Hadoop run above) and from the experiment report
+`docs/agent-runs/inbox/20261130T173500Z-experiment-engineer-P15-RUN-S2.md`.
 
-| Value | Source file under `raw/` | Value now |
+| Value | Source file under `raw/` | Observed value |
 |---|---|---|
-| Cluster ID, release, node types | `cluster-summary.json` | TODO after p15-spark-100k-1 |
-| Spark step name and state | `steps.json` | TODO after p15-spark-100k-1 |
-| Step log, run time | `emr-logs/steps/<step id>/controller.gz` | TODO after p15-spark-100k-1 |
-| Vertex and edge counts | `s3-curated/` counters, receipt | TODO after p15-spark-100k-1 |
-| Degree, component, k-core | `s3-curated/` metric outputs | TODO after p15-spark-100k-1 |
-| Publication SHA | `s3-curated/_PUBLICATION_SUCCESS` | TODO after p15-spark-100k-1 |
+| Cluster, release, nodes | `cluster-summary.json` | `j-0024586DJ4W50SFQTJF`, `emr-spark-8.2.0`, 1 primary + 1 core `m6g.xlarge` |
+| Spark step and state | `steps.json` | `Approved bounded Spark analytics`, COMPLETED |
+| Step run time | `steps.json` timeline | 10:36:40 to 11:04:52 CST, 28.2 min |
+| Executors | `steps.json` args | `--num-executors 4`, driver on the primary |
+| Vector documents | `s3-graph/_counters.json` | 734,551 total, 10,500 kept |
+| Edges, nodes | `s3-graph/_counters.json` | 1,002,991 edges, 695,412 nodes |
+| Components | `s3-graph/_counters.json` | 88,182 component sizes, largest 62 |
+| Communities | `s3-graph/_counters.json` | 227,553 community sizes |
+| Integrity violations | `s3-graph/_counters.json` | 0 |
+| Index SHA-256 | `s3-graph/_publication-index.sha256` | `fef2f9bc...0e84853`, equal to the seal |
 
-Fill the commands the way A9 does, once the files exist.
+The publication prefix is
+`s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/`
+`spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/`.
+The index file is 34,365,456 bytes and 220,290 lines (`s3-listing.txt`, `.linecount`).
+The kept 10,500 documents are 3,500 each of researcher-profile, collaboration-path and
+community-summary.
+
+Be honest about one thing on camera.
+The Spark step and the workflow both succeeded, but the experiment runner's local
+readback refused the 34 MB index (its cap is 4 MiB) and reported
+"oversized or incomplete Spark object _publication-index.ndjson".
+The experiment engineer then hashed the index from S3 by hand and got the sealed SHA.
+The cap fix is a separate commit, not yet made at the time of writing (hash to add).
+
+What to put on screen, in this order:
+
+```sh
+python3 -B -c "import json;[print(s['Name'],s['Status']['State'],s['Status']['Timeline']['EndDateTime']) for s in json.load(open('experiments/p15-spark-100k-2/raw/steps.json'))['Steps']]"
+cat experiments/p15-spark-100k-2/raw/s3-graph/_counters.json
+cat experiments/p15-spark-100k-2/raw/s3-graph/_publication-index.sha256
+```
+
+Or the console pages (us-east-2): EMR, Clusters, `j-0024586DJ4W50SFQTJF`, Steps tab;
+Step Functions, `scholarchain-course-bounded-pipeline`, execution `p15-spark-100k-2`
+(graph view); S3, the publication prefix above.
 
 Reproduce locally, any time:
 
@@ -209,7 +237,8 @@ not yet observed.
 
 - Say: "Spark builds the coauthorship graph and the metrics, like degree, components,
   k-core.
-  These are the outputs that get loaded into Neptune."
+  These are the outputs that get loaded into Neptune.
+  This run took 28 minutes on four executors, and the index hash matches the seal."
 
 ### A16. Unsupported claim test, the fixture half of item 16
 
@@ -280,23 +309,35 @@ The glob finds it in `inbox/` today and in `phase-14/` after it is filed.
 
 ### A21. One failure and recovery example (item 21)
 
-A real failure and its recovery from Phase 14:
+The real failure and recovery is the Spark run, `p15-spark-100k-1` then `-2`.
+
+- Failure: `p15-spark-100k-1` ran the Spark step on 2 executors until Step Functions
+  hit `States.Timeout` at the 4200 s step.
+  The step was cancelled, the cluster `j-012568932YV76HLTLDLT` terminated and nothing was
+  published.
+  Evidence: `docs/agent-runs/inbox/20261130T134000Z-experiment-engineer-P15-RUN-S.md` and
+  `experiments/p15-spark-100k-1/raw/`.
+- Diagnosis: the spark-engineer found about 200,000 small files written to HDFS and then
+  published to S3 one at a time, so the run could not finish even without the timeout.
+  Evidence: `docs/agent-runs/inbox/20261130T144500Z-spark-engineer-P15-T24.md` and its
+  `-complexity.md`.
+- Fix, with a throughput test: `76b58b1` (write and publish export files
+  concurrently) and `60a0984` (4 executors, driver on the primary).
+- Recovery: `p15-spark-100k-2` succeeded, step 28.2 min (see A10).
 
 ```sh
-git show --stat --format='%h %s' 083eb7a 4341029 94bb815
+git show --stat --format='%h %s' 76b58b1 60a0984
 ```
 
-Open `docs/agent-runs/*/20261130T022940Z-deploy-engineer-P14-S1.md` (STATUS FAILED) and
-then `docs/agent-runs/*/20261130T030831Z-deploy-engineer-P14-S1-R2.md` (the resit).
-
-- You see: the foundation apply failed at 153 of 154 resources on a dashboard label over
-  30 characters; fix `4341029` shortened the label with a test; the resit apply printed
-  `Apply complete! Resources: 1 added` (observed in the reports).
-- Optional second example: the experiment F raw files (poison message to the dead-letter
-  queue, one corrected write, one replay with zero writes), once filed (gap G1).
-- Say: "So the first apply actually failed, one dashboard label was too long.
-  It didn't get patched in the console, it went back to the infra agent, got a test, a
-  new plan, a new signature, and then it applied clean."
+- Say: "The first Spark run timed out and published nothing.
+  We did not just give it more time.
+  The Spark agent found the job wrote and published about 200,000 files one by one, fixed
+  that, and the rerun finished in 28 minutes."
+- Optional second example: the Phase 14 foundation apply that failed at 153 of 154
+  resources on a dashboard label over 30 characters; fix `4341029` shortened it with a
+  test (`git show --stat --format='%h %s' 083eb7a 4341029 94bb815`, reports
+  `docs/agent-runs/*/20261130T022940Z-deploy-engineer-P14-S1.md` and
+  `docs/agent-runs/*/20261130T030831Z-deploy-engineer-P14-S1-R2.md`).
 
 ### A22. Cleanup or resource inventory evidence (item 22)
 
