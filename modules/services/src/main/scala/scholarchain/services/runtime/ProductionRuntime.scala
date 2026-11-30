@@ -85,7 +85,8 @@ private[runtime] object ProductionRuntime:
       )
       Right(())
     catch
-      case _: InvalidPublication =>
+      case failure: InvalidPublication =>
+        System.err.println(invalidPublicationLine(failure))
         resources.close()
         Left(StartupIssue.InvalidGraphPublication)
       case NonFatal(_) =>
@@ -134,7 +135,7 @@ private[runtime] object ProductionRuntime:
           Some(scope.snapshotId),
           binding.graph.replayScope
         )
-        .fold(_ => throw new InvalidPublication, identity)
+        .fold(issue => throw new InvalidPublication(Some(issue)), identity)
       val uri = java.net.URI.create(publication.uri)
       val prefix = uri.getRawPath.stripPrefix("/").stripSuffix("_load-manifests.ndjson") + "texts/"
       val retrieval = new SemanticRetrieval(
@@ -434,4 +435,22 @@ private[runtime] object ProductionRuntime:
       catch case NonFatal(_) => ()
     }
 
-  private final class InvalidPublication extends RuntimeException
+  private[runtime] final class InvalidPublication(val issue: Option[QueryIssue])
+      extends RuntimeException(issue.map(_.toString).orNull):
+    def this() = this(None)
+
+  /** One structured startup-failure line: the issue kind and message, never a secret. */
+  private[runtime] def invalidPublicationLine(failure: InvalidPublication): String =
+    val (kind, message) = failure.issue match
+      case Some(QueryIssue.InvalidRequest(m)) => ("InvalidRequest", m)
+      case Some(QueryIssue.Unsupported(m))    => ("Unsupported", m)
+      case Some(QueryIssue.InvalidData(m))    => ("InvalidData", m)
+      case Some(QueryIssue.Unavailable(m))    => ("Unavailable", m)
+      case None                               => ("MissingPublication", "no approved publication")
+    ujson.write(
+      ujson.Obj(
+        "event" -> "graph_publication_load_failed",
+        "issueKind" -> kind,
+        "message" -> message
+      )
+    )

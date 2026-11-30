@@ -3,7 +3,7 @@
   "state": "DRAFT",
   "experimentId": "ingestion",
   "mode": "vector-ingestion",
-  "commit": "<RELEASE_REVISION_COMMIT>",
+  "commit": "c96434326a799c638c019ce27231ca2659604d6e",
   "region": "us-east-2",
   "environment": "course",
   "account": "762197749394",
@@ -17,15 +17,15 @@
   "deploymentReceiptSha256": "<RELEASE_READY_RECEIPT_SHA256>",
   "ingestion": {
     "publication": {
-      "prefix": "<SPARK_PUBLICATION_PREFIX>",
-      "loadManifestsSha256": "<LOAD_MANIFESTS_NDJSON_SHA256>"
+      "prefix": "pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026",
+      "loadManifestsSha256": "9f2059e347b8aa64342b98be7e069ef2c31c2bca9f3486befb164a9079e98fee"
     },
-    "priorVectors": "<PRIOR_VECTORS>",
-    "priorDeadLetters": "<PRIOR_DEAD_LETTERS>",
+    "priorVectors": "<PRIOR_VECTORS_READ_AFTER_RELEASE_APPLY>",
+    "priorDeadLetters": "<PRIOR_DEAD_LETTERS_READ_AFTER_RELEASE_APPLY>",
     "minChunks": 10000,
     "maxChunks": 10500,
-    "maxMessages": "<S3_VECTORS_LINE_COUNT>",
-    "expectedFirstWrites": "<SUM_RECORDCOUNT_MINUS_PRIOR_SHARD_WRITES>",
+    "maxMessages": 16,
+    "expectedFirstWrites": 10500,
     "scaling": {
       "targetPerTask": 1,
       "countsInFlight": true,

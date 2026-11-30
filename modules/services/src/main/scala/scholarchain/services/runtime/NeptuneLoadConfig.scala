@@ -23,6 +23,12 @@ private[runtime] final case class NeptuneLoadConfig(
   def s3CallSeconds: Long = if maxSeconds == NeptuneLoadConfig.SampleSeconds then 4L else 120L
   def s3AttemptSeconds: Long = s3CallSeconds - 1L
 
+  /** The loader submit POST can take tens of seconds to acknowledge; one attempt only. The sample
+    * run keeps the short bound because its whole budget is 35 s.
+    */
+  def neptuneCallSeconds: Long = if maxSeconds == NeptuneLoadConfig.SampleSeconds then 4L else 60L
+  def neptuneAttemptSeconds: Long = neptuneCallSeconds - 1L
+
   def ledgerPrefix: String =
     s"neptune:$accountId:${NeptuneLoadConfig.region.id()}:$clusterResourceId:"
 

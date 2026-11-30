@@ -1658,5 +1658,91 @@ class HealthWaitTests(unittest.TestCase):
         self.assertGreaterEqual(calls[-1], 600)
 
 
+
+class CarriedPipelineRevisionTests(unittest.TestCase):
+    """P15-T66: a release at a later commit may verify the deployed pipeline binding against the
+    earlier, signed pipeline revision only when its plan leaves every pipeline resource unchanged."""
+
+    X, RELEASE = "7" * 40, "9" * 40
+
+    def document(self, revision=None, actions=None):
+        revision = self.X if revision is None else revision
+        actions = actions or {}
+        return {
+            "output_changes": {"pipeline_run_binding": {"after": json.dumps({"revision": revision})}},
+            "resource_changes": [
+                {"address": address, "change": {"actions": actions.get(address, ["no-op"])}}
+                for address in ops.PIPELINE_FENCE_ADDRESSES
+            ],
+        }
+
+    def carried(self, document, ancestor=True):
+        changes = {item["address"]: item["change"] for item in document["resource_changes"]}
+        calls = []
+
+        def git(*args):
+            calls.append(args)
+            if not ancestor:
+                raise ops.OperationError("git failed with exit 1")
+            return ""
+
+        with patch.object(ops, "git", git):
+            result = ops.carried_pipeline_revision(document, changes, self.RELEASE)
+        return result, calls
+
+    def test_an_untouched_earlier_revision_is_carried(self):
+        result, calls = self.carried(self.document())
+        self.assertEqual(result, self.X)
+        self.assertEqual(calls, [("merge-base", "--is-ancestor", self.X, self.RELEASE)])
+
+    def test_the_same_commit_keeps_the_strict_check(self):
+        result, calls = self.carried(self.document(revision=self.RELEASE))
+        self.assertIsNone(result)
+        self.assertEqual(calls, [])
+
+    def test_any_pipeline_change_keeps_the_strict_check(self):
+        for address in ops.PIPELINE_FENCE_ADDRESSES:
+            for actions in (["update"], ["delete", "create"], ["create"]):
+                with self.subTest(address=address, actions=actions):
+                    result, _ = self.carried(self.document(actions={address: actions}))
+                    self.assertIsNone(result)
+
+    def test_a_missing_pipeline_resource_keeps_the_strict_check(self):
+        document = self.document()
+        document["resource_changes"] = document["resource_changes"][1:]
+        self.assertIsNone(self.carried(document)[0])
+
+    def test_a_revision_that_is_not_an_ancestor_is_refused(self):
+        self.assertIsNone(self.carried(self.document(), ancestor=False)[0])
+
+    def test_an_invalid_or_unknown_revision_is_refused(self):
+        for revision in ("x" * 40, "7" * 39, ""):
+            with self.subTest(revision=revision):
+                self.assertIsNone(self.carried(self.document(revision=revision))[0])
+        unknown = self.document()
+        unknown["output_changes"]["pipeline_run_binding"]["after"] = None
+        self.assertIsNone(self.carried(unknown)[0])
+
+    def test_capture_verifies_the_binding_against_the_carried_revision_only(self):
+        target = operator()
+        binding = json.dumps(SPARK_BINDING | {"revision": self.X})
+        outputs = {"pipeline_state_machine_arn": MACHINE,
+                   "pipeline_state_machine_version_arn": MACHINE + ":9",
+                   "pipeline_run_binding": binding}
+        target.output.side_effect = lambda name: outputs[name]
+        proof = {"arn": MACHINE + ":9", "roleArn": "arn:aws:iam::1:role/r", "definitionSha256": "a" * 64}
+        with patch.object(ops, "pipeline_machine_arn", lambda t, arn: arn), \
+                patch.object(ops, "check_workflow_version", lambda *a: proof), \
+                patch.object(ops, "workflow_definition",
+                             lambda *a: ({}, {"roleArn": proof["roleArn"], "definitionSha256": "a" * 64})):
+            planned = dict(proof)
+            captured = ops.capture_workflow(target, self.RELEASE, planned, carried=self.X)
+            self.assertEqual(captured["binding"]["revision"], self.X)
+            with self.assertRaisesRegex(ops.OperationError, "does not match the approved mode and revision"):
+                ops.capture_workflow(target, self.RELEASE, planned)
+            with self.assertRaisesRegex(ops.OperationError, "invalid carried pipeline revision"):
+                ops.capture_workflow(target, self.RELEASE, planned, carried=self.RELEASE)
+
+
 if __name__ == "__main__":
     unittest.main()
