@@ -1,0 +1,30 @@
+{
+  "account": "762197749394",
+  "approval": {
+    "approvedLimitUsd": "1.05",
+    "deploymentReceiptSha256": "1e3a69605456da437949acbd87b9c4505400187ea654b902faaf9543d5be3f87",
+    "estimatedCostUsd": "1.05",
+    "gate": "docs/agent-runs/phase-15/human-gate.md",
+    "planSha256": "332b8289a9b90074a1fb0c995b78fe95a2aa9ed7a773a9af42cd585fe7a0f0d2",
+    "profile": "scholarchain-project"
+  },
+  "awsStatus": "FAILED",
+  "clusterReconciliation": {
+    "clusterName": "scholarchain-course-bounded-pipeline-p15-spark-100k-1",
+    "releaseLabel": "emr-spark-8.2.0",
+    "workflowTag": "scholarchain-course-bounded-pipeline"
+  },
+  "commit": "6cc9fcffc7877470bdcf3d5173767db91bdbf3c7",
+  "definitionSha256": "fb537a4dacfc516873c26e92af06fda391fd1de77a705ae14841bbc52e427f56",
+  "environment": "course",
+  "executionArn": "arn:aws:states:us-east-2:762197749394:execution:scholarchain-course-bounded-pipeline:p15-spark-100k-1",
+  "region": "us-east-2",
+  "runId": "p15-spark-100k-1",
+  "startedAt": "2026-11-30T07:16:28.455000-06:00",
+  "stateMachineArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline",
+  "stateMachineVersionArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline:7",
+  "status": "FAILED",
+  "stoppedAt": "2026-11-30T08:32:43.497000-06:00",
+  "traceHeader": "Root=1-6b0d7724-10a42e2e2ea8a8f29e820e33;Parent=d04f95813a119429;Sampled=0",
+  "workflowError": "PipelineFailedAfterTermination"
+}
