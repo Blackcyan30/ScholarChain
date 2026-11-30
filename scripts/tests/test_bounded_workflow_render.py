@@ -43,10 +43,16 @@ class BoundedWorkflowRenderTest(unittest.TestCase):
             return json.loads(json.loads(output.stdout))
 
     def render(self, settings, *, accepts_runs=True, emr_policy=False, window=None,
-               launch_policy=False, pointer=False, retired=False, timeout=False, binding=False):
+               launch_policy=False, pointer=False, retired=False, timeout=False, binding=False,
+               cleanup=False, definition=False):
         # Resolve real workflow expressions against concrete fixture resource attributes.
         workflow_source = (COURSE / "workflow.tf").read_text()
         workflow = workflow_source.split('\nresource "aws_sfn_', 1)[0]
+        if definition:
+            # The whole definition exactly as the state machine resource encodes it.
+            machine = workflow_source.split('resource "aws_sfn_state_machine" "bounded" {', 1)[1]
+            workflow += "\nlocals {\n  test_definition =" + machine.split(
+                "\n  definition =", 1)[1].split("\n\n  logging_configuration", 1)[0] + "\n}\n"
         if pointer:
             pointer_body = workflow_source.split(
                 'resource "aws_ssm_parameter" "pipeline_window_version" {', 1,
@@ -109,7 +115,8 @@ locals {
   emr_work_object_arns = []
 }
 """
-        expression = "local.pipeline_run_binding" if binding else (
+        expression = "local.test_definition" if definition else (
+            "local.pipeline_run_binding") if binding else (
             "jsonencode(local.pipeline_execution_timeout)") if timeout else (
             "jsonencode(local.test_pointer)") if pointer else (
             "local.launch_policy" if launch_policy else
@@ -118,7 +125,7 @@ locals {
         return self.console_result(fixture, expression, {
             "bounded_pipeline": settings, "pipeline_accepts_new_runs": accepts_runs,
             "course_window_admission": window, "course_retire_nat": retired,
-            "course_retire_neptune": retired,
+            "course_retire_neptune": retired, "course_cleanup_enabled": cleanup,
         })
 
     @staticmethod
@@ -161,6 +168,73 @@ locals {
                     if field in transition:
                         self.assertIn(transition[field], states, f"{name}.{field}")
 
+    SITTING_WINDOW = {"run_id": "p14-spark-1", "launch_by": "2026-11-30T12:00:00Z"}
+
+    def sitting_modes(self):
+        """Every state machine input a Phase 14 or 15 sitting plans, by sitting."""
+        window = self.SITTING_WINDOW
+        spark = {"window": window}
+        return {
+            "foundation idle (S1)": (None, {}),
+            "Hadoop enable (S2, S3)": (self.graph_settings(), {}),
+            "Hadoop integrated (Phase 15)": (self.large_settings("integrated"), {}),
+            "Hadoop burst (Phase 15)": (self.large_settings("burst"), {}),
+            "Spark window (S4, S5)": (self.spark_settings(), spark),
+            "Spark burst window (Phase 15)": (self.spark_settings() | {"run_size": "burst"}, spark),
+            # workflow.tf reads no runtime variable, so the release renders the S4 machine.
+            "release (S6)": (self.spark_settings(), spark),
+            "window and teardown (S7)": (self.spark_settings(), spark | {"retired": True}),
+            "cleanup": (self.spark_settings(), {"accepts_runs": False, "cleanup": True}),
+            "legacy sample": (self.settings(), {}),
+        }
+
+    @classmethod
+    def state_names(cls, machine):
+        """All state names in a machine, its Parallel branches and its Map processors."""
+        names = []
+        for name, state in machine["States"].items():
+            names.append(name)
+            scopes = [*state.get("Branches", []),
+                      *(state[key] for key in ("ItemProcessor", "Iterator") if key in state)]
+            for scope in scopes:
+                names += cls.state_names(scope)
+        return names
+
+    def assert_scopes_resolve(self, machine, where):
+        """Each scope starts and moves only within its own states (Step Functions scoping)."""
+        states = machine["States"]
+        self.assertIn(machine["StartAt"], states, f"{where}.StartAt")
+        self.assert_transitions_resolve(states)
+        for name, state in states.items():
+            scopes = [*state.get("Branches", []),
+                      *(state[key] for key in ("ItemProcessor", "Iterator") if key in state)]
+            for index, scope in enumerate(scopes):
+                self.assert_scopes_resolve(scope, f"{where}.{name}[{index}]")
+
+    def test_every_sitting_renders_a_machine_with_unique_state_names(self):
+        # P14-T10: the S2 plan failed with DUPLICATE_STATE_NAME, because Step Functions needs
+        # state names unique across the whole machine, Parallel branches included.
+        for sitting, (settings, options) in self.sitting_modes().items():
+            with self.subTest(sitting=sitting):
+                machine = self.render(settings, definition=True, **options)
+                self.assertEqual(machine["QueryLanguage"], "JSONata")
+                names = self.state_names(machine)
+                duplicates = sorted({name for name in names if names.count(name) > 1})
+                self.assertEqual(duplicates, [], f"duplicate state names in {sitting}")
+                self.assertTrue(all(0 < len(name) <= 80 for name in names), names)
+                self.assert_scopes_resolve(machine, sitting)
+
+    def test_idle_and_cleanup_sittings_render_only_the_disabled_state(self):
+        modes = self.sitting_modes()
+        for sitting, error in (("foundation idle (S1)", "NoApprovedPipelineConfiguration"),
+                               ("cleanup", "CourseCleanupMode")):
+            with self.subTest(sitting=sitting):
+                settings, options = modes[sitting]
+                machine = self.render(settings, definition=True, **options)
+                self.assertEqual(machine["StartAt"], "PipelineDisabled")
+                self.assertEqual(machine["States"], {
+                    "PipelineDisabled": {"Type": "Fail", "Error": error}})
+
     def test_hadoop_graph_uses_pinned_launcher_and_canonical_seal(self):
         states = self.render(self.graph_settings())
         self.assert_transitions_resolve(states)
@@ -201,16 +275,25 @@ locals {
         self.assertEqual(preflight["Next"], "CreateCluster")
         self.assertEqual(preflight["Catch"][0]["Next"], "InvalidInput")
         inspected = {
-            branch["States"]["HeadAsset"]["Arguments"]["Key"].rsplit("/", 1)[-1]
+            branch["States"][branch["StartAt"]]["Arguments"]["Key"].rsplit("/", 1)[-1]
             for branch in preflight["Branches"]
         }
         self.assertEqual(inspected, {"hadoop.jar", "bounded_hadoop_publication.py", "phase12_ops.py"})
-        for branch in preflight["Branches"]:
+        for index, branch in enumerate(preflight["Branches"]):
             states = branch["States"]
             self.assert_transitions_resolve(states)
-            self.assertEqual(states["HeadAsset"]["Arguments"]["ChecksumMode"], "ENABLED")
-            self.assertIn("ChecksumSHA256", states["VerifyAsset"]["Choices"][0]["Condition"])
-            self.assertEqual(states["VerifyAsset"]["Default"], "InvalidAsset")
+            self.assertEqual(set(states), {f"HeadAsset{index}", f"VerifyAsset{index}",
+                                           f"VerifiedAsset{index}", f"InvalidAsset{index}"})
+            self.assertEqual(branch["StartAt"], f"HeadAsset{index}")
+            head, verify = states[f"HeadAsset{index}"], states[f"VerifyAsset{index}"]
+            self.assertEqual(head["Arguments"]["ChecksumMode"], "ENABLED")
+            self.assertEqual(head["Next"], f"VerifyAsset{index}")
+            self.assertIn("ChecksumSHA256", verify["Choices"][0]["Condition"])
+            self.assertEqual(verify["Choices"][0]["Next"], f"VerifiedAsset{index}")
+            self.assertEqual(verify["Default"], f"InvalidAsset{index}")
+            self.assertEqual(states[f"VerifiedAsset{index}"], {"Type": "Succeed"})
+            self.assertEqual(states[f"InvalidAsset{index}"],
+                             {"Type": "Fail", "Error": "PinnedReleaseAssetUnavailable"})
 
     def test_curated_proof_remains_create_only_and_no_delete_without_pipeline(self):
         data = (COURSE / "data.tf").read_text()
@@ -422,9 +505,10 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
         self.assertNotIn("HeadBoundedInput", states)
         self.assertEqual(states["UseRequest"]["Next"], "CheckReleaseArtifacts")
         preflight = states["CheckReleaseArtifacts"]
-        pinned = {branch["States"]["HeadAsset"]["Arguments"]["Key"]:
-                  branch["States"]["VerifyAsset"]["Choices"][0]["Condition"]
-                  for branch in preflight["Branches"]}
+        pinned = {}
+        for branch in preflight["Branches"]:
+            head = branch["States"][branch["StartAt"]]
+            pinned[head["Arguments"]["Key"]] = branch["States"][head["Next"]]["Choices"][0]["Condition"]
         source = "pipeline-work/hadoop-before/hadoop/"
         seal_hash = base64.b64encode(hashlib.sha256(b"sha256:" + b"a" * 64 + b"\n")
                                     .digest()).decode()

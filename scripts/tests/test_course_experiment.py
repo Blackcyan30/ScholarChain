@@ -60,18 +60,18 @@ def definition(*, hadoop=False):
         return {"Type": "Choice", "Choices": [{"Condition": "{% true %}", "Next": destination}],
                 "Default": default}
 
-    def asset():
-        verified = choice("VerifiedAsset", "InvalidAsset")
+    def asset(index):
+        verified = choice(f"VerifiedAsset{index}", f"InvalidAsset{index}")
         verified["Choices"][0]["Condition"] = (
             "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 1048576 "
             "and $states.input.ChecksumType = 'FULL_OBJECT' "
             "and $states.input.ChecksumSHA256 = '" + "a" * 43 + "=' %}"
         )
-        return {"StartAt": "HeadAsset", "States": {
-            "HeadAsset": {"Type": "Task", "Resource": "arn:aws:states:::aws-sdk:s3:headObject",
-                          "Arguments": {"ChecksumMode": "ENABLED"}, "Next": "VerifyAsset"},
-            "VerifyAsset": verified,
-            "VerifiedAsset": {"Type": "Succeed"}, "InvalidAsset": {"Type": "Fail"},
+        return {"StartAt": f"HeadAsset{index}", "States": {
+            f"HeadAsset{index}": {"Type": "Task", "Resource": "arn:aws:states:::aws-sdk:s3:headObject",
+                                  "Arguments": {"ChecksumMode": "ENABLED"}, "Next": f"VerifyAsset{index}"},
+            f"VerifyAsset{index}": verified,
+            f"VerifiedAsset{index}": {"Type": "Succeed"}, f"InvalidAsset{index}": {"Type": "Fail"},
         }}
 
     def task(resource, next_state, on_error="TerminateFailed"):
@@ -89,7 +89,7 @@ def definition(*, hadoop=False):
             "ValidateRequest": choice("UseRequest", "InvalidRequest"),
             "InvalidRequest": {"Type": "Fail"}, "InvalidInput": {"Type": "Fail"},
             "UseRequest": {"Type": "Pass", "Next": "HeadBoundedInput" if hadoop else "CheckReleaseArtifacts"},
-            "CheckReleaseArtifacts": {"Type": "Parallel", "Branches": [asset() for _ in range(3 if hadoop else 2)],
+            "CheckReleaseArtifacts": {"Type": "Parallel", "Branches": [asset(index) for index in range(3 if hadoop else 2)],
                                       "Next": "CreateCluster", "Catch": catches("InvalidInput")},
             "CreateCluster": {
                 "Type": "Task", "Resource": "arn:aws:states:::elasticmapreduce:createCluster",

@@ -218,18 +218,20 @@ def check_assets(states, hadoop):
     ops.require(parallel.get("Type") == "Parallel" and parallel.get("Next") == "CreateCluster"
                 and rejects_to(parallel, "InvalidInput") and len(parallel["Branches"]) == (3 if hadoop else 2),
                 "approved workflow can bypass release artifact checks")
-    for branch in parallel["Branches"]:
-        scope = branch["States"]
-        head, check = scope["HeadAsset"], scope["VerifyAsset"]
+    # State names are unique machine-wide, so branch i names its four states with suffix i.
+    for index, branch in enumerate(parallel["Branches"]):
+        scope = branch.get("States", {})
+        names = [f"{stem}{index}" for stem in ("HeadAsset", "VerifyAsset", "VerifiedAsset", "InvalidAsset")]
+        head, check, verified, invalid = (scope.get(name, {}) for name in names)
         choices = check.get("Choices", [])
-        ops.require(branch.get("StartAt") == "HeadAsset" and head.get("Type") == "Task"
+        ops.require(branch.get("StartAt") == names[0] and head.get("Type") == "Task"
                     and head.get("Resource") == "arn:aws:states:::aws-sdk:s3:headObject"
                     and head.get("Arguments", {}).get("ChecksumMode") == "ENABLED"
-                    and state_routes(head) == {"VerifyAsset"} and check.get("Type") == "Choice"
+                    and state_routes(head) == {names[1]} and check.get("Type") == "Choice"
                     and len(choices) == 1 and release.matches(ASSET_CHECK, choices[0].get("Condition"))
-                    and choices[0].get("Next") == "VerifiedAsset" and check.get("Default") == "InvalidAsset"
-                    and scope["VerifiedAsset"].get("Type") == "Succeed" and scope["InvalidAsset"].get("Type") == "Fail"
-                    and not state_routes(scope["VerifiedAsset"]) and not state_routes(scope["InvalidAsset"]),
+                    and choices[0].get("Next") == names[2] and check.get("Default") == names[3]
+                    and verified.get("Type") == "Succeed" and invalid.get("Type") == "Fail"
+                    and not state_routes(verified) and not state_routes(invalid),
                     "approved workflow lacks bounded artifact checksum enforcement")
 
 

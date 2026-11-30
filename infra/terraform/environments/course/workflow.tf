@@ -396,10 +396,12 @@ locals {
       })), jsondecode(local.pipeline_four_stage || local.pipeline_spark_stage ? jsonencode({
       CheckReleaseArtifacts = {
         Type = "Parallel"
-        Branches = [for asset in local.pipeline_verified_assets : {
-          StartAt = "HeadAsset"
+        # Step Functions needs state names unique across the whole machine, Parallel branches
+        # included, so each branch suffixes its four names with its asset index.
+        Branches = [for index, asset in local.pipeline_verified_assets : {
+          StartAt = "HeadAsset${index}"
           States = {
-            HeadAsset = {
+            "HeadAsset${index}" = {
               Type     = "Task"
               Resource = "arn:aws:states:::aws-sdk:s3:headObject"
               Arguments = {
@@ -409,9 +411,9 @@ locals {
                 ChecksumMode        = "ENABLED"
               }
               TimeoutSeconds = 20
-              Next           = "VerifyAsset"
+              Next           = "VerifyAsset${index}"
             }
-            VerifyAsset = {
+            "VerifyAsset${index}" = {
               Type = "Choice"
               Choices = [{
                 Condition = join(" ", [
@@ -419,12 +421,12 @@ locals {
                   "and $states.input.ChecksumType = 'FULL_OBJECT'",
                   "and $states.input.ChecksumSHA256 = '${asset.checksum}' %}",
                 ])
-                Next = "VerifiedAsset"
+                Next = "VerifiedAsset${index}"
               }]
-              Default = "InvalidAsset"
+              Default = "InvalidAsset${index}"
             }
-            VerifiedAsset = { Type = "Succeed" }
-            InvalidAsset  = { Type = "Fail", Error = "PinnedReleaseAssetUnavailable" }
+            "VerifiedAsset${index}" = { Type = "Succeed" }
+            "InvalidAsset${index}"  = { Type = "Fail", Error = "PinnedReleaseAssetUnavailable" }
           }
         }]
         Catch = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
