@@ -22,16 +22,16 @@ passed (revisionId 7aa3140a-d26b-4b03-b393-3a937a884640), starts off on :8.
 
 C enables starts for the one admitted run, which must start before 14:00 CST.
 
-APPROVED-COMMIT: 76b58b1b28c023c5977c839fc46875507b5d1e41
+C landed: "Apply complete! Resources: 0 added, 3 changed, 0 destroyed.", version :9,
+receipt fd6e625a; run p15-spark-100k-2 approved at b44f7c2 (manifest 3be1e4f0) and started.
+
+## Release at Y: runtime ec56547 over the X pipeline, loader and three-Region ingestion window
+
+APPROVED-COMMIT: ec56547ce06834f1e92fd6973a4d71291b911eed
 APPROVED-ENVIRONMENT: course
-APPROVED-PLAN-SHA256: 4e9c92ad690fa4bf49513e12a01dfa11267076d792686a10f472758b3ff91f60
-COST-ESTIMATE-USD: 1.40
-BUDGET-REMAINING-USD: 22.20
-APPROVED-RUN-ID: p15-spark-100k-2
-APPROVED-AWS-ACCOUNT: 762197749394
-APPROVED-AWS-PROFILE: scholarchain-project
-APPROVED-STATE-MACHINE-ARN: arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline
-APPROVED-RUN-LIMIT-USD: 1.40
+APPROVED-IMAGE-CONFIG-DIGEST: sha256:66db9347421ccf21e265e87d5f6b647a19a48feba34e0a3fabdf5d120a8e49bb
+IMAGE-PUSH-COST-ESTIMATE-USD: 0.01
+BUDGET-REMAINING-USD: 20.80
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
 APPROVED-STAGING-COMMIT: 76b58b1b28c023c5977c839fc46875507b5d1e41
 APPROVED-STAGING-ENVIRONMENT: course
@@ -46,6 +46,3 @@ STAGING-BUDGET-REMAINING-USD: 22.66
 APPROVED-ARCHIVE-PREFLIGHT-KEY: windows/preflight/43410296af148b364a8bb6b25bc6bef1de355f4f/s1-archive-key-probe.txt
 ARCHIVE-PREFLIGHT-COST-ESTIMATE-USD: 0.00
 ARCHIVE-KEY-RETIREMENT-DATE: 2026-12-28
-APPROVED-STATE-MACHINE-VERSION-ARN: arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline:9
-APPROVED-DEPLOYMENT-RECEIPT-SHA256: fd6e625aee1cc9f6d04f6d1769ab85007845370f2ef95e96a168552d9cc084a2
-APPROVED-EXPERIMENT-MANIFEST-SHA256: 3be1e4f0eee1de485af5dad545e3433cb998a94b286ed6aa98b49fd24f0c8ca4
