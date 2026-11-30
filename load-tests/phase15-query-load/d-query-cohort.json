@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "cohortId": "d-fused-coauthor-breadth-v1",
+  "note": "Fixed fused-query mix for experiment D, reused in order at every load level. The template is the Phase 14 deployed smoke question; only the year window varies.",
+  "questions": [
+    {
+      "id": "DQ-01",
+      "question": "Who has the most distinct coauthors from 1989 to 2026?"
+    },
+    {
+      "id": "DQ-02",
+      "question": "Who has the most distinct coauthors from 1990 to 1999?"
+    },
+    {
+      "id": "DQ-03",
+      "question": "Who has the most distinct coauthors from 2000 to 2009?"
+    },
+    {
+      "id": "DQ-04",
+      "question": "Who has the most distinct coauthors from 2010 to 2019?"
+    },
+    {
+      "id": "DQ-05",
+      "question": "Who has the most distinct coauthors from 2020 to 2026?"
+    },
+    {
+      "id": "DQ-06",
+      "question": "Who has the most distinct coauthors from 1995 to 2005?"
+    },
+    {
+      "id": "DQ-07",
+      "question": "Who has the most distinct coauthors from 2005 to 2015?"
+    },
+    {
+      "id": "DQ-08",
+      "question": "Who has the most distinct coauthors from 2015 to 2026?"
+    },
+    {
+      "id": "DQ-09",
+      "question": "Who has the most distinct coauthors from 2000 to 2026?"
+    },
+    {
+      "id": "DQ-10",
+      "question": "Who has the most distinct coauthors from 2010 to 2026?"
+    }
+  ]
+}

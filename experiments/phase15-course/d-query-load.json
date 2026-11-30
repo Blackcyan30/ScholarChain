@@ -4,7 +4,25 @@
   "region": "us-east-2",
   "experiment_id": "d-query-load",
   "operation": "query_load",
-  "estimated_cost_usd": "0.75",
+  "plan": "A",
+  "estimated_cost_usd": "0.40",
+  "cost_limit_usd": "0.75",
+  "cost_basis": "docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md#3-three-plans",
+  "timeout_seconds": 1800,
+  "serves": [
+    {
+      "line": 2029,
+      "text": "Run at least four concurrency levels such as 1, 10, 50, and 100 concurrent clients, adjusted for budget."
+    },
+    {
+      "line": 2030,
+      "text": "Measure p50, p95, p99 latency, throughput, error rate, ECS task count, CPU, memory, Neptune latency, DynamoDB throttles, vector-query latency, and LLM latency."
+    },
+    {
+      "line": 2779,
+      "text": "D15 | Experiment package | Manifests, load generators, raw metrics, derived plots, elasticity evidence, and failure run"
+    }
+  ],
   "execution": {
     "commit_sha": null,
     "run_id": null,
@@ -23,37 +41,70 @@
   },
   "dataset_requirements": {
     "serving_graph_run_id": null,
-    "query_cohort_manifest_sha256": null,
+    "query_cohort": {
+      "path": "load-tests/phase15-query-load/d-query-cohort.json",
+      "sha256": "ef35a4b355ebe10e282888178f3bd74a3b352c9e92e09b57eff0081322067174"
+    },
     "reuse_fixed_case_mix_across_levels": true
   },
   "configuration": {
     "protocol": "synchronous query POST",
     "retrieval_mode": "fused",
+    "retrieval": {
+      "graphLimit": 8,
+      "vectorLimit": 5,
+      "maxPathDepth": 2
+    },
     "load_levels": [
       {
         "concurrent_clients": 1,
-        "max_post_requests": 100
+        "max_post_requests": 40,
+        "max_level_seconds": 600
       },
       {
         "concurrent_clients": 10,
-        "max_post_requests": 100
+        "max_post_requests": 60,
+        "max_level_seconds": 300
       },
       {
         "concurrent_clients": 50,
-        "max_post_requests": 200
+        "max_post_requests": 100,
+        "max_level_seconds": 300
       },
       {
         "concurrent_clients": 100,
-        "max_post_requests": 200
+        "max_post_requests": 100,
+        "max_level_seconds": 300
       }
     ],
+    "inter_level_pause_seconds": 30,
     "distinct_idempotency_key_per_intent": true,
-    "retry_requests": false
+    "retry_requests": false,
+    "load_generator": {
+      "path": "load-tests/phase15-query-load/loadgen.py",
+      "sha256": "eda9a422fc2bef580ac4b7b99d2a6f4a3de9cdb25c478c0a3359f2012aec8036"
+    },
+    "derivation": {
+      "path": "load-tests/phase15-query-load/derive.py",
+      "sha256": "3b0ed12efaf4e5a0c5737673568abd1e05ed1f2dbe44e154d7a70b042f255909"
+    },
+    "shared_window": {
+      "id": "phase15-def-window",
+      "order": [
+        "d-query-load",
+        "e-retrieval-modes",
+        "f-recovery"
+      ],
+      "starts_after": "integrated vector ingestion drained: visible and in-flight depth 0",
+      "seconds": 5400,
+      "estimated_cost_usd": "0.55",
+      "cost_limit_usd": "1.36"
+    }
   },
   "limits": {
-    "elapsed_seconds": 2700,
+    "elapsed_seconds": 1800,
     "max_request_elapsed_ms": 20000,
-    "max_post_requests": 600,
+    "max_post_requests": 300,
     "max_query_tasks": 2,
     "total_window_runtime_tasks": 4
   },
@@ -62,7 +113,8 @@
     "tested archive-before-retirement for the signed window",
     "synchronized UTC timestamps and recorded metric sampling interval",
     "exact query cohort and serving slice pinned before load",
-    "deployed load tracing and reviewed query-role scaling policy"
+    "deployed load tracing and reviewed query-role scaling policy",
+    "integrated ingestion drained, so query embeds do not compete with it for Titan quota"
   ],
   "evidence": {
     "raw_path_template": "experiments/phase15-course/raw/<run-id>/",
@@ -102,6 +154,23 @@
         "observed charges when available",
         "shared and retained allocation",
         "outstanding resources"
+      ],
+      "generator.json": [
+        "generator and manifest digests",
+        "levels and caps",
+        "raw file digests",
+        "terminal outcome"
+      ],
+      "levels.jsonl": [
+        "planned and sent POSTs",
+        "not started",
+        "maximum overlap",
+        "stop reason",
+        "UTC start and end"
+      ],
+      "summary.json": [
+        "requests sent",
+        "COMPLETE or INCOMPLETE status"
       ]
     },
     "derived_metrics": [
@@ -112,7 +181,8 @@
       "error rate",
       "sample counts",
       "pending rate"
-    ]
+    ],
+    "derived_path_template": "experiments/phase15-course/derived/<run-id>/"
   },
   "results": null
 }

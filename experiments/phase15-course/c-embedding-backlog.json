@@ -3,8 +3,30 @@
   "state": "DRAFT",
   "region": "us-east-2",
   "experiment_id": "c-embedding-backlog",
-  "operation": "embedding_backlog",
-  "estimated_cost_usd": "0.45",
+  "operation": "embedding_backlog_from_integrated_ingestion",
+  "plan": "A",
+  "estimated_cost_usd": "0.00",
+  "cost_limit_usd": "0.00",
+  "cost_basis": "docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md#3-three-plans",
+  "timeout_seconds": 14400,
+  "serves": [
+    {
+      "line": 2025,
+      "text": "Enqueue a controlled number of text chunks."
+    },
+    {
+      "line": 2026,
+      "text": "Observe SQS queue depth, embedding-worker task count, throughput, retry count, and drain time."
+    },
+    {
+      "line": 2056,
+      "text": "Embedding workers | ECS target tracking or step scaling on SQS backlog per task | Queue depth, desired and running tasks, drain time"
+    },
+    {
+      "line": 2065,
+      "text": "At least one scale-out and one scale-in event are shown."
+    }
+  ],
   "execution": {
     "commit_sha": null,
     "run_id": null,
@@ -22,10 +44,11 @@
     "sha256": "b534074611a625ca29fb3537d671be3f8632ec9725a0fcf7e28a9b94f8ebf248"
   },
   "dataset_requirements": {
-    "from_integrated_text_corpus": true,
-    "exact_distinct_chunks": 1000,
+    "bound_to": "integrated",
+    "exact_distinct_chunks": 10000,
     "same_input_on_replay": {
       "source_publication_run_id": null,
+      "ordered_chunk_ids_sha256": null,
       "input_cohort_manifest_sha256": null,
       "embedding_model_id": "amazon.titan-embed-text-v2:0",
       "embedding_model_version": null,
@@ -39,32 +62,52 @@
   },
   "configuration": {
     "scale_on": "SQS backlog per running task",
-    "starting_workers": 1,
-    "shard_count": 20,
-    "chunks_per_shard": 50,
+    "backlog_target_messages_per_task": 4,
+    "backlog_counts_in_flight": true,
+    "starting_workers": 0,
+    "spark_partitions": 16,
+    "max_chunks_per_message": 1024,
+    "message_count": 16,
+    "enqueue": "each of the 16 S3_VECTORS shard lines sent once by the vector-ingestion runner at the start of integrated ingestion",
+    "expected_capacity_path": [
+      0,
+      1,
+      2,
+      1,
+      0
+    ],
+    "required_events": [
+      "scale_out",
+      "scale_in"
+    ],
     "count_idempotent_replays_separately": true,
-    "run_scoped_queue_required": true,
-    "expected_first_writes": 1000,
+    "same_queue_as_integrated_ingestion": true,
+    "expected_first_writes": 10000,
+    "titan_requests_per_minute": 60,
     "publication": {
-      "identity": "new_experiment_publication",
+      "identity": "integrated_publication",
       "run_id": null,
-      "require_distinct_from_source_run": true,
+      "require_distinct_from_source_run": false,
       "require_empty_initial_output": true
     }
   },
   "limits": {
-    "elapsed_seconds": 3600,
+    "elapsed_seconds": 14400,
     "max_embedding_workers": 2,
     "max_injections": 1,
-    "max_messages": 20,
+    "max_messages": 16,
+    "max_receive_count_before_dlq": 3,
+    "added_cost_usd": "0.00",
     "total_window_runtime_tasks": 4
   },
   "prerequisites": [
-    "reviewed deployed image and per-role limits",
-    "tested archive-before-retirement for the signed window",
+    "one SQS message per Spark S3_VECTORS shard line, at most 1,024 chunks each (P15-T1 findings)",
+    "runtime_worker_backlog_target = 4 and runtime_worker_backlog_counts_in_flight = true in the applied plan",
+    "send rule: 16 messages exceed the target 4 x 2 workers",
+    "storage-engineer shard-contract test and per-delivery outcome summary (P15-T1 findings)",
+    "integrated publication run ID and ordered chunk ID digest bound before enqueue",
     "synchronized UTC timestamps and recorded metric sampling interval",
-    "approved producer builds fresh run-scoped manifests from the pinned source cohort",
-    "reviewed ECS backlog policy can scale to two then back to one"
+    "the worker can scale 0 to 1 on wake, 1 to 2 on backlog and back in on drain"
   ],
   "evidence": {
     "raw_path_template": "experiments/phase15-course/raw/<run-id>/",
@@ -105,7 +148,8 @@
         "shared and retained allocation",
         "outstanding resources"
       ]
-    }
+    },
+    "window": "the integrated vector-ingestion window; no separate enqueue"
   },
   "results": null
 }

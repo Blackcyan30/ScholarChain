@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -15,6 +16,9 @@ import validate_drafts as validator
 class DraftValidationTest(unittest.TestCase):
     def validate(self, name, draft):
         validator.validate_draft(name, draft, validator.EXPECTED[name])
+
+    def drafts(self):
+        return {name: self.read(name) for name in validator.EXPECTED}
 
     def read(self, name):
         return validator.read_json(validator.HERE / f"{name}.json")
@@ -82,7 +86,7 @@ class DraftValidationTest(unittest.TestCase):
 
     def test_rejects_live_load_binding(self):
         draft = self.read("d-query-load")
-        draft["dataset_requirements"]["query_cohort_manifest_sha256"] = "a" * 64
+        draft["dataset_requirements"]["serving_graph_run_id"] = "integrated-run-1"
         with self.assertRaises(ValueError):
             self.validate("d-query-load", draft)
 
@@ -97,17 +101,123 @@ class DraftValidationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.validate("d-query-load", draft)
 
-    def test_backlog_and_recovery_have_fresh_empty_publications(self):
-        for name in ("c-embedding-backlog", "f-recovery"):
+    def test_recovery_has_a_fresh_empty_publication(self):
+        draft = self.read("f-recovery")
+        publication = draft["configuration"]["publication"]
+        self.assertEqual(publication["identity"], "new_experiment_publication")
+        self.assertIsNone(publication["run_id"])
+        self.assertTrue(publication["require_empty_initial_output"])
+        publication["identity"] = "integrated_publication"
+        with self.assertRaises(ValueError):
+            self.validate("f-recovery", draft)
+
+    def test_backlog_is_bound_to_the_integrated_publication(self):
+        draft = self.read("c-embedding-backlog")
+        self.assertEqual(draft["dataset_requirements"]["bound_to"], "integrated")
+        self.assertEqual(draft["dataset_requirements"]["exact_distinct_chunks"], 10000)
+        publication = draft["configuration"]["publication"]
+        self.assertEqual(publication["identity"], "integrated_publication")
+        publication["identity"] = "new_experiment_publication"
+        with self.assertRaises(ValueError):
+            self.validate("c-embedding-backlog", draft)
+
+    def test_backlog_scales_out_past_the_per_task_target(self):
+        drafts = self.drafts()
+        validator.validate_suite(drafts)
+        backlog = drafts["c-embedding-backlog"]
+        configuration = backlog["configuration"]
+        self.assertEqual((configuration["message_count"],
+                          configuration["backlog_target_messages_per_task"]), (16, 4))
+        self.assertTrue(configuration["backlog_counts_in_flight"])
+        # The P15-T1 send rule: messages > target x maximum workers.
+        configuration["backlog_target_messages_per_task"] = 8
+        with self.assertRaisesRegex(ValueError, "scale"):
+            validator.validate_suite(drafts)
+
+        drafts = self.drafts()
+        drafts["c-embedding-backlog"]["configuration"]["backlog_target_messages_per_task"] = 100
+        with self.assertRaisesRegex(ValueError, "scale"):
+            validator.validate_suite(drafts)
+
+        drafts = self.drafts()
+        drafts["c-embedding-backlog"]["configuration"]["message_count"] = 9
+        drafts["c-embedding-backlog"]["limits"]["max_messages"] = 9
+        with self.assertRaisesRegex(ValueError, "arithmetic"):
+            validator.validate_suite(drafts)
+
+        drafts = self.drafts()
+        drafts["c-embedding-backlog"]["configuration"]["message_count"] = 17
+        with self.assertRaisesRegex(ValueError, "arithmetic"):
+            validator.validate_suite(drafts)
+
+    def test_integrated_window_covers_the_backlog_with_margin(self):
+        drafts = self.drafts()
+        integrated = drafts["integrated"]["limits"]
+        self.assertGreaterEqual(integrated["priced_neptune_alb_seconds"],
+                                drafts["c-embedding-backlog"]["timeout_seconds"])
+        drafts["integrated"]["limits"]["priced_neptune_alb_seconds"] = 10800
+        with self.assertRaisesRegex(ValueError, "window"):
+            validator.validate_suite(drafts)
+        drafts = self.drafts()
+        drafts["integrated"]["timeout_seconds"] = 18000
+        drafts["integrated"]["limits"]["elapsed_seconds"] = 18000
+        with self.assertRaisesRegex(ValueError, "margin"):
+            validator.validate_suite(drafts)
+
+    def test_every_manifest_states_cost_limit_timeout_and_spec_line(self):
+        for name in validator.EXPECTED:
             with self.subTest(name=name):
                 draft = self.read(name)
-                publication = draft["configuration"]["publication"]
-                self.assertEqual(publication["identity"], "new_experiment_publication")
-                self.assertIsNone(publication["run_id"])
-                self.assertTrue(publication["require_empty_initial_output"])
-                publication["identity"] = "integrated_publication"
-                with self.assertRaises(ValueError):
-                    self.validate(name, draft)
+                self.assertGreaterEqual(Decimal(draft["cost_limit_usd"]),
+                                        Decimal(draft["estimated_cost_usd"]))
+                self.assertEqual(draft["timeout_seconds"], draft["limits"]["elapsed_seconds"])
+                self.assertTrue(draft["serves"])
+                validator.verify_serves(draft["serves"])
+        draft = self.read("d-query-load")
+        draft["serves"][0]["text"] = "Run at least two concurrency levels."
+        with self.assertRaisesRegex(ValueError, "spec line"):
+            validator.verify_serves(draft["serves"])
+        draft = self.read("d-query-load")
+        draft["timeout_seconds"] = 3600
+        with self.assertRaises(ValueError):
+            self.validate("d-query-load", draft)
+        draft = self.read("b-burst")
+        draft["cost_limit_usd"] = "1.00"
+        with self.assertRaises(ValueError):
+            self.validate("b-burst", draft)
+
+    def test_query_load_is_plan_a_and_the_generator_accepts_it(self):
+        draft = self.read("d-query-load")
+        levels = draft["configuration"]["load_levels"]
+        self.assertEqual([(lv["concurrent_clients"], lv["max_post_requests"]) for lv in levels],
+                         [(1, 40), (10, 60), (50, 100), (100, 100)])
+        plan = validator.loadgen.d_plan(draft)
+        self.assertEqual(sum(level["posts"] for level in plan["levels"]), 300)
+        levels[2]["max_post_requests"] = 200
+        with self.assertRaises(ValueError):
+            self.validate("d-query-load", draft)
+        retrieval = self.read("e-retrieval-modes")
+        self.assertEqual(len(validator.loadgen.e_plan(retrieval)["cells"]), 90)
+
+    def test_shared_window_holds_d_e_f_back_to_back(self):
+        drafts = self.drafts()
+        window = drafts["d-query-load"]["configuration"]["shared_window"]
+        self.assertEqual(window["seconds"], sum(drafts[name]["timeout_seconds"]
+                                                for name in window["order"]))
+        self.assertEqual(window["seconds"], 5400)
+        drafts["f-recovery"]["configuration"]["shared_window"] = dict(window, seconds=10800)
+        with self.assertRaisesRegex(ValueError, "window"):
+            validator.validate_suite(drafts)
+
+    def test_baseline_reuses_the_integrated_trace_at_zero_added_cost(self):
+        draft = self.read("a-baseline")
+        self.assertEqual(draft["configuration"]["reuse_trace_of"], "integrated")
+        self.assertEqual((draft["estimated_cost_usd"], draft["limits"]["added_cost_usd"]),
+                         ("0.00", "0.00"))
+        self.assertEqual(draft["configuration"]["fallback"]["estimated_cost_usd"], "1.50")
+        draft["limits"]["spot_task_nodes"] = 1
+        with self.assertRaises(ValueError):
+            self.validate("a-baseline", draft)
 
     def test_recovery_requires_first_write_and_zero_duplicate_writes(self):
         draft = self.read("f-recovery")
@@ -169,7 +279,9 @@ class PinAndMainTest(unittest.TestCase):
         return out.getvalue()
 
     def test_current_drafts_pass_main_and_pins(self):
-        self.assertIn("Validated 7 DRAFT manifests", self.run_main(validator.HERE))
+        output = self.run_main(validator.HERE)
+        self.assertIn("Validated 7 DRAFT manifests", output)
+        self.assertIn("Plan A manifests: expected $5.20, limit $9.65", output)
         pin = validator.read_json(validator.HERE / "a-baseline.json")["input_registry"]
         validator.verify_pin(pin, validator.REGISTRY)
 
@@ -192,6 +304,18 @@ class PinAndMainTest(unittest.TestCase):
         path.write_text(json.dumps(draft), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "stale pin"):
             self.run_main(here)
+
+    def test_stale_generator_or_cohort_pin_fails_main(self):
+        for field in ("load_generator", "query_cohort"):
+            with self.subTest(field=field):
+                here = self.scratch()
+                path = here / "d-query-load.json"
+                draft = json.loads(path.read_text(encoding="utf-8"))
+                section = "configuration" if field == "load_generator" else "dataset_requirements"
+                draft[section][field]["sha256"] = "0" * 64
+                path.write_text(json.dumps(draft), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "stale"):
+                    self.run_main(here)
 
     def test_registry_parse_tolerates_trailing_comments(self):
         text = (validator.REPO / validator.REGISTRY).read_text(encoding="utf-8")

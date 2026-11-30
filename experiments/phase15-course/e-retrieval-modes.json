@@ -4,7 +4,17 @@
   "region": "us-east-2",
   "experiment_id": "e-retrieval-modes",
   "operation": "retrieval_modes",
+  "plan": "A",
   "estimated_cost_usd": "0.30",
+  "cost_limit_usd": "0.30",
+  "cost_basis": "docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md#3-three-plans",
+  "timeout_seconds": 1800,
+  "serves": [
+    {
+      "line": 2033,
+      "text": "Compare graph-only, S3-Vectors-only, and fused retrieval."
+    }
+  ],
   "execution": {
     "commit_sha": null,
     "run_id": null,
@@ -39,13 +49,41 @@
       "vector-only",
       "fused"
     ],
+    "retrieval": {
+      "graphLimit": 8,
+      "vectorLimit": 5,
+      "maxPathDepth": 2
+    },
+    "max_evidence_gets_per_response": 10,
     "exact_case_mode_matrix": true,
     "same_window_and_labels_per_case": true,
     "unique_key_per_case_and_mode": true,
-    "optional_opensearch_is_outside_this_bound": true
+    "retry_requests": false,
+    "optional_opensearch_is_outside_this_bound": true,
+    "load_generator": {
+      "path": "load-tests/phase15-query-load/loadgen.py",
+      "sha256": "eda9a422fc2bef580ac4b7b99d2a6f4a3de9cdb25c478c0a3359f2012aec8036"
+    },
+    "derivation": {
+      "path": "load-tests/phase15-query-load/derive.py",
+      "sha256": "3b0ed12efaf4e5a0c5737673568abd1e05ed1f2dbe44e154d7a70b042f255909"
+    },
+    "shared_window": {
+      "id": "phase15-def-window",
+      "order": [
+        "d-query-load",
+        "e-retrieval-modes",
+        "f-recovery"
+      ],
+      "starts_after": "integrated vector ingestion drained: visible and in-flight depth 0",
+      "seconds": 5400,
+      "estimated_cost_usd": "0.55",
+      "cost_limit_usd": "1.36"
+    }
   },
   "limits": {
     "elapsed_seconds": 1800,
+    "max_request_elapsed_ms": 20000,
     "max_post_requests": 90,
     "max_evidence_get_requests": 900,
     "total_window_runtime_tasks": 4
@@ -71,7 +109,7 @@
         "UTC start and end",
         "terminal outcome"
       ],
-      "responses.jsonl": [
+      "requests.jsonl": [
         "case ID",
         "mode",
         "retrieval ranks",
@@ -93,6 +131,16 @@
         "observed charges when available",
         "shared and retained allocation",
         "outstanding resources"
+      ],
+      "generator.json": [
+        "generator and manifest digests",
+        "evidence read count",
+        "raw file digests",
+        "terminal outcome"
+      ],
+      "summary.json": [
+        "requests sent",
+        "COMPLETE or INCOMPLETE status"
       ]
     },
     "derived_metrics": [
@@ -103,7 +151,8 @@
       "claim support",
       "abstention quality",
       "latency by mode"
-    ]
+    ],
+    "derived_path_template": "experiments/phase15-course/derived/<run-id>/"
   },
   "results": null
 }
