@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "state": "APPROVED",
+  "experimentId": "ingestion",
+  "mode": "vector-ingestion",
+  "commit": "<RELEASE_REVISION_COMMIT>",
+  "region": "us-east-2",
+  "environment": "course",
+  "account": "762197749394",
+  "profile": "scholarchain-project",
+  "runId": "p15-ingest-100k-1",
+  "limits": {
+    "workflowSeconds": 14400,
+    "pollSeconds": 30,
+    "maxCostUsd": "1.85"
+  },
+  "deploymentReceiptSha256": "<RELEASE_READY_RECEIPT_SHA256>",
+  "ingestion": {
+    "publication": {
+      "prefix": "<SPARK_PUBLICATION_PREFIX>",
+      "loadManifestsSha256": "<LOAD_MANIFESTS_NDJSON_SHA256>"
+    },
+    "priorVectors": "<PRIOR_VECTORS>",
+    "priorDeadLetters": "<PRIOR_DEAD_LETTERS>",
+    "minChunks": 10000,
+    "maxChunks": 11000,
+    "maxMessages": "<S3_VECTORS_LINE_COUNT>",
+    "expectedFirstWrites": "<SUM_RECORDCOUNT_MINUS_PRIOR_SHARD_WRITES>",
+    "scaling": {
+      "targetPerTask": 4,
+      "countsInFlight": true,
+      "minCapacity": "<RUNTIME_WORKER_SCALING_MIN>",
+      "maxCapacity": "<RUNTIME_WORKER_SCALING_MAX>"
+    },
+    "drainSamples": 3
+  }
+}
