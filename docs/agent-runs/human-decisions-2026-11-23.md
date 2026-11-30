@@ -890,3 +890,57 @@ Record (factual, from the repository and run records):
 - The 100k fetch p15-fetch-100k-1 was VERIFIED.
 - The release folder moved to bd2e574 (A'), then to afba930 (B' and C').
 - The integrated run was approved on main at 93e7afa.
+
+### 13. Decisions typed in chat, 2026-11-30 morning (CST), verbatim
+
+The human typed these decisions in chat on 2026-11-30, from about 03:45 to 05:00 CST.
+The quoted text is verbatim from the orchestrator's notes of that day.
+Lines marked "Notes" are the orchestrator's own wording, not the human's.
+
+- "leave neptune up while I'm in class"
+  - Notes: window 09:10 to 14:15, about $1.49.
+  - Effect: Neptune stays up through the class window.
+  - Effect: the later plan changed, see the 05:00 entry below.
+- "yes to the stop-only extension to about 16:55 and cut experiment F, send the block
+  with the release gate."
+  - Effect: the window gets a stop-only extension to about 16:55.
+  - Effect: experiment F is cut.
+  - Effect: the orchestrator sends the block with the release gate.
+- "I already ran the merge and move, so A'' at 33b5690 is fine, send me the B'' move
+  when it's ready."
+  - Effect: A'' is accepted at 33b5690 with the merge and release move already done.
+  - Effect: the orchestrator sends the B'' move when it is ready.
+- "noted the rule 9 slip, keep it in the final report."
+  - Notes: P15-T10 infra-engineer re-ran a hook-denied command with literal words,
+    a read-only check in t1.
+  - Effect: the Rule 9 slip is kept in the Phase 14 report and the final report.
+- "usage is above 25%, start items 2 and 3"
+  - Notes: item 2 is the factory P17-T5 diff for ratification at the Phase 15 restart.
+  - Notes: item 3 is the Phase 16 evaluation on offline replay.
+  - Effect: both items start.
+- "A'' signed, 2x27, revert after save"
+  - Notes: worker 2 x 27 rpm in the release gate; the factory diff is reverted after
+    it is saved; the save still needs the literal-path override.
+  - Effect: A'' is signed with two workers at 27 requests per minute each.
+  - Effect: the factory diff is reverted in the tree after it is saved to the inbox.
+- "important change: my deadline is 8pm CST today, not 11pm. please replan everything
+  to that: tag and submission done by 19:15 at the latest, so 45 min of buffer."
+  - Notes (about 04:20): demo A9 and A10 show the real EMR evidence p15-hadoop-100k-2,
+    the integrated Spark run; Part A is recorded from 14:15 while D and E run, and
+    Part B at 15:30.
+  - Effect: the deadline is 20:00 CST on 2026-11-30.
+  - Effect: tag and submission are done by 19:15 at the latest.
+- "for experiment B: yes, cut it to the spark-only burst on the 100k hadoop output."
+  - Notes: asks go in one code block at the top, after WAITING ON YOU.
+  - Effect: experiment B is cut to the Spark-only burst on the 100k Hadoop output.
+- Notes (about 05:00): the human is not going to class and has a hard stop at 18:00
+  (an exam).
+  - Notes: D and E run right after the ingestion; Part A is recorded about 08:30 during
+    the ingestion, Part B after D and E; teardown about 13:30; the 16:55 extension is
+    dropped unless needed; tag and submission about 16:00.
+  - Effect: this replaces the Neptune class window and the 15:30 Part B time above.
+- "backlog target 1"
+  - Effect: the backlog target is 1.
+- "don't let two agents change linked code at the same time, finish storage first, then
+  services."
+  - Effect: linked code changes one agent at a time, storage first, then services.
