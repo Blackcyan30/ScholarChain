@@ -17,8 +17,11 @@ locals {
       for id in sort(distinct(compact([var.runtime_answer_provider == "bedrock-mantle" ? null : var.runtime_answer_model_id, var.runtime_embedding_model_id]))) :
       "arn:aws:bedrock:${var.region}::foundation-model/${id}"
     ]
+    # P15-T32: the worker may embed in each listed Region (var.region alone when unset); the
+    # query path stays in var.region.
     worker = var.runtime_embedding_model_id == null ? [] : [
-      "arn:aws:bedrock:${var.region}::foundation-model/${var.runtime_embedding_model_id}",
+      for region in sort(local.runtime_worker_embedding_regions) :
+      "arn:aws:bedrock:${region}::foundation-model/${var.runtime_embedding_model_id}"
     ]
   }
   runtime_neptune_data_arns = var.runtime_neptune_connection == null ? [] : [

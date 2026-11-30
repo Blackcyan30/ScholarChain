@@ -3,14 +3,19 @@ package scholarchain.storage.embeddings
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
 import java.time.Duration
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import java.util.concurrent.ConcurrentHashMap
 
 import scala.util.control.NonFatal
 
 import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration
 import software.amazon.awssdk.core.SdkBytes
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration
-import software.amazon.awssdk.core.exception.SdkServiceException
+import software.amazon.awssdk.core.exception.{
+  ApiCallAttemptTimeoutException,
+  ApiCallTimeoutException,
+  SdkServiceException
+}
 import software.amazon.awssdk.retries.StandardRetryStrategy
 import software.amazon.awssdk.services.bedrockruntime.{
   BedrockRuntimeClient,
@@ -18,6 +23,7 @@ import software.amazon.awssdk.services.bedrockruntime.{
 }
 import software.amazon.awssdk.services.bedrockruntime.model.{
   InvokeModelRequest,
+  AccessDeniedException,
   ThrottlingException
 }
 
@@ -55,6 +61,15 @@ private[embeddings] final class RequestPacer(
     if requestsPerMinute <= 0 then 0L else 60000000000L / requestsPerMinute
   private var nextSlot = Long.MinValue
 
+  /** Nanoseconds until the next slot would start, without taking it; 0 when pacing is off. */
+  def waitNanos(): Long =
+    if intervalNanos <= 0 then 0L
+    else
+      synchronized {
+        val now = nanoTime()
+        if nextSlot == Long.MinValue then 0L else math.max(0L, nextSlot - now)
+      }
+
   /** Takes the next slot and waits for it, unless the wait would pass `deadlineNanos`.
     *
     * A refused request reserves no slot, so a caller that gives up never delays other threads.
@@ -90,19 +105,68 @@ final class BedrockTitanEmbedder private[embeddings] (
     config: BedrockEmbeddingConfig,
     sleep: Long => Unit = millis => Thread.sleep(millis),
     nanoTime: () => Long = () => System.nanoTime(),
-    random: () => Double = () => java.util.concurrent.ThreadLocalRandom.current().nextDouble()
+    random: () => Double = () => java.util.concurrent.ThreadLocalRandom.current().nextDouble(),
+    region: String = EmbeddingRegions.Primary,
+    extraRegions: Vector[(String, BedrockRuntimeClient)] = Vector.empty
 ) extends Embedder,
       AutoCloseable:
   require(client != null && config != null && sleep != null)
   require(nanoTime != null && random != null)
-  private val pacer = new RequestPacer(config.maxRequestsPerMinute, nanoTime, sleep)
+  private final case class Endpoint(name: String, client: BedrockRuntimeClient, pacer: RequestPacer)
+  private val endpoints: Vector[Endpoint] =
+    ((region -> client) +: extraRegions).map { case (name, regional) =>
+      require(regional != null, "region client is required")
+      Endpoint(name, regional, new RequestPacer(config.maxRequestsPerMinute, nanoTime, sleep))
+    }
+  require(
+    EmbeddingRegions.validate(endpoints.map(_.name)).isRight,
+    "invalid or duplicate embedding regions"
+  )
+  private val rotation = new AtomicInteger(0)
+  private val attemptsByRegion = new ConcurrentHashMap[String, java.lang.Long]()
+
+  /** Embed attempts started per region since creation (evidence for the run log). */
+  def attemptsPerRegion(): Map[String, Long] =
+    import scala.jdk.CollectionConverters.*
+    endpoints.map(e => e.name -> Option(attemptsByRegion.get(e.name)).fold(0L)(_.toLong)).toMap
+
+  private val log = org.slf4j.LoggerFactory.getLogger(classOf[BedrockTitanEmbedder])
+  private val unhealthy = ConcurrentHashMap.newKeySet[String]()
+  private val deniedByRegion = new ConcurrentHashMap[String, java.lang.Long]()
+
+  /** Regions marked unhealthy after an access denial, for the rest of the process. */
+  def unhealthyRegions(): Set[String] = endpoints.map(_.name).filter(unhealthy.contains).toSet
+
+  /** Access denials (403) seen per region since creation (evidence for the run log). */
+  def deniedPerRegion(): Map[String, Long] =
+    endpoints.map(e => e.name -> Option(deniedByRegion.get(e.name)).fold(0L)(_.toLong)).toMap
+
+  private def healthy: Vector[Endpoint] = endpoints.filterNot(e => unhealthy.contains(e.name))
+
+  private def isDenied(e: RuntimeException): Boolean = e match
+    case _: AccessDeniedException => true
+    case _                        => false
+
+  /** The region with the soonest free pacing slot, skipping `avoid` and unhealthy regions. */
+  private def choose(avoid: Option[Endpoint]): Endpoint =
+    val live = healthy match
+      case empty if empty.isEmpty => endpoints
+      case other                  => other
+    val pool = avoid.fold(live)(a => live.filterNot(_ eq a)) match
+      case empty if empty.isEmpty => live
+      case other                  => other
+    val start = rotation.getAndIncrement() & Int.MaxValue
+    pool.zipWithIndex.minBy { case (e, i) =>
+      (e.pacer.waitNanos(), (i - start % pool.size + pool.size) % pool.size)
+    }._1
+
   private val closed = new AtomicBoolean(false)
   private val MinCallMillis = 100L
 
   override val modelVersion: String = s"${config.modelId}@${config.revision}#${config.dimensions}"
 
   override def close(): Unit =
-    if closed.compareAndSet(false, true) then client.close()
+    if closed.compareAndSet(false, true) then endpoints.foreach(_.client.close())
 
   override def embed(normalizedText: String): Vector[Float] = embedCounted(normalizedText, () => ())
 
@@ -129,7 +193,8 @@ final class BedrockTitanEmbedder private[embeddings] (
     def remainingMillis: Long = (deadline - nanoTime()) / 1000000L
     var attempt = 0
     var delay = config.initialBackoffMillis
-    var last: Option[SdkServiceException] = None
+    var last: Option[RuntimeException] = None
+    var avoid: Option[Endpoint] = None
     def giveUp(): Nothing =
       throw last.getOrElse(
         ThrottlingException
@@ -138,7 +203,8 @@ final class BedrockTitanEmbedder private[embeddings] (
           .build()
       )
     while true do
-      if !pacer.acquire(deadline) then giveUp()
+      val target = choose(avoid)
+      if !target.pacer.acquire(deadline) then giveUp()
       val remaining = remainingMillis
       if remaining < MinCallMillis then giveUp()
       val timeout = math.min(config.callTimeoutMillis, remaining)
@@ -158,10 +224,25 @@ final class BedrockTitanEmbedder private[embeddings] (
         .build()
       attempt += 1
       onAttempt()
-      try return decode(client.invokeModel(request).body().asUtf8String())
+      attemptsByRegion.merge(target.name, 1L, (a, b) => a + b)
+      try return decode(target.client.invokeModel(request).body().asUtf8String())
       catch
-        case e: SdkServiceException if retryable(e) && attempt < config.maxAttempts =>
+        case e: RuntimeException
+            if isDenied(e) && (target ne endpoints.head) && attempt < config.maxAttempts &&
+              healthy.exists(_ ne target) =>
+          // A non-primary region without IAM or model access: skip it from now on.
           last = Some(e)
+          avoid = Some(target)
+          if unhealthy.add(target.name) then
+            log.warn(
+              "embedding region marked unhealthy region={} errorCode={}",
+              target.name,
+              "AccessDeniedException"
+            )
+          deniedByRegion.merge(target.name, 1L, (a, b) => a + b)
+        case e: RuntimeException if retryable(e) && attempt < config.maxAttempts =>
+          last = Some(e)
+          avoid = Some(target)
           val jittered = math.max(1L, (delay * (0.5 + 0.5 * random())).toLong)
           if jittered + MinCallMillis > remainingMillis then throw e
           sleep(jittered)
@@ -169,8 +250,14 @@ final class BedrockTitanEmbedder private[embeddings] (
           else math.min(config.maxBackoffMillis, delay * 2)
     throw new IllegalStateException("unreachable")
 
-  private def retryable(e: SdkServiceException): Boolean =
-    e.isInstanceOf[ThrottlingException] || e.statusCode() == 429 || e.statusCode() >= 500
+  /** Throttling and 5xx always; call timeouts only when another region can take the retry. */
+  private def retryable(e: RuntimeException): Boolean = e match
+    case s: SdkServiceException =>
+      s.isInstanceOf[ThrottlingException] || s.statusCode() == 429 || s.statusCode() >= 500 ||
+      // Another 403 (an expired token during a refresh) is transient: retry elsewhere only.
+      (s.statusCode() == 403 && !isDenied(e) && endpoints.size > 1)
+    case _: ApiCallTimeoutException | _: ApiCallAttemptTimeoutException => endpoints.size > 1
+    case _                                                              => false
 
   private def decode(body: String): Vector[Float] =
     try
@@ -198,3 +285,54 @@ object BedrockTitanEmbedder:
     val overrideConfig = original.toBuilder.retryStrategy(retries).build()
     val client = builder.overrideConfiguration(overrideConfig).build()
     new BedrockTitanEmbedder(client, config)
+
+  /** One client and one pacer per region; `regions.head` is the primary (the data region).
+    *
+    * Every region runs the same model and request, so `modelVersion` and vectors are unchanged.
+    * `config.maxRequestsPerMinute` is the rate of each region, not the total.
+    */
+  def createMultiRegion(
+      builderFor: String => BedrockRuntimeClientBuilder,
+      regions: Vector[String],
+      config: BedrockEmbeddingConfig
+  ): BedrockTitanEmbedder =
+    require(builderFor != null && config != null)
+    EmbeddingRegions.validate(regions).fold(m => throw IllegalArgumentException(m), identity)
+    val retries = StandardRetryStrategy.builder().maxAttempts(1).build()
+    val clients = regions.map { name =>
+      val builder = builderFor(name)
+      val original = Option(builder.overrideConfiguration())
+        .getOrElse(ClientOverrideConfiguration.builder().build())
+      name -> builder
+        .overrideConfiguration(original.toBuilder.retryStrategy(retries).build())
+        .build()
+    }
+    new BedrockTitanEmbedder(
+      clients.head._2,
+      config,
+      region = clients.head._1,
+      extraRegions = clients.tail
+    )
+
+/** The ordered list of Bedrock regions for embed calls; the first is the primary region. */
+object EmbeddingRegions:
+  val Primary = "us-east-2"
+  private val pattern = "[a-z]{2}(-[a-z]+)+-[0-9]".r
+  val MaxRegions = 8
+
+  /** Splits "us-east-2,us-east-1" and validates it; blank input means the single default. */
+  def parse(csv: String, default: String = Primary): Either[String, Vector[String]] =
+    if csv == null || csv.trim.isEmpty then Right(Vector(default))
+    else validate(csv.split(",", -1).toVector.map(_.trim))
+
+  def validate(regions: Vector[String]): Either[String, Vector[String]] =
+    if regions == null || regions.isEmpty then Left("embedding region list is empty")
+    else if regions.size > MaxRegions then Left("too many embedding regions")
+    else if regions.exists(r => r == null || pattern.matches(r) == false) then
+      Left("malformed embedding region name")
+    else if regions.distinct.size != regions.size then Left("duplicate embedding region")
+    else Right(regions)
+
+  /** Total-rate ceiling rule per region: workers x requests per minute must stay at or under this.
+    */
+  val MaxPerRegionRate = 55

@@ -156,6 +156,73 @@ class PackagedStartupSuite extends FunSuite:
     assertEquals(rpmOf(Some("60")), Right(60))
     for bad <- Seq("0", "1", "2", "3", "-5", "61", "abc", "", "5.5", "99999999999") do
       assertEquals(workerRpm(Some(bad)), Left(StartupIssue.InvalidWorkerConfig), bad)
+    def regionsOf(value: Option[String]) =
+      ServiceConfig
+        .read(
+          value.fold(worker)(v => worker.updated("SCHOLARCHAIN_EMBEDDING_REGIONS", v))
+        )
+        .map(_.binding match
+          case w: ServiceBinding.Worker => w.embeddingRegions
+          case _                        => Vector.empty)
+    assertEquals(regionsOf(None), Right(Vector("us-east-2")))
+    assertEquals(regionsOf(Some("")), Right(Vector("us-east-2")))
+    assertEquals(regionsOf(Some("   ")), Right(Vector("us-east-2")))
+    assertEquals(
+      regionsOf(Some("us-east-2, us-east-1,us-west-2")),
+      Right(Vector("us-east-2", "us-east-1", "us-west-2"))
+    )
+    for bad <- Seq("us-east-2,us-east-2", "nowhere", "us-east-2,", ",us-east-2", "a,b")
+    do assertEquals(regionsOf(Some(bad)), Left(StartupIssue.InvalidWorkerConfig), bad)
+    assertEquals(
+      regionsOf(Some("us-east-1,us-east-2")),
+      Left(StartupIssue.InvalidWorkerConfig),
+      "primary must be the data region"
+    )
+    val attempts = new AtomicReference(Map("us-east-1" -> 0L, "us-east-2" -> 0L))
+    val denied = new AtomicReference(Map("us-east-1" -> 0L, "us-east-2" -> 0L))
+    val unhealthy = new AtomicReference(Set.empty[String])
+    val shards = new ProductionRuntime.ShardEvidence(attempts.get, denied.get, unhealthy.get)
+    attempts.set(Map("us-east-1" -> 2L, "us-east-2" -> 5L))
+    assertEquals(
+      ujson.read(shards.line("run:abc")),
+      ujson.read(
+        """{"event":"embedding_attempts_per_region","runId":"run:abc","attemptsPerRegion":{"us-east-1":2,"us-east-2":5},"deniedPerRegion":{"us-east-1":0,"us-east-2":0},"unhealthyRegions":[]}"""
+      )
+    )
+    attempts.set(Map("us-east-1" -> 3L, "us-east-2" -> 9L))
+    denied.set(Map("us-east-1" -> 1L, "us-east-2" -> 0L))
+    unhealthy.set(Set("us-east-1"))
+    assertEquals(
+      ujson.read(shards.line("run:def")),
+      ujson.read(
+        """{"event":"embedding_attempts_per_region","runId":"run:def","attemptsPerRegion":{"us-east-1":1,"us-east-2":4},"deniedPerRegion":{"us-east-1":1,"us-east-2":0},"unhealthyRegions":["us-east-1"]}"""
+      )
+    )
+    val resources = new ProductionRuntime.Resources
+    try
+      val vectorsForEmbed = VectorConfig("b", "r", "amazon.titan-embed-text-v2:0", 256)
+      val multi = ProductionRuntime.workerEmbedding(
+        ServiceBinding.Worker(
+          "q",
+          Map.empty,
+          vectorsForEmbed,
+          25,
+          Vector("us-east-2", "us-east-1", "us-west-2")
+        ),
+        resources
+      )
+      assertEquals(
+        multi.attemptsPerRegion().keySet,
+        Set("us-east-2", "us-east-1", "us-west-2")
+      )
+      val single = ProductionRuntime.embedding(
+        software.amazon.awssdk.regions.Region.US_EAST_2,
+        vectorsForEmbed,
+        resources,
+        None
+      )
+      assertEquals(single.attemptsPerRegion().keySet, Set("us-east-2"))
+    finally resources.close()
     val vectorsConfig = VectorConfig("b", "r", "amazon.titan-embed-text-v2:0", 256)
     val workerEmbed = ProductionRuntime.embeddingConfig(vectorsConfig, Some(25))
     assertEquals(workerEmbed.maxAttempts, 5)
