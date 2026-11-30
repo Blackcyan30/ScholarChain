@@ -1,26 +1,27 @@
 # Phase 14 human gate
 
-## S2 re-plan, step A of three: EMR data fence and staging at e300ef7
+## S2 step B of three: EMR data grants under the fence and staging at bcafbc8
 
-The S2 apply at 034d2af failed part way (26 of 27 creates; the security configuration and
-the state machine update did not land). Step A keeps starts disabled; B and C follow.
+Step A landed at e300ef7: the launch deny, the IMDS security configuration and the disabled
+definition. Step B moves the EMR data grants to the P14-T16 fix commit with starts still
+disabled; step C enables starts.
 
-APPROVED-COMMIT: e300ef76c3cd91c7c86fecdceca6d84846e421d9
+APPROVED-COMMIT: bcafbc85a4f7fab10bf097dd268b4425a64b0c6f
 APPROVED-ENVIRONMENT: course
-APPROVED-PLAN-SHA256: 002acf03e8c9946d062d59d4bb26a8852dfd5d5b8dadb551752dd7d2863a00a5
+APPROVED-PLAN-SHA256: 39ebe2f26ecf1202d3a98222607450a2293089366a9271eb98ce032de098be87
 COST-ESTIMATE-USD: 0.05
-BUDGET-REMAINING-USD: 24.83
+BUDGET-REMAINING-USD: 24.77
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
-APPROVED-STAGING-COMMIT: e300ef76c3cd91c7c86fecdceca6d84846e421d9
+APPROVED-STAGING-COMMIT: bcafbc85a4f7fab10bf097dd268b4425a64b0c6f
 APPROVED-STAGING-ENVIRONMENT: course
 APPROVED-STAGING-AWS-ACCOUNT: 762197749394
 APPROVED-STAGING-AWS-PROFILE: scholarchain-project
-APPROVED-STAGING-MANIFEST-SHA256: 2172b491f83e366454475479315499f084327f80b187911736d9c8f7ff3b89a1
-APPROVED-STAGING-ATTEMPT-ID: p14-stage-4
+APPROVED-STAGING-MANIFEST-SHA256: 1852d60ca65f13d72a9d510443728f44712c46744ee1f1598d77593ee1f2b96c
+APPROVED-STAGING-ATTEMPT-ID: p14-stage-5
 APPROVED-STAGING-PUT-OBJECTS: hadoopJar,publisher,ops,sparkJar
 STAGING-COST-ESTIMATE-USD: 0.01
 APPROVED-STAGING-LIMIT-USD: 0.01
-STAGING-BUDGET-REMAINING-USD: 24.78
+STAGING-BUDGET-REMAINING-USD: 24.72
 APPROVED-ARCHIVE-PREFLIGHT-KEY: windows/preflight/43410296af148b364a8bb6b25bc6bef1de355f4f/s1-archive-key-probe.txt
 ARCHIVE-PREFLIGHT-COST-ESTIMATE-USD: 0.00
 ARCHIVE-KEY-RETIREMENT-DATE: 2026-12-28
