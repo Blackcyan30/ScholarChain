@@ -48,16 +48,15 @@ private[runtime] object NeptuneLoadCommand:
         case Some(config) => boundedAdvance(config)
         case None         => outcome(1, "invalid-config")
 
-  private val MaxSeconds = 35L
   private val LoadId = "[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}".r
 
   private def boundedAdvance(config: NeptuneLoadConfig): Result =
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(MaxSeconds)
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(config.maxSeconds)
     val advance = new FutureTask[Result](() => load(config, deadline))
     val worker = new Thread(advance, "scholarchain-neptune-load")
     worker.setDaemon(true)
     worker.start()
-    try advance.get(MaxSeconds, TimeUnit.SECONDS)
+    try advance.get(config.maxSeconds, TimeUnit.SECONDS)
     catch
       case _: TimeoutException =>
         advance.cancel(true)
@@ -82,6 +81,12 @@ private[runtime] object NeptuneLoadCommand:
         .retryStrategy(StandardRetryStrategy.builder().maxAttempts(1).build())
         .addExecutionInterceptor(guard)
         .build()
+      val s3Settings = settings
+        .toBuilder()
+        .apiCallTimeout(Duration.ofSeconds(config.s3CallSeconds))
+        .apiCallAttemptTimeout(Duration.ofSeconds(config.s3AttemptSeconds))
+        .addExecutionInterceptor(new S3ExpectedOwner(config.accountId))
+        .build()
       val s3 = use(
         S3Client
           .builder()
@@ -91,12 +96,7 @@ private[runtime] object NeptuneLoadCommand:
             config.fixtureEndpoint.getOrElse(URI.create(s"https://s3.${region.id()}.amazonaws.com"))
           )
           .forcePathStyle(true)
-          .overrideConfiguration(
-            settings
-              .toBuilder()
-              .addExecutionInterceptor(new S3ExpectedOwner(config.accountId))
-              .build()
-          )
+          .overrideConfiguration(s3Settings)
           .build()
       )
       val dynamo = use(
