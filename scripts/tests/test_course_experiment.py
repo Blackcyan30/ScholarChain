@@ -570,6 +570,35 @@ class CourseExperimentTest(unittest.TestCase):
         self.assertNotEqual(0, code)
         self.assertNotIn(("launch", RUN), calls)
 
+    def test_integrated_stages_and_the_b_hadoop_stage_run_at_the_fixed_on_demand_pair(self):
+        # P15-T1: the integrated run's stages are their own experiment, and B's Hadoop stage
+        # (250,000 works) keeps the fixed pair because only burst Spark adds Spot task nodes.
+        for experiment, hadoop in (("integrated", False), ("integrated", True), ("B", True)):
+            with self.subTest(experiment=experiment, hadoop=hadoop):
+                if self.output.exists():
+                    shutil.rmtree(self.output)
+                code, error, calls = self.run_adapter(
+                    hadoop=hadoop, adjust_manifest=lambda value: value.update(experimentId=experiment))
+                self.assertEqual(0, code, error)
+                self.assertIn(("launch", RUN), calls)
+                result = json.loads((self.output / "result.json").read_bytes())
+                self.assertEqual((experiment, 1, 1, 0), (result["experimentId"], result["limits"]["primaryOnDemand"],
+                                                         result["limits"]["coreOnDemand"],
+                                                         result["limits"]["spotTasks"]))
+        for experiment in ("integrated", "B"):
+            with self.subTest(refused=experiment):
+                shutil.rmtree(self.output)
+                code, _, calls = self.run_adapter(
+                    hadoop=True, adjust_manifest=lambda value: value.update(experimentId=experiment),
+                    adjust_definition=lambda document: (self.scaled(document), self.with_task_group(document)))
+                self.assertNotEqual(0, code)
+                self.assertNotIn(("launch", RUN), calls)
+        shutil.rmtree(self.output)
+        code, _, calls = self.run_adapter(adjust_manifest=lambda value: value.update(experimentId="integrated"),
+                                          adjust_definition=self.scaled)
+        self.assertNotEqual(0, code)
+        self.assertNotIn(("launch", RUN), calls)
+
     def rendered(self, size, mode):
         from scripts.tests.test_bounded_workflow_render import BoundedWorkflowRenderTest, TERRAFORM
 

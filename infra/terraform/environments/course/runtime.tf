@@ -98,8 +98,9 @@ locals {
       scale_in_cooldown  = var.runtime_scale_in_cooldown_seconds
     }
   }
-  runtime_backlog_expression = "m1 / m2"
-  # Backlog per task divides the visible embedding messages by the running worker tasks.
+  runtime_backlog_expression = var.runtime_worker_backlog_counts_in_flight ? "(m1 + m3) / m2" : "m1 / m2"
+  # Backlog per task divides the visible embedding messages by the running worker tasks;
+  # with runtime_worker_backlog_counts_in_flight the shards workers hold (m3) count too.
   # The wake alarm covers the empty fleet, where that division has no data and target
   # tracking cannot add the first task; it adds one task (ChangeInCapacity +1), so a missing
   # or late RunningTaskCount datapoint can raise a busy worker by at most one task per
@@ -448,6 +449,30 @@ resource "aws_appautoscaling_policy" "runtime_backlog" {
             dimensions {
               name  = "ServiceName"
               value = each.value.service_name
+            }
+          }
+        }
+      }
+
+      dynamic "metrics" {
+        for_each = var.runtime_worker_backlog_counts_in_flight ? ["m3"] : []
+
+        content {
+          id          = metrics.value
+          label       = "In-flight embedding messages"
+          return_data = false
+
+          metric_stat {
+            stat = "Sum"
+
+            metric {
+              namespace   = "AWS/SQS"
+              metric_name = "ApproximateNumberOfMessagesNotVisible"
+
+              dimensions {
+                name  = "QueueName"
+                value = each.value.queue_name
+              }
             }
           }
         }

@@ -146,6 +146,122 @@ Managed launch and S3 publication still need separately approved AWS verificatio
 The capacity and time bounds apply to each workflow invocation.
 Run one cost-bearing invocation at a time under the human approval workflow.
 
+## Phase 15 operations (P15-T1)
+
+Every Phase 15 addition is new and opt-in.
+A plan without it changes nothing that is live.
+
+### Bounded corpus fetch
+
+`course_corpus_fetch = { revision, bounds, expires_at }` adds one CodeBuild project.
+It is the cheapest correct job for the fetch: one small ARM build outside the VPC.
+It reaches the public DBLP release and S3 over CodeBuild's own egress.
+So it needs no NAT hour, no image build and no EMR cluster, and nothing lands on the Mac.
+Its role reads only the bundle of that revision and the pinned source copy.
+It writes and reads back only the two subset keys of each approved bound.
+Its grants end at `expires_at`.
+After that the job is inert and costs nothing; its logs expire after 7 days.
+Keep `course_corpus_fetch` set in every later plan.
+A plan that drops it would delete the four resources, which the deploy path refuses.
+They are not on the cleanup allowlist either, so they stay as retained, listed resources
+until a reviewed cleanup change adds them.
+The raw bucket policy already makes those keys create-only.
+The build verifies the bundle SHA-256, then runs `fetch-dblp-subset.sh --run` with
+`SCHOLARCHAIN_CLOUD_JOB=1`.
+Build time is capped at 75 minutes and queue time at 15 minutes, with one build at a time.
+The worst case is $0.38, priced at the Linux small rate; builds inside the monthly
+CodeBuild free tier cost $0.
+
+`scripts/run-corpus-fetch.sh --account A --profile P --run-id R --bound B` starts it once.
+The phase-15 `human-gate.md` on main must sign these fields, one line each:
+`APPROVED-CORPUS-FETCH-COMMIT`, `-RUN-ID`, `-BOUND`, `-ACCOUNT`, `-PROFILE`,
+`CORPUS-FETCH-COST-LIMIT-USD` (at least $0.38) and `BUDGET-REMAINING-USD`.
+The runner refuses a dirty tree, project drift and an existing destination.
+It uploads the `git archive` of the three dataset files create-only.
+Then it starts one build, stops it at the deadline and verifies the subset checksum
+against the producer manifest.
+`result.json` under `scripts/target/corpus-fetch/<commit>/<run-id>/` holds the values
+for `bounded_pipeline.hadoop_graph.input_manifest`.
+
+### Worker backlog and message granularity
+
+One SQS message is one `S3_VECTORS` line of the Spark `_load-manifests.ndjson`.
+That line is a `LoadManifest` of at most 8 KiB.
+It names one `replay/vector-jobs/part-*` shard.
+Spark writes those shards with at most 1,024 rows and 8 MiB each
+(`BoundedVectorShardOutputFormat`), one file per partition of the export.
+The integrated profile has 16 partitions, so 10,000 chunks make about 16 messages of
+about 625 chunks, not more than 200.
+With the default target of 100 per task, one worker never scales out.
+For a 0 to 1 to 2 and back run, set `runtime_worker_backlog_target = 4` and
+`runtime_worker_backlog_counts_in_flight = true`.
+The wake alarm then starts the first task, and 16 shards per task exceed 4, so a second
+task starts.
+Counting held shards delays scale-in, but it does not guard a busy task.
+Two tasks that each hold a shard, with none visible, give (0 + 2) / 2 = 1, below 4.
+Target tracking can then stop one of them after its 15-minute low alarm.
+That shard returns once its visibility lapses, at one more receive.
+Three receives send it to the DLQ.
+The last task cannot go to 0 while it holds a shard: one held shard gives
+desired = ceil(1 x 1 / 4) = 1.
+So the 1 to 0 step comes only from an empty queue.
+The runner records each cut-off as a receive in `queue.jsonl` and fails the run if a
+dead letter appears.
+A real guard is ECS task scale-in protection set by the worker while it holds a shard.
+That is not delivered; it needs service-engineer code and an IAM grant.
+The `runtime_worker_scaling` output publishes the values a manifest signs.
+
+### Window experiments
+
+`scripts/run-experiment.sh --course --manifest M --execute` also runs the window modes of
+`scripts/lib/course_window.py`.
+The manifest is approved the same way as A and B: committed under
+`docs/agent-runs/phase-15/approved/` and signed by `APPROVED-EXPERIMENT-MANIFEST-SHA256`.
+The gate also signs `APPROVED-EXPERIMENT-COST-LIMIT-USD`, equal to the manifest limit,
+which must fit `BUDGET-REMAINING-USD`.
+A live mode needs `--deployment-receipt`, the READY release receipt.
+Its `runtimeStopAt` must leave the whole bounded run, five minutes and the 45-minute
+recording window (`docs/agent-runs/phase-15/recording-window.md`).
+Every read-only check runs before the evidence folder exists, so a refusal leaves the run
+ID unused.
+The ingestion and F also refuse unless the worker is at 0 desired and running tasks.
+
+| Mode | Experiment | What the runner does |
+| --- | --- | --- |
+| `trace-reuse` | A | Checks the integrated EMR results; no cloud call |
+| `vector-ingestion` | ingestion | Sends each shard once, samples the drain |
+| `backlog-record` | C | Checks the ingestion scaled out and back; no call |
+| `query-load` | D | Runs the committed generator against the receipt origin |
+| `retrieval-modes` | E | The same generator contract for the three retrieval modes |
+| `embedding-recovery` | F | Poison to the DLQ, one shard, one zero-write replay |
+
+F leaves its poison in the dead-letter queue as retained evidence.
+A later ingestion signs that count as `priorDeadLetters`.
+Every ingestion signs its exact `expectedFirstWrites`.
+So a shard that F already published counts as a skip, not a write.
+The integrated EMR stages run as experiment `integrated` at the fixed On-Demand pair.
+B's Hadoop stage also keeps that pair; only B's burst Spark stage adds Spot task nodes.
+
+The generator contract for D and E matches `load-tests/phase15-query-load/loadgen.py`:
+- The manifest signs the generator and `derive.py` by path and SHA-256.
+  The runner executes scratch copies of the committed bytes, never the working copy.
+- It is called as `--plan <plan.json> --out <dir>`.
+  `plan.json` holds `origin`, `maxRequests`, `workload` and `deadlineUtc`.
+  The workload carries the committed text of the signed cohort (`questionsDocument`, D)
+  or benchmark (`benchmarkDocument`, E), and `derivationSha256`.
+- `maxRequests` equals the level sum (D, at most 300) or cases x 3 (E, at most 90).
+- `deadlineUtc` ends 120 s before the runner's own deadline.
+  At its deadline the runner sends SIGTERM to the whole process group, then SIGKILL 30 s
+  later; every other exit stops the group the same way.
+- Its environment holds only `PATH`, `LANG`, `SCHOLARCHAIN_SMOKE_BEARER_TOKEN`,
+  `CURL_CA_BUNDLE` and `SCHOLARCHAIN_RUN_ID`: no AWS credentials.
+  The CA bundle reaches it only as the `CURL_CA_BUNDLE` path.
+  The runner checks that the path is readable, but never opens it or records it.
+- D and E refuse unless query and graph each run at least one task.
+- It writes one `requests.jsonl` row per POST sent, and `summary.json`.
+  The runner counts the rows on every exit; more than `maxRequests` fails the run.
+- After a sealed run the runner runs `derive.py` and then its `--check`, into `derived/`.
+
 ## Observability and cost boundary
 
 The dashboard covers native EMR capacity, ECS task state, queue age and backlog,

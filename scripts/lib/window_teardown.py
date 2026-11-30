@@ -1408,6 +1408,22 @@ def _gate(path):
     return fields
 
 
+def require_recording_done(gate, now=None):
+    """From Phase 15 on, a teardown starts only after the human's "recording done": the gate on
+    main must hold one past RECORDING-DONE-UTC line (docs/agent-runs/phase-15/recording-window.md)."""
+    phase = re.fullmatch(r"docs/agent-runs/phase-([0-9]{2})/human-gate\.md", gate)
+    ops.require(phase is not None, "window operation needs the phase human gate on local main")
+    if int(phase[1]) < 15:
+        return None
+    content = release_tools.git(["show", f"refs/heads/main:{gate}"])
+    values = [line[len("RECORDING-DONE-UTC: "):] for line in content.splitlines()
+              if line.startswith("RECORDING-DONE-UTC: ")]
+    ops.require(len(values) == 1, "a Phase 15 teardown waits for the human's one RECORDING-DONE-UTC line")
+    done = _stamp(values[0], "recording done")
+    ops.require(done <= (now or datetime.now(timezone.utc)), "the recording-done time is still in the future")
+    return values[0]
+
+
 def _stamp(value, label):
     ops.require(release_tools.matches(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value),
                 f"{label} must be a UTC timestamp with second precision")
@@ -1434,6 +1450,7 @@ def _loader_pins(account, values, evidence):
 
 def read_request(args, target, directory):
     commit = release_tools.clean_commit()
+    require_recording_done(args.human_gate)
     raw = _gate(args.human_gate)
     values = {key: raw[f"APPROVED-WINDOW-{key}"] for key in _WINDOW_KEYS}
     ops.require(raw["APPROVED-COMMIT"] == commit and raw["APPROVED-ENVIRONMENT"] == target.environment

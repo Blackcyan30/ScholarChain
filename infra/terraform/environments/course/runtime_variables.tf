@@ -87,6 +87,13 @@ variable "runtime_worker_backlog_target" {
   }
 }
 
+variable "runtime_worker_backlog_counts_in_flight" {
+  description = "Also count in-flight (not visible) embedding messages in the backlog per running worker task. This delays scale-in and keeps the last task while it holds a shard, but target tracking can still stop one of two busy tasks. Off keeps the visible-only metric."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "runtime_scale_out_cooldown_seconds" {
   description = "Seconds after a scale-out activity before another scale-out may start."
   type        = number
