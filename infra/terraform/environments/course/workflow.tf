@@ -13,7 +13,11 @@ locals {
     local.pipeline_four_stage ? local.pipeline_profile.hadoop_execution_timeout : 2700
   )
   pipeline_error_cleanup = [{ ErrorEquals = ["States.ALL"], Next = "TerminateFailed" }]
-  pipeline_launch_labels = merge(local.pipeline_labels, var.course_window_admission == null ? {} : {
+  # AmazonEMRServicePolicy_v2 launches only instances, volumes and launch templates that carry
+  # this tag, which EMR propagates from the cluster tags (emr-managed-iam-policies.html, P14-T23).
+  pipeline_launch_labels = merge(local.pipeline_labels, {
+    "for-use-with-amazon-emr-managed-policies" = "true"
+    }, var.course_window_admission == null ? {} : {
     ScholarChainRun = var.course_window_admission.run_id
   })
   pipeline_window_predicate = var.course_window_admission == null ? [] : [

@@ -108,3 +108,27 @@ class NeptuneLoadConfigSuite extends munit.FunSuite:
         assert(NeptuneLoadConfig.read(environment().updated(fixture, endpoint)).isEmpty)
       }
   }
+
+  private val maxKey = "SCHOLARCHAIN_NEPTUNE_LOAD_MAX_SECONDS"
+
+  test("the sample case keeps the 35 s advance and the 4 s and 3 s S3 timeouts") {
+    val config = NeptuneLoadConfig.read(environment()).get
+    assertEquals(config.maxSeconds, 35L)
+    assertEquals((config.s3CallSeconds, config.s3AttemptSeconds), (4L, 3L))
+  }
+
+  test("an integrated-size advance bound is allowed with long S3 part reads") {
+    val config = NeptuneLoadConfig.read(environment().updated(maxKey, "900")).get
+    assertEquals(config.maxSeconds, 900L)
+    assertEquals((config.s3CallSeconds, config.s3AttemptSeconds), (120L, 119L))
+    assertEquals(
+      NeptuneLoadConfig.read(environment().updated(maxKey, "1200")).map(_.maxSeconds),
+      Some(1200L)
+    )
+  }
+
+  test("a bound beyond the ceiling or malformed is refused") {
+    Vector("1201", "34", "0", "-5", "9e2", "", "99999999").foreach { value =>
+      assert(NeptuneLoadConfig.read(environment().updated(maxKey, value)).isEmpty, value)
+    }
+  }

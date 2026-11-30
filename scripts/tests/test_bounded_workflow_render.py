@@ -1016,6 +1016,37 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
             self.render(self.graph_settings() | {"hadoop_graph": self.graph_settings()["hadoop_graph"]
                                                  | {"input_max_bytes": 20000}})
 
+    # The producer writes this exact text when the full release publishes no SHA-256
+    # (datasets/scripts/fetch-dblp-subset.sh:34, datasets/scripts/dblp_subset.py:259).
+    UNVERIFIED_SOURCE = "UNVERIFIED: not published for the release"
+
+    def test_larger_input_source_digest_is_hex_or_the_exact_producer_sentinel(self):
+        for name, value in {"hex": "c" * 64, "sentinel": self.UNVERIFIED_SOURCE}.items():
+            with self.subTest(name):
+                settings = self.large_settings(manifest={"source_sha256": value})
+                states = self.render(settings)
+                launcher = self.launcher_args(states)
+                # The fetched object's digest stays the only integrity binding.
+                self.assertEqual(launcher[launcher.index("fixture-raw") + 2], self.LARGE_SHA)
+                self.assertEqual(self.render(settings, binding=True)["sourceSha256"], self.LARGE_SHA)
+        refused = {
+            "empty": "",
+            "other text": "not published for the release",
+            "UNVERIFIED alone": "UNVERIFIED",
+            "hex with trailing text": "c" * 64 + " (full file)",
+            "uppercase hex": "C" * 64,
+            "sentinel with trailing text": self.UNVERIFIED_SOURCE + ".",
+            "sentinel with leading space": " " + self.UNVERIFIED_SOURCE,
+            "dataset manifest wording": self.UNVERIFIED_SOURCE + "; recorded by hand after the first --full run",
+        }
+        for name, value in refused.items():
+            with self.subTest(name), self.assertRaisesRegex(AssertionError, "pin the tracked sample"):
+                self.render(self.large_settings(manifest={"source_sha256": value}))
+        # The sentinel never stands in for the fetched object's own digest.
+        with self.assertRaisesRegex(AssertionError, "pin the tracked sample"):
+            self.render(self.large_settings(manifest={"sha256": self.UNVERIFIED_SOURCE},
+                                            source_sha256=self.UNVERIFIED_SOURCE))
+
     def test_signed_handoff_bounds_reach_spark_the_publisher_and_the_binding(self):
         settings = self.spark_settings() | {
             "run_size": "integrated", "handoff": {"max_bytes": 1073741824, "max_objects": 4096},

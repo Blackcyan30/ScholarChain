@@ -112,7 +112,8 @@ variable "bounded_pipeline" {
           var.bounded_pipeline.hadoop_graph.input_manifest.sha256 == var.bounded_pipeline.hadoop_graph.source_sha256 &&
           var.bounded_pipeline.hadoop_graph.input_manifest.sha256 != local.pipeline_sample_sha256 &&
           can(regex("^[a-f0-9]{64}$", var.bounded_pipeline.hadoop_graph.input_manifest.sha256)) &&
-          can(regex("^[a-f0-9]{64}$", var.bounded_pipeline.hadoop_graph.input_manifest.source_sha256)) &&
+          (can(regex("^[a-f0-9]{64}$", var.bounded_pipeline.hadoop_graph.input_manifest.source_sha256)) ||
+          var.bounded_pipeline.hadoop_graph.input_manifest.source_sha256 == local.pipeline_unverified_source_sha256) &&
           can(regex("^(https|s3)://[!-~]{1,1000}$", var.bounded_pipeline.hadoop_graph.input_manifest.source_uri)) &&
           can(regex("^[^\\x00-\\x1f]{1,512}$", var.bounded_pipeline.hadoop_graph.input_manifest.subset_rule)) &&
           var.bounded_pipeline.hadoop_graph.input_manifest.s3_key == var.bounded_pipeline.source_key &&
@@ -180,6 +181,12 @@ locals {
   pipeline_input               = try(var.bounded_pipeline.hadoop_graph.input_manifest, null)
   pipeline_input_bytes         = try(local.pipeline_input.bytes, local.pipeline_sample_bytes)
   pipeline_input_max_bytes     = try(var.bounded_pipeline.hadoop_graph.input_max_bytes, null) == null ? local.pipeline_sample_bytes : var.bounded_pipeline.hadoop_graph.input_max_bytes
+
+  # The full release publishes no SHA-256, so the producer records exactly this text as the
+  # manifest's source_sha256 (datasets/scripts/fetch-dblp-subset.sh:34, dblp_subset.py:259).
+  # It is provenance only: the fetched object's own sha256 stays the strict integrity binding.
+  pipeline_unverified_source_sha256 = "UNVERIFIED: not published for the release"
+
   # S3 reports a FULL_OBJECT SHA-256 as base64 of the raw digest; convert the signed hex.
   pipeline_hex_digits = split("", "0123456789abcdef")
   pipeline_b64_digits = split("", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
@@ -264,6 +271,9 @@ locals {
   )
   pipeline_labels = merge(local.tags, { ScholarChainWorkflow = local.pipeline_name })
   cluster_scope   = "arn:aws:elasticmapreduce:${var.region}:${var.aws_account_id}:cluster/*"
+  # EMR's documented trust guard (emr-iam-role.html) is any EMR resource in the account, not
+  # cluster/*: with cluster/* the S3 launch failed "EMR service role ... is invalid" (P14-T23).
+  emr_trust_source_scope = "arn:aws:elasticmapreduce:${var.region}:${var.aws_account_id}:*"
 }
 
 resource "aws_iam_role" "emr_service" {
@@ -278,7 +288,7 @@ resource "aws_iam_role" "emr_service" {
       Principal = { Service = "elasticmapreduce.amazonaws.com" }
       Condition = {
         StringEquals = { "aws:SourceAccount" = var.aws_account_id }
-        ArnLike      = { "aws:SourceArn" = local.cluster_scope }
+        ArnLike      = { "aws:SourceArn" = local.emr_trust_source_scope }
       }
     }]
   })

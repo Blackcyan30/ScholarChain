@@ -15,13 +15,30 @@ private[runtime] final case class NeptuneLoadConfig(
     bulkRole: LoaderConfig,
     tables: Map[Table, String],
     approval: SparkNeptuneLoadApproval,
-    fixtureEndpoint: Option[URI]
+    fixtureEndpoint: Option[URI],
+    maxSeconds: Long = NeptuneLoadConfig.SampleSeconds
 ):
+  /** S3 reads of one typed part (up to about 135 MB) need long calls; the sample keeps 4 s and 3 s.
+    */
+  def s3CallSeconds: Long = if maxSeconds == NeptuneLoadConfig.SampleSeconds then 4L else 120L
+  def s3AttemptSeconds: Long = s3CallSeconds - 1L
+
   def ledgerPrefix: String =
     s"neptune:$accountId:${NeptuneLoadConfig.region.id()}:$clusterResourceId:"
 
 private[runtime] object NeptuneLoadConfig:
   val region: Region = Region.US_EAST_2
+
+  /** Sealed sample runs: the whole advance ends in 35 s. */
+  val SampleSeconds = 35L
+
+  /** Hard ceiling for an explicit advance bound. The integrated 102,000-work load needs about 5 to
+    * 10 minutes on 1 vCPU; 1,200 s leaves margin and stays far inside the 8 h lease. The task must
+    * still be launched with its stop deadline (runtime_stop_at) at least this far away; the bound
+    * never extends a lease or a window.
+    */
+  val CeilingSeconds = 1200L
+  private val MaxSecondsKey = "SCHOLARCHAIN_NEPTUNE_LOAD_MAX_SECONDS"
   private val fields = Set(
     "version",
     "accountId",
@@ -75,9 +92,18 @@ private[runtime] object NeptuneLoadConfig:
       LoaderConfig(role, region.id()),
       scopedTables,
       approval,
-      readFixtureEndpoint(environment)
+      readFixtureEndpoint(environment),
+      readMaxSeconds(environment)
     )
   }.toOption
+
+  private def readMaxSeconds(environment: Map[String, String]): Long =
+    environment.get(MaxSecondsKey).fold(SampleSeconds) { value =>
+      require(value.matches("[0-9]{1,5}"))
+      val seconds = value.toLong
+      require(seconds >= SampleSeconds && seconds <= CeilingSeconds)
+      seconds
+    }
 
   private def exportForRun(location: URI, runId: String): Boolean =
     val bucket = Option(location.getHost).getOrElse("")

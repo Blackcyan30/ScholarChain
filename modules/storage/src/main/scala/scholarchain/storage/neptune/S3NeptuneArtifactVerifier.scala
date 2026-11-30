@@ -26,11 +26,22 @@ final class VerifiedNeptuneSource private[neptune] (
   * Neptune resolves the prefix asynchronously and accepts neither version IDs nor an enumerated key
   * list. The final inventory only detects changes up to the verification call.
   */
-final class S3NeptuneArtifactVerifier(client: S3Client, exportUri: String, indexHash: String)
-    extends ArtifactVerifier:
+final class S3NeptuneArtifactVerifier private[neptune] (
+    client: S3Client,
+    exportUri: String,
+    indexHash: String,
+    heapBytes: Long
+) extends ArtifactVerifier:
   import S3NeptuneArtifactVerifier.*
 
-  require(client != null && exportUri != null && validHash(indexHash), "invalid binding")
+  /** Bounds the decoded graph by this JVM's maximum heap, so an undersized task refuses. */
+  def this(client: S3Client, exportUri: String, indexHash: String) =
+    this(client, exportUri, indexHash, Runtime.getRuntime.maxMemory)
+
+  require(
+    client != null && exportUri != null && validHash(indexHash) && heapBytes > 0,
+    "invalid binding"
+  )
   private val root = URI.create(exportUri.stripSuffix("/"))
   private val bucket = root.getHost
   private val keyRoot = Option(root.getRawPath).getOrElse("").stripPrefix("/")
@@ -148,13 +159,18 @@ final class S3NeptuneArtifactVerifier(client: S3Client, exportUri: String, index
         parts.map(_.recordCount).sum <= MaxTypedRows,
       "typed graph parts are incomplete or outside the bounded export"
     )
+    val heapNeeded = HeapBaselineBytes + parts.map(_.recordCount).sum * HeapBytesPerTypedRow
+    require(
+      heapNeeded <= heapBytes,
+      s"typed graph needs about ${heapNeeded >> 20} MiB of heap; this JVM allows ${heapBytes >> 20}"
+    )
     val nodes = Vector.newBuilder[GraphNode]
     val edges = Vector.newBuilder[GraphEdge]
     val coauthors = Vector.newBuilder[CoauthorEdge]
     val works = Vector.newBuilder[WorkRecord]
     byPath.toVector.sortBy(_._1).foreach { (path, part) =>
       var count = 0L
-      utf8(budget.checked(path, part.contentHash)).linesIterator.foreach { line =>
+      utf8(budget.checked(path, part.contentHash, part = true)).linesIterator.foreach { line =>
         count += 1
         require(count <= part.recordCount, "typed graph part exceeds its declared record count")
         val row = ujson.read(line)
@@ -213,18 +229,23 @@ final class S3NeptuneArtifactVerifier(client: S3Client, exportUri: String, index
     entries.toMap
 
   private final class ReadBudget:
-    private var remainingBytes = MaxReadBytes
+    private var remainingBytes: Long = MaxReadBytes
 
     def checked(
         path: String,
         digest: String,
-        identity: Option[ObjectIdentity] = None
+        identity: Option[ObjectIdentity] = None,
+        part: Boolean = false
     ): Array[Byte] =
-      val bytes = read(path, identity)
+      val bytes = read(path, identity, part)
       require(StoredObject.contentHash(bytes) == digest, "published artifact hash mismatch")
       bytes
 
-    def read(path: String, identity: Option[ObjectIdentity] = None): Array[Byte] =
+    def read(
+        path: String,
+        identity: Option[ObjectIdentity] = None,
+        part: Boolean = false
+    ): Array[Byte] =
       val request = GetObjectRequest.builder().bucket(bucket).key(s"$keyRoot/$path")
       identity.foreach(value => request.ifMatch(value.etag))
       val stream = client.getObject(request.build())
@@ -234,7 +255,7 @@ final class S3NeptuneArtifactVerifier(client: S3Client, exportUri: String, index
         val length = response.contentLength()
         require(
           length != null && length >= 0 && length <= remainingBytes &&
-            (identity.nonEmpty || length <= MaxMetadataOrPartBytes) &&
+            length <= (if identity.nonEmpty || part then MaxObjectBytes else MaxMetadataBytes) &&
             identity.forall(value => length == value.size && response.eTag() == value.etag),
           "artifact size or S3 identity exceeds the approved read"
         )
@@ -251,9 +272,26 @@ private object S3NeptuneArtifactVerifier:
   private val TypedFolder = "replay/graph/"
   private val MaxCsvFiles = 2048
   private val MaxIndexRows = 50000
-  private val MaxTypedRows = 100000L
-  private val MaxMetadataOrPartBytes = 8 * 1024 * 1024
-  private val MaxReadBytes = 64 * 1024 * 1024
+
+  // Bounds derived from the signed Phase 15 integrated manifest
+  // (experiments/phase15-course/integrated.json, dataset_requirements.maximum_dblp_works), the
+  // largest publication this loader verifies. The sealed Spark v4 sample has 465 typed rows for
+  // 24 works (19.4 a work) and 305,262 typed plus 113,236 CSV bytes (900 a typed row). The
+  // allowances are 32 rows a work (1.65 times the sample) and 1,536 read bytes a typed row (1.7
+  // times the sample). A larger or denser publication is refused before any typed part is read.
+  private[neptune] val MaxDblpWorks = 102000L
+  private[neptune] val MaxTypedRowsPerWork = 32L
+  private[neptune] val MaxTypedRows = MaxDblpWorks * MaxTypedRowsPerWork
+  private[neptune] val MaxReadBytes = MaxTypedRows * 1536L
+  // One typed part or CSV is decoded whole; Spark's 16 integrated partitions put about 135 MB in
+  // each typed part at the allowance, and a JVM array holds at most 2 GiB.
+  private[neptune] val MaxObjectBytes = 512L * 1024 * 1024
+  private[neptune] val MaxMetadataBytes = 8L * 1024 * 1024
+  // Measured on the integrated shape (IntegratedGraphShape, 36,001 and 144,001 typed rows): the
+  // decoded graph and CSV verification maps retain about 1,110 heap bytes a typed row. The
+  // allowance adds the transient decode of one typed part; the baseline covers the JVM and SDKs.
+  private[neptune] val HeapBytesPerTypedRow = 1280L
+  private[neptune] val HeapBaselineBytes = 64L * 1024 * 1024
 
   private case class ObjectIdentity(size: Long, etag: String)
 

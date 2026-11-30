@@ -44,6 +44,9 @@ import software.amazon.awssdk.services.s3.model.{
 }
 
 class S3NeptuneArtifactVerifierSuite extends FunSuite:
+  // The integrated-shape case builds, publishes and verifies about 257,000 typed rows.
+  override val munitTimeout: scala.concurrent.duration.Duration =
+    scala.concurrent.duration.Duration(120, "s")
   private val bucket = "scholarchain-graph-fixture"
   private val root = "spark/dedicated-test/2010-2020"
   private val uri = s"s3://$bucket/$root"
@@ -236,15 +239,27 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
 
   private final class Fixture(
       batch: GraphBatch = graph,
-      csvFiles: GraphBatch => Vector[(String, Array[Byte])] = encodedFiles
+      csvFiles: GraphBatch => Vector[(String, Array[Byte])] = encodedFiles,
+      typedParts: Int = 1,
+      extraDeclaredRows: Long = 0L
   ):
     private val csvPayload = csvFiles(batch)
     private val indexedCsv = ndjson(csvPayload.map { (key, bytes) =>
       ujson.write(ujson.Obj("artifactUri" -> s"$uri/$key", "contentHash" -> hash(bytes)))
     }*)
-    private val typedRows = batch.nodes.map(Wire.write(_)) ++ batch.edges.map(Wire.write(_)) ++
-      batch.coauthors.map(Wire.write(_)) ++ batch.works.map(Wire.write(_))
-    private val typedPayload = ndjson(typedRows*)
+    // Encoded part by part, so an integrated-shape fixture holds no second copy of its rows.
+    private val typedPayloads =
+      val rows =
+        batch.nodes.iterator.map(Wire.write(_)) ++ batch.edges.iterator.map(Wire.write(_)) ++
+          batch.coauthors.iterator.map(Wire.write(_)) ++ batch.works.iterator.map(Wire.write(_))
+      val partSize = math.max(1L, (typedRows(batch) + typedParts - 1) / typedParts).toInt
+      rows
+        .grouped(partSize)
+        .zipWithIndex
+        .map { (part, i) =>
+          f"replay/graph/part-$i%05d" -> ndjson(part*)
+        }
+        .toVector
     val manifest = LoadManifest(
       node.provenance.runId,
       "NEPTUNE",
@@ -254,18 +269,20 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
       Vector(s"$uri/$csvIndex"),
       node.provenance
     )
-    private val part = manifest.copy(
-      destination = "S3",
-      artifactUri = s"$uri/$typedPart",
-      contentHash = hash(typedPayload),
-      recordCount = typedRows.size.toLong,
-      sourcePointers = Vector(node.provenance.runId)
-    )
-    private val published = csvPayload ++ Vector(
-      csvIndex -> indexedCsv,
-      typedPart -> typedPayload,
-      "_load-manifests.ndjson" -> ndjson(Wire.write(part), Wire.write(manifest))
-    )
+    private val parts = typedPayloads.map { (key, bytes) =>
+      manifest.copy(
+        destination = "S3",
+        artifactUri = s"$uri/$key",
+        contentHash = hash(bytes),
+        recordCount = bytes.count(_ == '\n').toLong + extraDeclaredRows / typedPayloads.size +
+          (if key.endsWith("00000") then extraDeclaredRows % typedPayloads.size else 0L),
+        sourcePointers = Vector(node.provenance.runId)
+      )
+    }
+    private val published = csvPayload ++ Vector(csvIndex -> indexedCsv) ++ typedPayloads ++
+      Vector(
+        "_load-manifests.ndjson" -> ndjson((parts :+ manifest).map(Wire.write(_))*)
+      )
     private val index = ndjson(published.map { (key, bytes) =>
       ujson.write(ujson.Obj("path" -> key, "sha256" -> hash(bytes).stripPrefix("sha256:")))
     }*)
@@ -288,8 +305,11 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
     var betweenClaimAndStart: () => Unit = () => ()
     var repeatToken = false
     var failNextList = false
+    var typedReads = 0
+    var reportedLength = Map.empty[String, Long]
     private def etag(bytes: Array[Byte]): String = "\"" + hash(bytes) + "\""
 
+    def s3Client: S3Client = s3
     private val s3 = new S3Client:
       override def serviceName(): String = "fixture-s3"
       override def close(): Unit = ()
@@ -320,9 +340,10 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
         assertEquals(r.bucket(), bucket)
         val bytes = objects.getOrElse(r.key(), throw S3Exception.builder().statusCode(404).build())
         if r.key().startsWith(s"$root/$csvDir") then assertEquals(r.ifMatch(), etag(bytes))
+        if r.key().startsWith(s"$root/replay/graph/") then typedReads += 1
         val response = GetObjectResponse
           .builder()
-          .contentLength(bytes.length.toLong)
+          .contentLength(reportedLength.getOrElse(r.key(), bytes.length.toLong))
           .eTag(etag(bytes))
           .build()
         new ResponseInputStream(
@@ -639,4 +660,107 @@ class S3NeptuneArtifactVerifierSuite extends FunSuite:
       assertEquals(transport.accepted, 1)
       assertEquals(transport.statusReads, 1)
     finally client.close()
+  }
+
+  test("a Phase 15 integrated-shape export just above 100,000 vertices is verified and loaded") {
+    val works = IntegratedGraphShape.works(fromVertices = 100000L)
+    val batch = IntegratedGraphShape.batch(works, node.provenance.runId)
+    assert(batch.nodes.size > 100000)
+    assertEquals(batch.edges.size.toLong, works * IntegratedGraphShape.EdgesPerWork)
+    val f = new Fixture(batch, typedParts = 16)
+    val transport = new LoaderTransport(loseFirstStartReply = false)
+    transport.statusReply("payload")("overallStatus")("totalRecords") = batch.nodes.size * 12
+    val client = transport.client(1)
+    try
+      f.advance(client) match
+        case SparkNeptuneLoadResult.Verified(_, source, rows, _) =>
+          assertEquals(source, s"$uri/$csvDir")
+          assertEquals(rows, batch.nodes.size.toLong + batch.edges.size)
+        case other => fail(s"expected a verified load, got $other")
+      assertEquals(transport.accepted, 1)
+    finally client.close()
+  }
+
+  private def typedRows(batch: GraphBatch): Long =
+    (batch.nodes.size + batch.edges.size + batch.coauthors.size + batch.works.size).toLong
+
+  private def verifier(f: Fixture, heapBytes: Long = 8L << 30) =
+    new S3NeptuneArtifactVerifier(f.s3Client, uri, f.publicationHash, heapBytes)
+
+  private def verifyApproved(f: Fixture, heapBytes: Long = 8L << 30) =
+    verifier(f, heapBytes).verifyApproved(f.manifest.runId, f.approval.loadManifestsHash)
+
+  test("typed graph bounds derive from the signed integrated manifest work bound") {
+    val signed = ujson.read(Files.readString(Path.of("experiments/phase15-course/integrated.json")))
+    val maximumWorks = signed("dataset_requirements")("maximum_dblp_works").num.toLong
+    assertEquals(S3NeptuneArtifactVerifier.MaxDblpWorks, maximumWorks)
+    assertEquals(S3NeptuneArtifactVerifier.MaxTypedRows, 3264000L)
+    // The integrated shape at the signed work bound fits with the stated margin.
+    val shapeRows = maximumWorks * IntegratedGraphShape.TypedRowsPerWork
+    assert(shapeRows * 165 / 100 <= S3NeptuneArtifactVerifier.MaxTypedRows, shapeRows)
+    assert(S3NeptuneArtifactVerifier.MaxReadBytes <= Int.MaxValue.toLong * 4)
+    assert(S3NeptuneArtifactVerifier.MaxObjectBytes < Int.MaxValue.toLong)
+  }
+
+  test("declared typed rows above the bound are refused before any typed part is read") {
+    // One part above the bound, then three parts each within it whose sum is above it.
+    for parts <- Vector(1, 3) do
+      val over = new Fixture(
+        graphWithEdge,
+        typedParts = parts,
+        extraDeclaredRows = S3NeptuneArtifactVerifier.MaxTypedRows - typedRows(graphWithEdge) + 1L
+      )
+      val failure = intercept[IllegalArgumentException](verifyApproved(over))
+      assert(failure.getMessage.contains("outside the bounded export"), failure.getMessage)
+      assertEquals(over.typedReads, 0)
+      assertEquals(over.claims, 0)
+  }
+
+  test("declared typed rows at the bound pass the bound and are refused by an undersized heap") {
+    val atBound = S3NeptuneArtifactVerifier.MaxTypedRows
+    val f = new Fixture(graphWithEdge, extraDeclaredRows = atBound - typedRows(graphWithEdge))
+    val needed = S3NeptuneArtifactVerifier.HeapBaselineBytes +
+      atBound * S3NeptuneArtifactVerifier.HeapBytesPerTypedRow
+    val small = intercept[IllegalArgumentException](verifyApproved(f, heapBytes = needed - 1L))
+    assert(small.getMessage.contains("MiB of heap"), small.getMessage)
+    assertEquals(f.typedReads, 0)
+    // With enough heap the bound admits it; the part then holds fewer rows than it declares.
+    val large = intercept[IllegalArgumentException](verifyApproved(f, heapBytes = needed))
+    assert(large.getMessage.contains("record count mismatch"), large.getMessage)
+    assertEquals(f.typedReads, 1)
+  }
+
+  test("the production verifier refuses a typed graph larger than this JVM heap") {
+    val rows = (Runtime.getRuntime.maxMemory / S3NeptuneArtifactVerifier.HeapBytesPerTypedRow) + 1L
+    assume(rows <= S3NeptuneArtifactVerifier.MaxTypedRows, "this JVM heap exceeds the row bound")
+    val f = new Fixture(graphWithEdge, extraDeclaredRows = rows)
+    val failure = intercept[IllegalArgumentException](f.run())
+    assert(failure.getMessage.contains("MiB of heap"), failure.getMessage)
+    assertEquals(f.typedReads, 0)
+    assertEquals(f.claims, 0)
+  }
+
+  test("a sample-sized export verifies at exactly its heap requirement and not one byte below") {
+    val f = new Fixture(graphWithEdge)
+    val needed = S3NeptuneArtifactVerifier.HeapBaselineBytes +
+      typedRows(graphWithEdge) * S3NeptuneArtifactVerifier.HeapBytesPerTypedRow
+    intercept[IllegalArgumentException](verifyApproved(f, heapBytes = needed - 1L))
+    assertEquals(verifyApproved(f, heapBytes = needed)._2.recordCount, f.manifest.recordCount)
+    intercept[IllegalArgumentException](verifier(f, heapBytes = 0L))
+  }
+
+  test("object reads above the per-object bounds are refused before their bytes are consumed") {
+    val typed = new Fixture(graphWithEdge)
+    typed.reportedLength = Map(
+      s"$root/$typedPart" -> (S3NeptuneArtifactVerifier.MaxObjectBytes + 1L)
+    )
+    val part = intercept[IllegalArgumentException](verifyApproved(typed))
+    assert(part.getMessage.contains("exceeds the approved read"), part.getMessage)
+    val metadata = new Fixture(graphWithEdge)
+    metadata.reportedLength = Map(
+      s"$root/_load-manifests.ndjson" -> (S3NeptuneArtifactVerifier.MaxMetadataBytes + 1L)
+    )
+    val index = intercept[IllegalArgumentException](verifyApproved(metadata))
+    assert(index.getMessage.contains("exceeds the approved read"), index.getMessage)
+    assertEquals(metadata.typedReads, 0)
   }
