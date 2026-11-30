@@ -27,24 +27,27 @@ receipt fd6e625a; run p15-spark-100k-2 approved at b44f7c2 (manifest 3be1e4f0) a
 p15-spark-100k-2 SUCCEEDED on EMR and published its sealed export; the runner's local readback
 refused the 34.4 MB index (old 4 MiB cap). The Y image (b1b0af22) was pushed and is unused.
 
-## Release at Z2: runtime 950e631 over the X pipeline, loader and three-Region ingestion window
+## Release at Z3: runtime 8aa7b9e over the X pipeline, loader window re-opened to 22:00Z, starts off
+
+Z2 applied but stayed APPLIED (pipeline binding at X), its query label did not match the metrics
+rows and the loader submit timed out, so Neptune did not load; Z3 fixes all three.
+
+### Earlier: release at Z2
 
 Z2 = Z plus the dropped Cloud Map health check block (it forced a replacement on every plan).
 The Z release (plan 15881536, image a58dd0e1) failed mid-apply when the AWS login expired
 (receipt APPLY_UNKNOWN); the human pushed the errored state, untainted aws_lb.runtime[0]
 (the ALB is live and active) and merged Z2. The Z image is unused.
 
-APPROVED-COMMIT: 950e631187adae2b9b2a369b26df3611572fdc7b
+APPROVED-COMMIT: 8aa7b9e9c6c8fc7b1c893b5961eb7958c3ed3f1a
 APPROVED-ENVIRONMENT: course
-APPROVED-IMAGE-CONFIG-DIGEST: sha256:179c241848a890ebfc7cfa78e8b6cf8592f9c84592a4e03b02a79c1cc82f0909
+APPROVED-IMAGE-CONFIG-DIGEST: sha256:55cc6629d40fe6674c17467be4b1b45c4c5dfdbaff1b27e0674b5c41bc0e5e30
 IMAGE-PUSH-COST-ESTIMATE-USD: 0.01
-APPROVED-PLAN-SHA256: 4ed41e9e1487869f9844d48b0756c4e1565e83ac8af21cbabe4ca6dc4ca9f4cf
-COST-ESTIMATE-USD: 2.20
-BUDGET-REMAINING-USD: 18.56
+BUDGET-REMAINING-USD: 18.53
 APPROVED-WINDOW-ACCOUNT: 762197749394
 APPROVED-WINDOW-PROFILE: scholarchain-project
 APPROVED-WINDOW-RUN-ID: p15-spark-100k-2
-APPROVED-WINDOW-LAUNCH-BY: 2026-11-30T20:00:00Z
+APPROVED-WINDOW-LAUNCH-BY: 2026-11-30T22:00:00Z
 APPROVED-WINDOW-BACKEND-SHA256: 6efcc2acb50c431de6159c26d08fecc7e8770d7212e9712fd953136e3385f25b
 APPROVED-WINDOW-LOADER-SAMPLE: dblp-integrated-100k
 APPROVED-WINDOW-LOADER-TASK-DEFINITION-ARN: arn:aws:ecs:us-east-2:762197749394:task-definition/scholarchain-course-neptune-loader:2
