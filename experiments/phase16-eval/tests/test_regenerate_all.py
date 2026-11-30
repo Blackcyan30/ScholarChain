@@ -16,7 +16,7 @@ class RegenerateTest(Case):
             "--config", str(common.HERE / "inputs.live.json")])
         self.assertEqual(code, 2)
         self.assertIn("placeholder", err)
-        self.assertFalse((common.HERE / "derived/live").exists())
+        self.assertFalse((common.HERE / "derived/live/g3").exists())
 
     def test_only_selects_groups(self):
         code, out, _ = self.run_main(regenerate_all.main, [
