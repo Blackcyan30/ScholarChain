@@ -135,12 +135,12 @@ def dblp_subset(label, floor, **requirements):
 
 
 DATASETS = {
-    "integrated": dblp_subset("integrated-100k", 100000, minimum_distinct_text_chunks=10000,
-                              maximum_distinct_text_chunks=10000, enrichment=list),
+    "integrated": dblp_subset("integrated-100k", 100000, minChunks=10000,
+                              maxChunks=10500, enrichment=list),
     "a-baseline": dblp_subset("integrated-100k", 100000, same_immutable_subset_as="integrated"),
     "b-burst": dblp_subset("burst-250k", 250000, target_graph_edges=1000000),
     "c-embedding-backlog": dict(
-        bound_to="integrated", exact_distinct_chunks=10000,
+        bound_to="integrated", minChunks=10000, maxChunks=10500,
         same_input_on_replay={
             "source_publication_run_id": None, "ordered_chunk_ids_sha256": None,
             "input_cohort_manifest_sha256": None,
@@ -196,12 +196,12 @@ CONFIGURATIONS = {
         permit_automatic_corpus_expansion=False,
     ),
     "c-embedding-backlog": dict(
-        scale_on="SQS backlog per running task", backlog_target_messages_per_task=4,
+        scale_on="SQS backlog per running task", backlog_target_messages_per_task=1,
         backlog_counts_in_flight=True, starting_workers=0, spark_partitions=16,
         max_chunks_per_message=1024, message_count=16, enqueue=str,
         expected_capacity_path=[0, 1, 2, 1, 0], required_events=["scale_out", "scale_in"],
         count_idempotent_replays_separately=True, same_queue_as_integrated_ingestion=True,
-        expected_first_writes=10000, titan_requests_per_minute=60,
+        expected_first_writes=str, titan_requests_per_minute=54,
         publication={"identity": "integrated_publication", "run_id": None,
                      "require_distinct_from_source_run": False,
                      "require_empty_initial_output": True},
@@ -440,14 +440,15 @@ def validate_draft(name, draft, expected):
 
 def validate_suite(drafts):
     backlog = drafts["c-embedding-backlog"]
-    chunks = backlog["dataset_requirements"]["exact_distinct_chunks"]
+    chunks = backlog["dataset_requirements"]["maxChunks"]
     settings, bounds = backlog["configuration"], backlog["limits"]
     messages = settings["message_count"]
     # One SQS message per Spark S3_VECTORS shard line, at most 1,024 chunks (P15-T1 findings).
     require(messages == bounds["max_messages"] == settings["spark_partitions"]
             and messages * settings["max_chunks_per_message"] >= chunks
-            and chunks == settings["expected_first_writes"]
-            == drafts["integrated"]["dataset_requirements"]["maximum_distinct_text_chunks"],
+            and (chunks, backlog["dataset_requirements"]["minChunks"])
+            == (drafts["integrated"]["dataset_requirements"]["maxChunks"],
+                drafts["integrated"]["dataset_requirements"]["minChunks"]),
             "backlog message arithmetic mismatch")
     # The P15-T1 send rule: messages > target x maximum workers, so the worker reaches 2.
     require(bounds["max_embedding_workers"] >= 2 and messages

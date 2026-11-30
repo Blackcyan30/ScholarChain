@@ -23,11 +23,11 @@
     "priorVectors": "<PRIOR_VECTORS>",
     "priorDeadLetters": "<PRIOR_DEAD_LETTERS>",
     "minChunks": 10000,
-    "maxChunks": 11000,
+    "maxChunks": 10500,
     "maxMessages": "<S3_VECTORS_LINE_COUNT>",
     "expectedFirstWrites": "<SUM_RECORDCOUNT_MINUS_PRIOR_SHARD_WRITES>",
     "scaling": {
-      "targetPerTask": 4,
+      "targetPerTask": 1,
       "countsInFlight": true,
       "minCapacity": "<RUNTIME_WORKER_SCALING_MIN>",
       "maxCapacity": "<RUNTIME_WORKER_SCALING_MAX>"

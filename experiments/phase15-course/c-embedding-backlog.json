@@ -45,7 +45,8 @@
   },
   "dataset_requirements": {
     "bound_to": "integrated",
-    "exact_distinct_chunks": 10000,
+    "minChunks": 10000,
+    "maxChunks": 10500,
     "same_input_on_replay": {
       "source_publication_run_id": null,
       "ordered_chunk_ids_sha256": null,
@@ -62,7 +63,7 @@
   },
   "configuration": {
     "scale_on": "SQS backlog per running task",
-    "backlog_target_messages_per_task": 4,
+    "backlog_target_messages_per_task": 1,
     "backlog_counts_in_flight": true,
     "starting_workers": 0,
     "spark_partitions": 16,
@@ -82,8 +83,8 @@
     ],
     "count_idempotent_replays_separately": true,
     "same_queue_as_integrated_ingestion": true,
-    "expected_first_writes": 10000,
-    "titan_requests_per_minute": 60,
+    "expected_first_writes": "spark_readback_recordcount_sum",
+    "titan_requests_per_minute": 54,
     "publication": {
       "identity": "integrated_publication",
       "run_id": null,
@@ -102,8 +103,8 @@
   },
   "prerequisites": [
     "one SQS message per Spark S3_VECTORS shard line, at most 1,024 chunks each (P15-T1 findings)",
-    "runtime_worker_backlog_target = 4 and runtime_worker_backlog_counts_in_flight = true in the applied plan",
-    "send rule: 16 messages exceed the target 4 x 2 workers",
+    "runtime_worker_backlog_target = 1 and runtime_worker_backlog_counts_in_flight = true in the applied plan",
+    "send rule: 16 messages exceed the target 1 x 2 workers",
     "storage-engineer shard-contract test and per-delivery outcome summary (P15-T1 findings)",
     "integrated publication run ID and ordered chunk ID digest bound before enqueue",
     "synchronized UTC timestamps and recorded metric sampling interval",
