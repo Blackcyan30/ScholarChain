@@ -3,7 +3,11 @@
 # window retirement, then (b) the human cleanup plan and (a) a new window after S7.
 # Each refused plan is pinned by expect_failures; a passing control beside it proves which
 # check refuses. The script guards are run on these change sets in
-# scripts/tests/test_loader_window_sequence.py. Nothing here is a fix.
+# scripts/tests/test_loader_window_sequence.py.
+# P14-T21 fix for F2 (a): the loader view pins its own window (window_run_id, launch_by)
+# and image, so a later admission leaves a stale loader unchanged; its window checks arm
+# only while the admission names that run. File-level variables are evaluated once, so
+# the loader's launch_by below is the S6 admission's value in every run.
 
 mock_provider "aws" {
   mock_resource "aws_iam_role" {
@@ -83,6 +87,9 @@ variables {
   runtime_neptune_loader = {
     tenant                   = "course"
     publication_index_sha256 = "7777777777777777777777777777777777777777777777777777777777777777"
+    window_run_id            = "p14-spark-1"
+    launch_by                = var.course_window_admission.launch_by
+    image_digest             = var.runtime_image_digest
   }
 }
 
@@ -120,8 +127,10 @@ run "a0_control_same_admission_plans" {
   command = plan
 }
 
-# (a1) A second admission (a Phase 15 run) with the loader kept: refused at plan.
-run "a1_new_admission_with_loader_kept_is_refused" {
+# (a1) A second admission (a Phase 15 run) with the loader kept: before P14-T21 refused at
+# :233. Now the loader is not armed by a window that is not its own, so the plan passes
+# and the stale loader keeps the S6 image, load config and lease, with no launch output.
+run "a1_new_admission_leaves_the_stale_loader_unchanged" {
   command = plan
 
   variables {
@@ -131,13 +140,26 @@ run "a1_new_admission_with_loader_kept_is_refused" {
     }
   }
 
-  expect_failures = [aws_ecs_task_definition.neptune_loader]
+  assert {
+    condition = (
+      jsondecode(aws_ecs_task_definition.neptune_loader[0].container_definitions)[0].image == run.s6_release_lands_the_loader.neptune_loader_launch.image &&
+      [for setting in jsondecode(aws_ecs_task_definition.neptune_loader[0].container_definitions)[0].environment :
+      setting.value if setting.name == "SCHOLARCHAIN_NEPTUNE_LOAD_CONFIG"][0] == jsonencode(run.s6_release_lands_the_loader.neptune_loader_launch.publication) &&
+      alltrue([for statement in jsondecode(aws_iam_role_policy.neptune_loader[0].policy).Statement :
+      statement.Condition.DateLessThan["aws:CurrentTime"] == run.s6_release_lands_the_loader.neptune_loader_launch.launchBy])
+    )
+    error_message = "A later admission must leave the stale loader's image, load config and lease unchanged."
+  }
+
+  assert {
+    condition     = output.neptune_loader_launch == null
+    error_message = "A stale loader outside its window publishes no launch descriptor."
+  }
 }
 
-# Discriminator for (a1): the same admission passes once the loader view names that run,
-# so the refusing check is the window match (neptune_loader.tf:233), not :229 or :241.
-# No such verified view exists before the run it would describe, so this is not a path.
-run "a1_discriminator_only_the_window_match_refuses" {
+# (a1b) The later admission with the shared view switched to the new run but the loader
+# view still naming its own window: refused, so a new view never silently repoints it.
+run "a1b_new_view_without_a_new_loader_window_is_refused" {
   command = plan
 
   variables {
@@ -158,9 +180,77 @@ run "a1_discriminator_only_the_window_match_refuses" {
     }
   }
 
+  expect_failures = [aws_ecs_task_definition.neptune_loader]
+}
+
+# (a1c) A stale loader whose lease would outlive the later window: refused, so a later
+# admission can neither extend nor overlap a stale loader's lease.
+run "a1c_stale_lease_outliving_the_new_window_is_refused" {
+  command = plan
+
+  variables {
+    course_window_admission = {
+      run_id    = "p15-integrated-1"
+      launch_by = formatdate("YYYY-MM-DD'T'hh:mm:ss'Z'", timeadd(timestamp(), "1h"))
+    }
+  }
+
+  expect_failures = [aws_ecs_task_definition.neptune_loader]
+}
+
+# (a1d) A new loader view for the new window (view, run and deadline): it plans on the same
+# twelve addresses, a task replacement and policy updates, never a delete; the Python test
+# runs change_summary on that change set.
+run "a1d_new_loader_view_reuses_the_loader_addresses" {
+  command = plan
+
+  variables {
+    course_window_admission = {
+      run_id    = "p15-integrated-1"
+      launch_by = run.s6_release_lands_the_loader.neptune_loader_launch.launchBy
+    }
+    runtime_graph_views = {
+      course = {
+        workflow_run_id = "p15-integrated-1"
+        run_id          = "run:66666666666666666666666666666666"
+        snapshot_id     = "snapshot:dblp:sample"
+        metric_version  = "metrics-v1"
+        year_from       = 1989
+        year_to         = 2026
+        manifest_sha256 = "5555555555555555555555555555555555555555555555555555555555555555"
+      }
+    }
+    runtime_neptune_loader = {
+      tenant                   = "course"
+      publication_index_sha256 = "4444444444444444444444444444444444444444444444444444444444444444"
+      window_run_id            = "p15-integrated-1"
+      launch_by                = run.s6_release_lands_the_loader.neptune_loader_launch.launchBy
+      image_digest             = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  }
+
   assert {
-    condition     = output.neptune_loader_launch.windowRunId == "p15-integrated-1"
-    error_message = "With a matching view the second admission passes every loader precondition."
+    condition = (
+      length(aws_iam_role.neptune_loader) == 1 && length(aws_iam_role.neptune_loader_execution) == 1 &&
+      length(aws_iam_role_policy.neptune_loader) == 1 && length(aws_iam_role_policy.neptune_loader_execution) == 1 &&
+      length(aws_cloudwatch_log_group.neptune_loader) == 1 && length(aws_ecs_task_definition.neptune_loader) == 1 &&
+      length(aws_security_group.neptune_loader) == 1 &&
+      contains(keys(aws_vpc_security_group_egress_rule.graph_client), "neptune_loader") &&
+      contains(keys(aws_vpc_security_group_ingress_rule.neptune_client), "neptune_loader") &&
+      contains(keys(aws_vpc_security_group_egress_rule.aws_gateway), "neptune_loader-s3") &&
+      contains(keys(aws_vpc_security_group_egress_rule.aws_gateway), "neptune_loader-dynamodb") &&
+      contains(keys(aws_vpc_security_group_egress_rule.private_https), "neptune_loader")
+    )
+    error_message = "A new loader view keeps all twelve loader addresses."
+  }
+
+  assert {
+    condition = (
+      output.neptune_loader_launch.windowRunId == "p15-integrated-1" &&
+      output.neptune_loader_launch.publication.runId == "run:66666666666666666666666666666666" &&
+      output.neptune_loader_launch.publication != run.s6_release_lands_the_loader.neptune_loader_launch.publication
+    )
+    error_message = "The new loader view is armed by its own window and carries the new publication."
   }
 }
 
@@ -212,10 +302,15 @@ run "a2_new_admission_with_loader_dropped_deletes_its_resources" {
 # (c2) The S7 retire file with the image pins carried in it: Terraform plans, the loader
 # definition and roles stay unchanged, and only the loader's private HTTPS rule leaves
 # with the NAT. Applied, so the runs below start from the post-S7 state.
+# P14-T21: these variables are the S7 retire template (inbox
+# 20261130T064445Z-infra-engineer-P14-T21-s7-retire.md) with fixture values: the release
+# file plus every desired count 0, both retirements and both image pins.
 run "c2_retire_file_with_image_keeps_the_loader_unchanged" {
   command = apply
 
   variables {
+    runtime_image_git_sha  = "cccccccccccccccccccccccccccccccccccccccc"
+    runtime_image_digest   = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
     runtime_desired_counts = { query = 0, graph = 0, evidence = 0, worker = 0 }
     course_retire_nat      = true
     course_retire_neptune  = true
@@ -312,25 +407,12 @@ run "b3_cleanup_dropping_loader_plans_unlisted_deletions_and_updates" {
   }
 }
 
-# (a3) A new window after S7 (Neptune recreated, new admission), loader kept: refused.
-run "a3_new_window_after_retirement_with_loader_kept_is_refused" {
-  command = plan
-
-  variables {
-    course_window_admission = {
-      run_id    = "p15-integrated-1"
-      launch_by = formatdate("YYYY-MM-DD'T'hh:mm:ss'Z'", timeadd(timestamp(), "2h"))
-    }
-  }
-
-  expect_failures = [aws_ecs_task_definition.neptune_loader]
-}
-
-# Discriminator for (a3): with a view naming the new run the same plan passes, so the
-# refusing check is again the window match (neptune_loader.tf:233). Applied, because the
-# recreated writer is unknown at plan and :237 is checked only then; the mock keeps the
-# pins, while in AWS a recreated cluster has a new resource ID, so :237 refuses at apply.
-run "a3_discriminator_only_the_window_match_refuses" {
+# (a3) A new window after S7 (Neptune recreated, new admission), loader kept: before
+# P14-T21 refused at :233. Now it applies and the stale loader keeps the S6 image, load
+# config and lease. Applied, because the recreated writer is unknown at plan and :237 is
+# checked only then; the mock keeps the pins (in AWS the new cluster has a new resource ID,
+# see the P14-T21 report RISKS).
+run "a3_new_window_after_retirement_leaves_the_stale_loader_unchanged" {
   command = apply
 
   variables {
@@ -338,21 +420,18 @@ run "a3_discriminator_only_the_window_match_refuses" {
       run_id    = "p15-integrated-1"
       launch_by = formatdate("YYYY-MM-DD'T'hh:mm:ss'Z'", timeadd(timestamp(), "2h"))
     }
-    runtime_graph_views = {
-      course = {
-        workflow_run_id = "p15-integrated-1"
-        run_id          = "run:99999999999999999999999999999999"
-        snapshot_id     = "snapshot:dblp:sample"
-        metric_version  = "metrics-v1"
-        year_from       = 1989
-        year_to         = 2026
-        manifest_sha256 = "8888888888888888888888888888888888888888888888888888888888888888"
-      }
-    }
   }
 
   assert {
-    condition     = length(aws_neptune_cluster.graph) == 1 && output.neptune_loader_launch.windowRunId == "p15-integrated-1"
-    error_message = "After S7 a matching view lets the new window pass every loader precondition."
+    condition = (
+      length(aws_neptune_cluster.graph) == 1 &&
+      jsondecode(aws_ecs_task_definition.neptune_loader[0].container_definitions)[0].image == run.s6_release_lands_the_loader.neptune_loader_launch.image &&
+      [for setting in jsondecode(aws_ecs_task_definition.neptune_loader[0].container_definitions)[0].environment :
+      setting.value if setting.name == "SCHOLARCHAIN_NEPTUNE_LOAD_CONFIG"][0] == jsonencode(run.s6_release_lands_the_loader.neptune_loader_launch.publication) &&
+      alltrue([for statement in jsondecode(aws_iam_role_policy.neptune_loader[0].policy).Statement :
+      statement.Condition.DateLessThan["aws:CurrentTime"] == run.s6_release_lands_the_loader.neptune_loader_launch.launchBy]) &&
+      output.neptune_loader_launch == null
+    )
+    error_message = "After S7 a new window must leave the stale loader unchanged and unlaunchable."
   }
 }

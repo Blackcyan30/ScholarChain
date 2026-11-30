@@ -101,14 +101,25 @@ class NeptuneLoaderBindingTest(unittest.TestCase):
     def ts(hours):
         return (datetime.now(timezone.utc) + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    @staticmethod
+    def loader(window="sample-run", launch_by=None, image="sha256:" + "d" * 64):
+        return {"tenant": "course", "publication_index_sha256": INDEX_SHA, "window_run_id": window,
+                "launch_by": launch_by, "image_digest": image}
+
     def release(self):
+        launch_by = self.ts(2)
         return dashboard.RuntimeDashboardsTest.release() | {
             "enable_private_egress": True,
             "course_window_retirement_enabled": True,
             "course_window_neptune_deletion_waiver": True,
-            "course_window_admission": {"run_id": "sample-run", "launch_by": self.ts(2)},
-            "runtime_neptune_loader": {"tenant": "course", "publication_index_sha256": INDEX_SHA},
+            "course_window_admission": {"run_id": "sample-run", "launch_by": launch_by},
+            "runtime_neptune_loader": self.loader(launch_by=launch_by),
         }
+
+    def window(self, hours, run_id="sample-run"):
+        launch_by = self.ts(hours)
+        return {"course_window_admission": {"run_id": run_id, "launch_by": launch_by},
+                "runtime_neptune_loader": self.loader(launch_by=launch_by)}
 
     def terraform(self, command, settings, stdin=None):
         with TemporaryDirectory() as temp:
@@ -266,14 +277,19 @@ class NeptuneLoaderBindingTest(unittest.TestCase):
             ({"enable_private_egress": False}, "requires a private course window"),
             ({"course_window_neptune_deletion_waiver": False}, "requires a private course window"),
             ({"runtime_image_digest": None, "runtime_image_git_sha": None}, "requires a private course window"),
-            ({"runtime_neptune_loader": {"tenant": "unknown", "publication_index_sha256": INDEX_SHA}},
+            ({"runtime_neptune_loader": settings["runtime_neptune_loader"] | {"tenant": "unknown"}},
              "requires a private course window"),
-            ({"course_window_admission": {"run_id": "other-run", "launch_by": self.ts(2)}},
+            ({"runtime_neptune_loader": settings["runtime_neptune_loader"] | {"image_digest": "sha256:" + "a" * 64}},
+             "requires a private course window"),
+            ({"runtime_neptune_loader": settings["runtime_neptune_loader"] | {"window_run_id": "other-run"}},
              "match the approved Spark workflow run"),
-            ({"course_window_admission": {"run_id": "sample-run", "launch_by": self.ts(-1)}},
-             "must end within the next eight hours"),
-            ({"course_window_admission": {"run_id": "sample-run", "launch_by": self.ts(9)}},
-             "must end within the next eight hours"),
+            ({"runtime_neptune_loader": settings["runtime_neptune_loader"] | {"launch_by": self.ts(1)}},
+             "match the approved Spark workflow run"),
+            (self.window(-1), "must end within the next eight hours"),
+            (self.window(9), "must end within the next eight hours"),
+            ({"course_window_admission": {"run_id": "other-run", "launch_by": self.ts(1)}},
+             "outside its own window must hold a lease that has ended"),
+            ({"course_window_admission": None}, "outside its own window must hold a lease that has ended"),
             ({"runtime_neptune_connection": {"endpoint": dashboard.ENDPOINT,
                                                "cluster_resource_id": "cluster-THEWRONGCLUSTER"}},
              "must match the provisioned Neptune writer"),
@@ -282,6 +298,32 @@ class NeptuneLoaderBindingTest(unittest.TestCase):
                 result = self.terraform(["plan", "-refresh=false", "-input=false"], settings | change)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, " ".join(result.stderr.split()))
+
+
+    def test_a_stale_loader_outside_its_window_keeps_its_image_config_and_lease(self):
+        """P14-T21: a later admission, or none with the runtime image variables gone, leaves
+        the loader's pinned definition as it is and publishes no launch descriptor."""
+        settings = self.release()
+        container = self.render("local.neptune_loader_container", settings)
+        policy = self.render("local.neptune_loader_app_policy", settings)
+        settled = self.loader(launch_by=self.ts(-1))
+        for label, change in {
+            "later admission": {"course_window_admission": {"run_id": "other-run", "launch_by": self.ts(3)}},
+            "later admission and release image": {
+                "course_window_admission": {"run_id": "other-run", "launch_by": self.ts(3)},
+                "runtime_image_digest": "sha256:" + "a" * 64},
+            "no admission, no image, lease ended": {
+                "course_window_admission": None, "runtime_image_digest": None, "runtime_image_git_sha": None,
+                "runtime_neptune_loader": settled},
+        }.items():
+            with self.subTest(label):
+                stale = settings | change
+                result = self.terraform(["plan", "-refresh=false", "-input=false"], stale)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.render("local.neptune_loader_container", stale), container)
+                self.assertIsNone(self.render("local.loader_launch", stale))
+                if "runtime_neptune_loader" not in change:
+                    self.assertEqual(self.render("local.neptune_loader_app_policy", stale), policy)
 
 
 if __name__ == "__main__":

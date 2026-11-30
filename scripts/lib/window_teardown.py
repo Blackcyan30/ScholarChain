@@ -1529,6 +1529,93 @@ def review_actions(document):
             for item in sorted(document["resource_changes"], key=lambda row: row["address"])]
 
 
+RETIRE_VAR_FILE_LIMIT = 256 * 1024
+IMAGE_PINS = {"runtime_image_git_sha": ops.HEX_COMMIT, "runtime_image_digest": ops.IMAGE_DIGEST}
+TFVARS_NAME = re.compile(r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_-]*)[ \t]*=(?!=)")
+
+
+def _tfvars_top_level(text):
+    """Map each top-level `name = value` of a plain tfvars file to its value text.
+
+    Comments are dropped and nested object keys are skipped; heredocs, string templates,
+    unbalanced brackets and repeated names are refused, so an unreadable file fails closed.
+    """
+    unreadable = "retire --var-file must be plain tfvars assignments"
+    kept, depths, depth, index = [], [], 0, 0
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            end = index + 1
+            while end < len(text) and text[end] not in '"\n':
+                ops.require(text[end:end + 2] not in ("${", "%{") and text[end:end + 2] != "\\\n", unreadable)
+                end += 2 if text[end] == "\\" else 1
+            ops.require(end < len(text) and text[end] == '"', unreadable)
+            kept.append(text[index:end + 1])
+            depths.extend([depth] * (end + 1 - index))
+            index = end + 1
+            continue
+        if char == "#" or text.startswith("//", index):
+            index = text.find("\n", index)
+            index = len(text) if index < 0 else index
+            continue
+        if text.startswith("/*", index):
+            end = text.find("*/", index + 2)
+            ops.require(end >= 0, unreadable)
+            kept.append(" ")
+            depths.append(depth)
+            index = end + 2
+            continue
+        ops.require(not text.startswith("<<", index), unreadable)
+        if char in "}])":
+            depth -= 1
+            ops.require(depth >= 0, unreadable)
+        depths.append(depth)
+        kept.append(char)
+        if char in "{[(":
+            depth += 1
+        index += 1
+    ops.require(depth == 0, unreadable)
+    clean = "".join(kept)
+    names = [match for match in TFVARS_NAME.finditer(clean) if depths[match.start(1)] == 0]
+    values = {}
+    for number, match in enumerate(names):
+        end = names[number + 1].start() if number + 1 < len(names) else len(clean)
+        ops.require(match.group(1) not in values, unreadable)
+        values[match.group(1)] = " ".join(clean[match.end():end].split())
+    return values
+
+
+def _require_retire_image_pins(var_file):
+    """Refuse, before Terraform runs, a retire file that would drop the release image.
+
+    `teardown-window.sh` passes only `--var-file`, while `plan.sh` passed both image pins by
+    `-var`; without them the kept loader renders no policy and the services leave (P14-T21).
+    """
+    ops.require(var_file.is_file() and 0 < var_file.stat().st_size <= RETIRE_VAR_FILE_LIMIT,
+                "expected a bounded regular retire --var-file")
+    text = var_file.read_text(encoding="utf-8")
+    if var_file.name.endswith(".json"):
+        document = ops.parse_json(text, "retire --var-file")
+        ops.require(isinstance(document, dict), "retire --var-file must be a JSON object")
+        loader = document.get("runtime_neptune_loader") is not None
+        services = document.get("runtime_desired_counts") not in (None, {})
+        pins = {name: document.get(name) for name in IMAGE_PINS}
+        literal = {name: isinstance(value, str) and re.fullmatch(IMAGE_PINS[name], value)
+                   for name, value in pins.items()}
+    else:
+        values = _tfvars_top_level(text)
+        loader = values.get("runtime_neptune_loader", "null") != "null"
+        services = values.get("runtime_desired_counts", "null").replace(" ", "") not in ("null", "{}")
+        pins = {name: values.get(name) for name in IMAGE_PINS}
+        literal = {name: value is not None and re.fullmatch(rf'"{IMAGE_PINS[name]}"', value)
+                   for name, value in pins.items()}
+    if loader or services or any(value is not None for value in pins.values()):
+        ops.require(all(literal.values()),
+                    "retire --var-file must carry runtime_image_git_sha and runtime_image_digest of the "
+                    "release while it keeps the Neptune loader or the ECS services "
+                    "(teardown-window passes only --var-file)")
+
+
 def save_window_plan(args, target):
     commit = release_tools.clean_commit()
     cost = ops.usd(args.cost_usd)
@@ -1537,6 +1624,7 @@ def save_window_plan(args, target):
     plan, backend, var_file = (item.resolve() for item in (args.plan, args.backend_config, args.var_file))
     ops.require(plan.suffix == ".tfplan" and not plan.exists() and not ops.sidecar(plan).exists(),
                 "expected a new window retirement plan path")
+    _require_retire_image_pins(var_file)
     backend_sha, vars_sha = ops.sha256(backend), ops.sha256(var_file)
     target.identify()
     _init_backend(target, backend)

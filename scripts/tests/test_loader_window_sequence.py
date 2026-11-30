@@ -3,12 +3,16 @@
 
 Terraform test cannot export a saved plan, so each document here carries exactly the
 addresses and actions that the matching run asserts; the guard functions are the real ones.
-These are evidence for finding F2 and fix nothing.
+These are evidence for finding F2; the P14-T21 classes pin its fixes (F2 a and F3).
 """
 
 from pathlib import Path
+import re
 import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -96,6 +100,33 @@ class SecondAdmissionTest(unittest.TestCase):
                          {"create": 1, "update": 0, "delete": 1})
 
 
+class NewLoaderViewTest(unittest.TestCase):
+    """Case (a1d), P14-T21: a new loader view for a later window plans on the same twelve
+    addresses, a task replacement and two policy updates, which the deploy guard allows."""
+
+    def document(self):
+        task = "aws_ecs_task_definition.neptune_loader[0]"
+        policy = "aws_iam_role_policy.neptune_loader[0]"
+        changed = {
+            task: (["delete", "create"], dict(LOADER_RESOURCES[task]), {}),
+            policy: (["update"], dict(LOADER_RESOURCES[policy]), dict(LOADER_RESOURCES[policy])),
+        }
+        rows = [row(address, *changed[address]) if address in changed
+                else row(address, ["no-op"], dict(before), dict(before))
+                for address, before in sorted(LOADER_RESOURCES.items())]
+        rows.append(row(PRIVATE_HTTPS, ["no-op"], {"id": "sgr-0123456789abcdef5"}, {"id": "sgr-0123456789abcdef5"}))
+        return {"resource_changes": rows + [policy_update()]}
+
+    def test_deploy_guard_allows_the_new_view_on_the_same_addresses(self):
+        document = self.document()
+        self.assertEqual(len(document["resource_changes"]), len(LOADER_RESOURCES) + 2)
+        self.assertFalse([item for item in document["resource_changes"] if item["change"]["actions"] == ["delete"]])
+        for operation in ("foundation", "release"):
+            with self.subTest(operation=operation):
+                self.assertEqual(ops.change_summary(document, operation)["actions"],
+                                 {"create": 1, "update": 2, "delete": 1})
+
+
 class HumanCleanupTest(unittest.TestCase):
     """Case (b3): the cleanup plan with the window variables and the loader dropped."""
 
@@ -153,6 +184,133 @@ class WindowRetirementTest(unittest.TestCase):
             with self.subTest(address=address), self.assertRaisesRegex(ops.OperationError, "window cannot delete"):
                 window.inspect_plan(self.document(row(address, ["delete"], dict(before))),
                                     teardown_fixture.approval())
+
+
+GIT_SHA_PIN = f'runtime_image_git_sha = "{COMMIT}"\n'
+DIGEST_PIN = f'runtime_image_digest  = "sha256:{"d" * 64}"\n'
+# The S7 retire file (P14-T21 template) with fixture values: the release file with every
+# desired count 0, both retirements, and both image pins that plan.sh passed by -var.
+RETIRE_BODY = """owner                                 = "offline-fixture"
+expiration_date                       = "2027-01-01"
+enable_neptune                        = true # the window keeps its writer pin until retired
+course_window_retirement_enabled      = true
+course_window_neptune_deletion_waiver = true
+course_window_admission = {
+  run_id    = "p14-spark-1"
+  launch_by = "2026-11-30T09:00:00Z"
+}
+runtime_desired_counts = { query = 0, graph = 0, evidence = 0 }
+runtime_neptune_loader = {
+  tenant                   = "course"
+  publication_index_sha256 = "7777777777777777777777777777777777777777777777777777777777777777"
+  window_run_id            = "p14-spark-1"
+  launch_by                = "2026-11-30T09:00:00Z"
+  image_digest             = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+}
+/* paid egress and Neptune leave with the window */
+course_retire_nat     = true
+course_retire_neptune = true
+"""
+
+
+class TerraformReached(Exception):
+    """Raised by the stand-in target the moment save_window_plan reaches AWS or Terraform."""
+
+
+class StandInTarget:
+    account, environment = ACCOUNT, "course"
+
+    def __init__(self):
+        self.calls = []
+
+    def identify(self):
+        self.calls.append("identify")
+        raise TerraformReached
+
+    def tf(self, *args, **options):
+        self.calls.append("tf")
+        raise TerraformReached
+
+
+class RetireVarFileTest(unittest.TestCase):
+    """F3 (P14-T21): teardown-window passes only --var-file, so the S7 retire file itself
+    must carry both image pins while the release keeps the loader or the ECS services."""
+
+    def save(self, text, name="course-retire.tfvars"):
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / name).write_text(text, encoding="utf-8")
+            (path / "backend.hcl").write_text('bucket = "fixture"\n', encoding="utf-8")
+            args = SimpleNamespace(
+                run_id="p14-spark-1", launch_by="2026-11-30T09:00:00Z", release="emr-spark-8.2.0",
+                cost_usd="0.07", plan=path / "course-retire.tfplan", backend_config=path / "backend.hcl",
+                var_file=path / name)
+            target = StandInTarget()
+            with mock.patch.object(window.release_tools, "clean_commit", return_value=COMMIT):
+                try:
+                    window.save_window_plan(args, target)
+                except TerraformReached:
+                    pass
+            return target.calls
+
+    def assert_refused(self, text, name="course-retire.tfvars", message="must carry runtime_image_git_sha"):
+        target_calls = []
+        with self.assertRaisesRegex(ops.OperationError, message):
+            target_calls = self.save(text, name)
+        self.assertEqual(target_calls, [])
+
+    def test_the_runbook_retire_file_without_pins_is_refused_before_terraform(self):
+        self.assert_refused(RETIRE_BODY)
+
+    def test_each_missing_or_unusable_pin_is_refused(self):
+        null_digest = 'runtime_image_digest = null\n'
+        nested = RETIRE_BODY.replace("runtime_desired_counts = {",
+                                     "runtime_desired_counts = {\n  " + DIGEST_PIN.strip() + ",", 1)
+        for label, text in {
+            "no git sha": RETIRE_BODY + DIGEST_PIN,
+            "no digest": RETIRE_BODY + GIT_SHA_PIN,
+            "digest commented out": RETIRE_BODY + GIT_SHA_PIN + "# " + DIGEST_PIN,
+            "digest in a block comment": RETIRE_BODY + GIT_SHA_PIN + "/*\n" + DIGEST_PIN + "*/\n",
+            "digest null": RETIRE_BODY + GIT_SHA_PIN + null_digest,
+            "digest not pinned": RETIRE_BODY + GIT_SHA_PIN + 'runtime_image_digest = "latest"\n',
+            "digest only nested": nested + GIT_SHA_PIN,
+        }.items():
+            with self.subTest(label):
+                self.assert_refused(text)
+
+    def test_the_loader_alone_or_the_services_alone_still_need_the_pins(self):
+        loader_only = RETIRE_BODY.replace("runtime_desired_counts = { query = 0, graph = 0, evidence = 0 }\n", "")
+        services_only = re.sub(r"runtime_neptune_loader = \{.*?\n\}\n", "runtime_neptune_loader = null\n",
+                               RETIRE_BODY, count=1, flags=re.DOTALL)
+        self.assertIn("runtime_neptune_loader = null\n/*", services_only)
+        for label, text in {"loader kept": loader_only, "services kept": services_only}.items():
+            with self.subTest(label):
+                self.assert_refused(text)
+
+    def test_a_json_retire_file_without_pins_is_refused(self):
+        document = ('{"runtime_desired_counts": {"query": 0}, "runtime_image_git_sha": "%s"}' % COMMIT)
+        self.assert_refused(document, name="course-retire.tfvars.json")
+
+    def test_unreadable_var_file_shapes_fail_closed(self):
+        for label, text in {
+            "heredoc": RETIRE_BODY + GIT_SHA_PIN + "runtime_image_digest = <<EOT\nsha256:x\nEOT\n",
+            "template": RETIRE_BODY + GIT_SHA_PIN + 'runtime_image_digest = "${var.digest}"\n',
+            "unbalanced": RETIRE_BODY + GIT_SHA_PIN + DIGEST_PIN + "runtime_graph_views = {\n",
+            "duplicate": RETIRE_BODY + GIT_SHA_PIN + DIGEST_PIN + DIGEST_PIN,
+        }.items():
+            with self.subTest(label):
+                self.assert_refused(text, message="retire --var-file")
+
+    def test_the_complete_retire_file_reaches_terraform(self):
+        self.assertEqual(self.save(RETIRE_BODY + GIT_SHA_PIN + DIGEST_PIN), ["identify"])
+        document = ('{"runtime_desired_counts": {"query": 0}, "runtime_image_git_sha": "%s",'
+                    ' "runtime_image_digest": "sha256:%s"}' % (COMMIT, "d" * 64))
+        self.assertEqual(self.save(document, name="course-retire.tfvars.json"), ["identify"])
+
+    def test_a_window_without_a_release_needs_no_pins(self):
+        before_release = RETIRE_BODY.split("runtime_desired_counts", 1)[0] + \
+            "course_retire_nat     = true\ncourse_retire_neptune = true\n"
+        self.assertEqual(self.save(before_release), ["identify"])
 
 
 if __name__ == "__main__":
