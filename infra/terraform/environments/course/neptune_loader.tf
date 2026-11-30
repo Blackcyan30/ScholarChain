@@ -6,6 +6,9 @@ variable "runtime_neptune_loader" {
     window_run_id            = string
     launch_by                = string
     image_digest             = string
+    # The loader's whole-advance bound in seconds (SCHOLARCHAIN_NEPTUNE_LOAD_MAX_SECONDS,
+    # 35 to 1200). Null keeps the binary default of 35 s and the lease at launch_by.
+    load_max_seconds = optional(number)
   })
   default = null
 
@@ -16,9 +19,13 @@ variable "runtime_neptune_loader" {
       can(regex("^[a-z0-9][a-z0-9-]{0,47}$", var.runtime_neptune_loader.window_run_id)) &&
       can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", var.runtime_neptune_loader.launch_by)) &&
       can(timecmp(var.runtime_neptune_loader.launch_by, var.runtime_neptune_loader.launch_by)) &&
-      can(regex("^sha256:[0-9a-f]{64}$", var.runtime_neptune_loader.image_digest)), false,
+      can(regex("^sha256:[0-9a-f]{64}$", var.runtime_neptune_loader.image_digest)) &&
+      (var.runtime_neptune_loader.load_max_seconds == null || try(
+        floor(var.runtime_neptune_loader.load_max_seconds) == var.runtime_neptune_loader.load_max_seconds &&
+        var.runtime_neptune_loader.load_max_seconds >= 35 && var.runtime_neptune_loader.load_max_seconds <= 1200, false,
+      )), false,
     )
-    error_message = "Select one approved Spark view, its bare lowercase publication index SHA-256, the window run ID and UTC launch_by it was loaded in, and the immutable sha256 image digest."
+    error_message = "Select one approved Spark view, its bare lowercase publication index SHA-256, the window run ID and UTC launch_by it was loaded in, the immutable sha256 image digest, and an optional whole load_max_seconds from 35 to 1200."
   }
 }
 
@@ -67,13 +74,29 @@ locals {
     local.neptune_loader_window_armed && local.neptune_loader_private_window &&
     local.neptune_loader_window_matches && local.neptune_loader_writer_matches
   )
-  neptune_loader_window_deadline = try(var.runtime_neptune_loader.launch_by, null)
+  neptune_loader_window_deadline   = try(var.runtime_neptune_loader.launch_by, null)
+  neptune_loader_load_max_seconds  = try(var.runtime_neptune_loader.load_max_seconds, null)
+  neptune_loader_load_max_duration = try("${local.neptune_loader_load_max_seconds}s", null)
+  # P15-T8: a signed load bound extends the IAM lease that far past launch_by, so a load the
+  # launcher starts at the cutoff can finish its whole advance inside it. Without a bound
+  # the lease ends at launch_by and the launcher's first-launch margin covers the 35 s.
+  neptune_loader_lease_end = (
+    local.neptune_loader_load_max_seconds == null ? local.neptune_loader_window_deadline :
+    timeadd(local.neptune_loader_window_deadline, local.neptune_loader_load_max_duration)
+  )
   neptune_loader_window_valid = try(
     timecmp(local.neptune_loader_window_deadline, plantimestamp()) > 0 &&
-    timecmp(local.neptune_loader_window_deadline, timeadd(plantimestamp(), "8h")) <= 0,
+    timecmp(local.neptune_loader_lease_end, timeadd(plantimestamp(), "8h")) <= 0,
     false,
   )
-  neptune_loader_lease_live = try(timecmp(local.neptune_loader_window_deadline, plantimestamp()) > 0, true)
+  # The lease and the window's runtime_stop_at both reach the bound past launch_by; a
+  # missing or unreadable stop time fails closed.
+  neptune_loader_load_bound_fits = local.neptune_loader_load_max_seconds == null || try(
+    timecmp(local.neptune_loader_lease_end, timeadd(local.neptune_loader_window_deadline, local.neptune_loader_load_max_duration)) >= 0 &&
+    timecmp(var.runtime_stop_at, local.neptune_loader_lease_end) >= 0,
+    false,
+  )
+  neptune_loader_lease_live = try(timecmp(local.neptune_loader_lease_end, plantimestamp()) > 0, true)
   # Outside its window a loader's lease must already have ended, or end no later than the
   # current window, so no admission extends it; while that lease is live the loader must
   # still sit in a private course window (P14-T22), so none is born live outside one.
@@ -82,8 +105,8 @@ locals {
   # S4 admission deadline, at most 8 h after the S4 plan) has passed. Plan cleanup after it.
   neptune_loader_lease_settled = try(
     var.course_window_admission == null ?
-    timecmp(local.neptune_loader_window_deadline, plantimestamp()) <= 0 :
-    timecmp(local.neptune_loader_window_deadline, var.course_window_admission.launch_by) <= 0,
+    timecmp(local.neptune_loader_lease_end, plantimestamp()) <= 0 :
+    timecmp(local.neptune_loader_lease_end, var.course_window_admission.launch_by) <= 0,
     false,
   )
 
@@ -112,10 +135,12 @@ locals {
     essential              = true
     user                   = "10001:10001"
     readonlyRootFilesystem = true
-    environment = [
+    environment = concat([
       { name = "AWS_REGION", value = var.region },
       { name = "SCHOLARCHAIN_NEPTUNE_LOAD_CONFIG", value = jsonencode(local.neptune_loader_config) },
-    ]
+      ], local.neptune_loader_load_max_seconds == null ? [] : [
+      { name = "SCHOLARCHAIN_NEPTUNE_LOAD_MAX_SECONDS", value = tostring(local.neptune_loader_load_max_seconds) },
+    ])
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -131,7 +156,7 @@ locals {
     sha256("${local.neptune_loader_bucket.bucket}/${local.neptune_loader_csv_prefix}"),
   ])
   neptune_loader_lease = {
-    DateLessThan = { "aws:CurrentTime" = local.neptune_loader_window_deadline }
+    DateLessThan = { "aws:CurrentTime" = local.neptune_loader_lease_end }
   }
   neptune_loader_app_policy = local.neptune_loader_config == null ? null : {
     Version = "2012-10-17"
@@ -280,6 +305,10 @@ resource "aws_ecs_task_definition" "neptune_loader" {
     precondition {
       condition     = local.neptune_loader_retiring || !local.neptune_loader_window_armed || local.neptune_loader_window_valid
       error_message = "The Neptune loader lease must end within the next eight hours."
+    }
+    precondition {
+      condition     = local.neptune_loader_retiring || !local.neptune_loader_window_armed || local.neptune_loader_load_bound_fits
+      error_message = "A Neptune loader with load_max_seconds needs its lease and runtime_stop_at at least that many seconds past launch_by."
     }
     precondition {
       condition     = local.neptune_loader_window_armed || local.neptune_loader_lease_settled
