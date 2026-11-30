@@ -659,3 +659,58 @@ What it changes (orchestrator's reading):
 - Plan A takes about 8.2 h in 11 sittings.
 - The fallback is Plan C if the integrated Spark stage is not done by Mon 15:00 CST.
 - The fallback is Plan B if the work is still not done by Mon 17:00 CST.
+
+### 9. Autograder V1 results and the Phase 17 plan, typed in chat, verbatim
+
+Typed by the human in chat, 2026-11-29 evening (CST), after running autograder V1
+(version 1.0.8, run date 2026-11-30) on track-1.
+Durable copy of the results: `target/brief/autograder-v1/selfcheck-results.json`
+(git-ignored, names the student, never committed in full).
+
+```text
+okay so I ran the autograder V1 on track-1, 31 pass, 6 fail, 12 warn. phase 14 and 15
+come first, but put all of this in the phase 17 plan, and the evidence items at each
+gate:
+1. E03, the big one: 195 report-claim mismatches, up to 2 points and academic integrity.
+   they're filing artifacts, not false claims: 36 inbox paths that were moved into phase
+   folders, 7 shortened ".../" paths, LocalMapReduceSmokeSuite and stubtest output left
+   untracked on purpose, and two-track commits mixing phases. documentation-engineer writes
+   one note, docs/agent-runs/claims-index.md, mapping every flagged path to its real
+   committed path and explaining the two-track ranges. the full V1 list is in
+   /private/tmp/claude-501/-Users-talha-dev-ScholarChain/c71c8ab1-1f3d-4634-b9e4-fda1c8d3c751/scratchpad/v1/selfcheck-results.json
+2. W01: write docs/architecture.md, docs/data-lineage.md, docs/threat-model.md,
+   docs/service-limits.md, docs/runbook.md, docs/evaluation.md, docs/demo-script.md and
+   reports/final-report.md at exactly those paths.
+3. P01: phase 14 needs commit.txt plus its human-gate on main; phase 15 needs prompt.md,
+   human-gate.md and commit.txt; phases 16 and 17 need all four. don't skip any.
+4. README "Reproducing the agentic workflow": the spec's 11 steps for our project, version
+   record (Claude Code, models, JDK, sbt, Scala, Terraform, AWS CLI), one bounded exercise
+   without AWS, every tool, MCP server, permission and env var with how to check it; drop
+   the "use codex from C24" line. plus an agent catalog table, one row per agent: purpose,
+   owned paths, tool fence, prerequisites, example instruction, check command, report
+   fields. this is up to 2 points.
+5. one factory-engineer change I ratify, as the very last change before the tag:
+   CLAUDE.md gets "ScholarChain" and "@docs/agents.md" (R06); "one fresh orchestrator
+   session per phase" written in CLAUDE.md or docs/agents.md; guard-dangerous.sh gets
+   explicit "aws ... delete/terminate" and "neptune ... delete" pattern lines (R03); and
+   code-reviewer's role says Bash is read-only (F03).
+6. V01: a short configuration rationale note for the fixed ARNs and model IDs V1 lists.
+7. K01: rename the TOKEN in tests/module-unit/services/packaged_smoke.py so it
+   contains TEST.
+8. commit the EMR counters and logs from S3 and the phase 15 runs as evidence, and keep
+   docs(phase-NN): style commit subjects.
+9. after the tag, run V1 again and show me the result.
+I'll add the accepted commit ea40129 line to the phase 01 human gate myself.
+optional if phase 15 is on time: a real distributed community method before the phase 15
+spark run.
+```
+
+What it changes (documentation-engineer's reading, plan P17-T0-PLAN):
+
+- Phases 14 and 15 keep priority; nothing here preempts their sittings.
+- Every item becomes a Phase 17 task in `docs/agent-runs/phase-17/plan-v1-2026-11-29.md`,
+  with the factory-engineer change last before the tag and the V1 rerun after it.
+- The gate evidence for phases 14 to 17 is listed per phase in that plan.
+- The human adds the accepted commit ea40129 to the phase 01 human gate (E06) personally.
+- The other V1 FAIL and WARN items stay open for the human to decide at the Phase 17
+  gate; the plan lists them without deciding them.
