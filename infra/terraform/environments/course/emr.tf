@@ -264,6 +264,9 @@ locals {
   )
   pipeline_labels = merge(local.tags, { ScholarChainWorkflow = local.pipeline_name })
   cluster_scope   = "arn:aws:elasticmapreduce:${var.region}:${var.aws_account_id}:cluster/*"
+  # EMR's documented trust guard (emr-iam-role.html) is any EMR resource in the account, not
+  # cluster/*: with cluster/* the S3 launch failed "EMR service role ... is invalid" (P14-T23).
+  emr_trust_source_scope = "arn:aws:elasticmapreduce:${var.region}:${var.aws_account_id}:*"
 }
 
 resource "aws_iam_role" "emr_service" {
@@ -278,7 +281,7 @@ resource "aws_iam_role" "emr_service" {
       Principal = { Service = "elasticmapreduce.amazonaws.com" }
       Condition = {
         StringEquals = { "aws:SourceAccount" = var.aws_account_id }
-        ArnLike      = { "aws:SourceArn" = local.cluster_scope }
+        ArnLike      = { "aws:SourceArn" = local.emr_trust_source_scope }
       }
     }]
   })
