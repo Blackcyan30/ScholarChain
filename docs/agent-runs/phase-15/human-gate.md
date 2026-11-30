@@ -24,14 +24,19 @@ C enables starts for the one admitted run, which must start before 14:00 CST.
 
 C landed: "Apply complete! Resources: 0 added, 3 changed, 0 destroyed.", version :9,
 receipt fd6e625a; run p15-spark-100k-2 approved at b44f7c2 (manifest 3be1e4f0) and started.
+p15-spark-100k-2 SUCCEEDED on EMR and published its sealed export; the runner's local readback
+refused the 34.4 MB index (old 4 MiB cap). The Y image (b1b0af22) was pushed and is unused.
 
-## Release at Y: runtime ec56547 over the X pipeline, loader and three-Region ingestion window
+## Release at Z: runtime c964343 over the X pipeline, loader and three-Region ingestion window
 
-APPROVED-COMMIT: ec56547ce06834f1e92fd6973a4d71291b911eed
+Z = Y plus the readback, loader and replay caps, the query task at 2 vCPU and 16 GiB with a
+600 s grace, and the 900 s deploy readiness wait.
+
+APPROVED-COMMIT: c96434326a799c638c019ce27231ca2659604d6e
 APPROVED-ENVIRONMENT: course
-APPROVED-IMAGE-CONFIG-DIGEST: sha256:66db9347421ccf21e265e87d5f6b647a19a48feba34e0a3fabdf5d120a8e49bb
+APPROVED-IMAGE-CONFIG-DIGEST: sha256:45a8007c1596253edf817b34a9edc152816f1c13d0db656cbdbf096b55ccc61b
 IMAGE-PUSH-COST-ESTIMATE-USD: 0.01
-BUDGET-REMAINING-USD: 20.80
+BUDGET-REMAINING-USD: 20.79
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
 APPROVED-STAGING-COMMIT: 76b58b1b28c023c5977c839fc46875507b5d1e41
 APPROVED-STAGING-ENVIRONMENT: course
