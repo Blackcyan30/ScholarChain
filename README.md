@@ -61,28 +61,164 @@ and later changes that still need validation.
 
 ## Reproducing the agentic workflow
 
-1. Check out the recorded source SHA for the phase you want to replay.
-   Read [AGENTS.md][agents], [STATUS.md][status] and the matching phase work order.
-   Install the harness and tools listed in the [toolchain ledger][tools].
-2. The early phases used Claude Code from the repository root with `claude`.
-   Confirm `CLAUDE.md`, the agent settings, generated roles and hooks are discoverable.
-   From the C24 serial switch onward, use `codex` with the recorded Codex roles and
-   read the active Track 1 section in `STATUS.md`. [Switch and routing][decisions].
-3. Check the declared MCP tool names in `.mcp.json` and the role's allowed tools.
-   Set any needed credentials outside the checkout.
-   For local reproduction use the safe validation commands below.
-   The [status record][hooks] identifies the guard ratification and earlier checks.
-4. Give the orchestrator the exact phase work order and its named owner.
-   Run tests and fresh reviews in the same harness, and route failures to the owner.
-   Compare test outcomes and the diff with the phase evidence.
-   The [Phase 11 work order][p11-prompt] and sample test above give a bounded exercise.
-   See the [role catalog][roles] and [report format][reports] for names, ownership,
-   tool fences and required evidence.
+The agent system lives in this repository: [AGENTS.md][agents], `CLAUDE.md`,
+[docs/agents.md][roles], `.agents/` (roles, models, render script), the generated
+`.claude/agents/`, `.claude/commands/` and `.codex/agents/`, `.claude/settings.json`,
+`.claude/hooks/` and `.mcp.json`.
+Phase work orders are in `docs/agent-runs/phase-NN/prompt.md`.
+Reports, review records and human gates are in the same phase folders, filed from
+`docs/agent-runs/inbox/` ([evidence format][reports]).
+Track 1 ran in Claude Code and Track 2 in Codex ([decisions][decisions]).
+This section replays the Claude Code path.
+
+### Steps
+
+1. Clone the private repository and check out the submitted tag.
+   Phase folders record the accepted commit in `commit.txt`.
+2. Install the Claude Code version in the version record below and the local toolchain
+   with `bash toolchain/install.sh` ([ledger][tools]).
+3. Set only the variables in the environment table below.
+   Never place secrets in the repository.
+   The `aws-api` server needs read-only AWS access; the other servers need none.
+4. From the repository root, start Claude Code with `claude`.
+5. Confirm the control plane is loaded or discoverable.
+   Run `/agents` to list the 19 agents, `/mcp` to list the MCP servers, and
+   `/permissions` to see the rules from `.claude/settings.json`.
+   Hooks are listed by `/hooks`.
+6. Run the safe validation commands and the dangerous-command probe.
+7. To replay a phase, open a fresh session or run `/clear`.
+   Copy the work order from `docs/agent-runs/phase-NN/prompt.md` and tell the
+   orchestrator to use the owning agent named in it.
+8. After the owner returns, run test-engineer or code-reviewer exactly when the phase
+   record requires it.
+9. Send every BLOCKED-ON finding through the orchestrator to the artifact owner.
+   Never edit another owner's files directly.
+10. Compare the new report, tests and diff with the archived evidence.
+    Wording differs; required artifacts, contracts, tests, gates and observable results
+    must match.
+11. Start a fresh session before the next phase, so the ratified repository state is
+    the starting point.
+
+Safe validation commands (no AWS, no credentials):
 
 ```sh
+source toolchain/env.sh
 .claude/hooks/validate-agent-files.sh
 .agents/render.sh --check
+python3 -I -m unittest discover -s .claude/hooks -p 'test_guard_dangerous.py'
+python3 -I -m unittest discover -s .claude/hooks -p 'test_guard_ownership.py'
 ```
+
+The first two print `validate-agent-files OK` and `render --check OK`.
+The third is the dangerous-command probe: it feeds inert command strings to
+`guard-dangerous.sh` through its normal JSON input and checks what the hook blocks.
+The fourth probes the ownership guard against the territory block of `docs/agents.md`.
+
+### Version record
+
+| Tool | Version | How to check |
+| --- | --- | --- |
+| Claude Code | 2.1.329 pinned in `toolchain/versions.env` | `claude --version` |
+| Codex (Track 2) | 0.171.0 | `codex --version` |
+| Orchestrator model | `opus`, effort high ([models][models]) | `/model` |
+| Standard-tier model | `sonnet`, effort medium | agent file `model:` line |
+| Low-tier model | `haiku`, effort high | routing suite only |
+| JDK | Corretto 17.0.21.1.2 | `java -version` after `source toolchain/env.sh` |
+| sbt | 1.13.1 | `sbt --version` |
+| Scala | 3.3.9 (`project/Versions.scala`) | `grep scala3 project/Versions.scala` |
+| scalafmt | 3.11.5 | `scalafmt --version` |
+| Terraform | `= 1.17.2` (`versions.tf`) | `terraform version` |
+| AWS CLI | 2.34.0 pinned, 2.32.21 observed on the Mac | `aws --version` |
+| uv, uvx | 0.13.5 pinned | `uvx --version` |
+| terraform-mcp-server | 1.4.1 | `terraform-mcp-server --version` |
+| aws-api MCP server | 1.6.1 | `.mcp.json` args |
+| aws-docs MCP server | 1.2.6 | `.mcp.json` args |
+
+The model line shows the models named by `.agents/models.json`.
+The Mac that replayed these commands on 2026-11-30 had Claude Code 2.1.326, not the
+pinned 2.1.329; `install.sh` only warns on drift.
+The Terraform binary is not part of the user-space installer; set `SC_TERRAFORM` to a
+1.17.2 executable before any Terraform check.
+
+### Environment, tools, MCP servers and permissions
+
+| Item | Needed for | How the grader checks it |
+| --- | --- | --- |
+| `SCHOLARCHAIN_TOOLS` | Optional tool directory | Leave unset; `echo "${SCHOLARCHAIN_TOOLS:-unset}"` |
+| `SCHOLARCHAIN_ROLE` | Running one role as a main session | `echo "${SCHOLARCHAIN_ROLE:-unset}"` |
+| `SC_TERRAFORM` | Pinned Terraform path | `"$SC_TERRAFORM" version` |
+| `AWS_API_MCP_PROFILE_NAME` | Read-only AWS profile for `aws-api` | `aws --profile scholarchain-readonly sts get-caller-identity` |
+| `GITHUB_PAT` | `github` server, disabled in settings | not needed |
+| `uvx` | Starts `aws-api` and `aws-docs` | `uvx --version` |
+| `terraform-mcp-server` | `terraform` server, registry toolset only | `terraform-mcp-server --version` |
+| `aws-docs` server | Public AWS documentation, no credentials | `/mcp` shows it connected |
+| `.claude/settings.json` | Allow and deny rules and hooks | `/permissions`, validate command above |
+
+The `aws-api` server is read-only and asks consent for any mutation.
+The settings deny reading `.env` files, keys and state files, and deny Terraform
+`apply` and `destroy`, forced pushes and destructive AWS deletes.
+Local replay needs no AWS access; leave the profile variable alone and skip `aws-api`.
+
+### Bounded exercise (no AWS)
+
+This replays the validation and one module test phase without the cloud.
+
+```sh
+source toolchain/env.sh
+.claude/hooks/validate-agent-files.sh
+bash scripts/locked-check.sh 'core/test'
+```
+
+The agent replay itself needs a Claude Code session.
+On a scratch branch, open a fresh session, name a small test-only change in
+`modules/core` and tell the orchestrator to use the domain-engineer agent.
+Run `bash scripts/locked-check.sh check`, then compare the new report fields and the
+test counts with the [Phase 11 report][p11].
+The archived Phase 11 work order is not a replay target: it was written for a Codex
+session and names later decisions.
+A grader without a session can stop after the three commands above.
+Their expected output is the validation line, then an sbt run ending in
+`Failed 0, Errors 0` for the core module.
+
+### Agent catalog
+
+Tool fence abbreviations: `B` is Read, Grep, Glob, Write, Edit, Bash.
+`B+W` adds WebFetch and WebSearch.
+`B+D` adds the four `aws-docs` tools (the read-only subset for reading AWS pages).
+`B+A` adds the two `aws-api` tools.
+`B+T` adds Terraform registry tools, `aws-api` and `aws-docs`.
+Every agent writes its report file to `docs/agent-runs/inbox/` with the fields
+STATUS, OWNER, WORK ORDER, FILES CREATED, FILES MODIFIED, COMMANDS RUN, TEST RESULTS,
+VALIDATION RESULTS, ASSUMPTIONS, RISKS, MANUAL ACTION REQUIRED, BLOCKED-ON OWNER,
+BLOCKED-ON EVIDENCE and NEXT GATE, then returns an 8-line digest.
+The code-reviewer has no write tool, so its final message is its report.
+All agents need `source toolchain/env.sh`; extra prerequisites are in the table.
+
+| Agent | Purpose | Owned paths | Fence | Prerequisites | Example instruction | Check |
+| --- | --- | --- | --- | --- | --- | --- |
+| factory-engineer | Builds the agent control plane | `AGENTS.md`, `docs/agents.md`, `.agents/**`, `.claude/**`, `.codex/**`, `.mcp.json` | B | Human ratification | Use the factory-engineer agent to add a deny rule for X. | `.claude/hooks/validate-agent-files.sh` |
+| build-engineer | sbt build structure | `build.sbt`, `project/**`, `.scalafmt.conf`, `.gitignore`, `docker/**` | B | JDK, sbt | Use the build-engineer agent to add a module alias. | `bash scripts/locked-check.sh compile` |
+| dependency-updater | Library version bumps | `project/Versions.scala` (values) | B+W | JDK, sbt | Use the dependency-updater agent to bump uPickle. | `bash scripts/locked-check.sh check` |
+| toolchain-engineer | Machine tool pins and installer | `toolchain/**` | B+W | Network for downloads | Use the toolchain-engineer agent to pin a tool. | `bash toolchain/install.sh` |
+| domain-engineer | Shared records and contracts | `modules/core/**`, `tests/module-unit/core/**` | B | JDK, sbt | Use the domain-engineer agent to add a record field. | `bash scripts/locked-check.sh 'core/test'` |
+| dataset-engineer | Datasets, samples, licences | `datasets/**`, `tests/module-unit/datasets/**` | B+W | Python 3 | Use the dataset-engineer agent to add a sample. | `python3 -I -m unittest discover -s tests/module-unit/datasets -p 'test_*.py'` |
+| hadoop-engineer | MapReduce jobs | `modules/hadoop/**`, `tests/module-unit/hadoop/**` | B | JDK, sbt | Use the hadoop-engineer agent to add a counter. | `bash scripts/locked-check.sh 'hadoop/test'` |
+| entity-resolution-engineer | Identity matching and policy | `modules/entity-resolution/**` and its unit tests | B | JDK, sbt | Use the entity-resolution-engineer agent to tune a threshold. | `bash scripts/locked-check.sh 'entityResolution/test'` |
+| spark-engineer | Graph and metric jobs | `modules/spark/**`, `tests/module-unit/spark/**` | B | JDK, sbt | Use the spark-engineer agent to add k-core. | `bash scripts/locked-check.sh 'sparkAnalytics/test'` |
+| storage-engineer | Store adapters and loaders | `modules/storage/**`, `tests/module-unit/storage/**` | B+D | JDK, sbt | Use the storage-engineer agent to add a key schema test. | `bash scripts/locked-check.sh 'storage/test'` |
+| rag-engineer | Graph-RAG workflow, prompts | `modules/rag/**`, `prompts/**`, `tests/module-unit/rag/**` | B+D | JDK, sbt | Use the rag-engineer agent to tighten claim verification. | `bash scripts/locked-check.sh 'rag/test'` |
+| service-engineer | REST services | `modules/services/**`, `tests/module-unit/services/**` | B | JDK, sbt | Use the service-engineer agent to add a route test. | `bash scripts/locked-check.sh 'services/test'` |
+| test-engineer | Black-box cross-module tests | `tests/**` except module-unit | B | JDK, sbt | Use the test-engineer agent to test duplicate DOIs. | `bash scripts/locked-check.sh check` |
+| code-reviewer | Read-only adversarial review | none | Read, Grep, Glob, Bash | A diff, the spec sections | Use the code-reviewer agent to review this diff. | `.agents/render.sh --check` |
+| infra-engineer | Terraform, scripts, workflows | `infra/**`, `scripts/**`, `.github/workflows/**` | B+T | Terraform 1.17.2 for plans | Use the infra-engineer agent to validate the course root. | `python3 -B -m unittest scripts.tests.test_release_smoke` |
+| deploy-engineer | Approved deploy, rollback, runs | `releases/**` (create only) | Read, Grep, Glob, Write, Bash, `aws-api` | Human gate, AWS profile | Use the deploy-engineer agent to run the approved plan. | `python3 -B -m unittest scripts.tests.test_release_smoke` |
+| experiment-engineer | Experiments, load tests, raw data | `experiments/**`, `load-tests/**` | B+A | Live window, AWS profile | Use the experiment-engineer agent to run experiment A. | `python3 -I -m unittest discover -s experiments/phase15-course -p 'test_validate_drafts.py'` |
+| documentation-engineer | Docs, notes, phase records | `README.md`, `docs/**` (not control plane), `reports/**`, `STATUS.md`, `MODULE.md` files | B+D | Inbox reports | Use the documentation-engineer agent to file the inbox. | `.claude/hooks/validate-agent-files.sh` |
+| incident-responder | Runtime incident diagnosis | `docs/incidents/**` | B+A | Deployed runtime | Use the incident-responder agent to diagnose the alarm. | `.claude/hooks/validate-agent-files.sh` (no offline incident test exists) |
+
+The `claude` commands `/deploy`, `/rollback`, `/run-pipeline`, `/experiment`,
+`/incident` and `/handoff` are in `.claude/commands/`.
+The ownership source for any path is the territory block in [docs/agents.md][roles].
 
 ## Cloud scope and deliverables
 
@@ -134,6 +270,7 @@ Use the [narrated run sheet][demo-run] to record the offline fallback.
 [agents]: AGENTS.md
 [status]: STATUS.md
 [tools]: toolchain/LEDGER.md
+[models]: .agents/models.json
 [roles]: docs/agents.md#4-authority-matrix
 [reports]: docs/agent-runs/README.md
 [decisions]: docs/agent-runs/human-decisions-2026-11-23.md
