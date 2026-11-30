@@ -282,7 +282,8 @@ human-only and agents never run it.
 
 Run this only inside the [recording window][window], after the last Phase 15 experiment
 and before the signed teardown.
-Every command here is not yet observed, because no Phase 15 resource exists yet.
+Every AWS command here is not yet observed, because no Phase 15 resource exists yet.
+The B16 test command is local and was observed.
 Demo queries come after the experiments, so they never mix into D or E raw data.
 
 ### Minute budget
@@ -290,15 +291,15 @@ Demo queries come after the experiments, so they never mix into D or E raw data.
 | Step | Items | Minutes |
 | --- | --- | ---: |
 | B0 preflight (off camera) | none | 4 |
-| B11 Neptune graph query | 11 | 4 |
+| B11 Neptune graph query | 11 | 5 |
 | B12 DynamoDB record | 12 | 3 |
 | B13 S3 Vectors query | 13 | 5 |
 | B14 full user query | 14 | 5 |
 | B15 evidence and explain | 15 | 4 |
-| B16 live claim verification | 16 | 3 |
+| B16 live claim verification | 16 | 5 |
 | B19 elasticity dashboard | 19 | 4 |
 | B20 scale-out and scale-in | 20 | 3 |
-| Slack | | 10 |
+| Slack | | 7 |
 | Total | | 45 |
 
 ### B0. Preflight (off camera, 4 minutes)
@@ -351,8 +352,9 @@ warm_query=$(sc_field "$demo/warm.json" queryId)
   `sc_api "$SC_ORIGIN/v1/jobs/<jobId>/result"` after a few seconds.
 - If `answer.researchers` is empty, take a researcher ID from a cited evidence record
   instead (`sourceRecordId` in item 15).
+- Also run the B16 `locked-check.sh` test command once here, so it is warm on camera.
 
-### B11. Neptune graph query (item 11, 4 minutes)
+### B11. Neptune graph query (item 11, 5 minutes)
 
 ```sh
 aws neptune describe-db-clusters \
@@ -362,15 +364,73 @@ sc_api "$SC_ORIGIN/v1/graph/nodes/$node/neighbors?depth=1&limit=10" \
   | python3 -m json.tool | head -60
 ```
 
-Then open [NeptuneGraphBrowser.scala][neptune-browser] at line 133.
+Then open [NeptuneGraphBrowser.scala][neptune-browser] at lines 146 and 185.
+These are the two parameterized openCypher templates the `/v1/graph` routes run.
+Node read, `NodeQuery`, lines 146 to 150 (leading indentation removed):
+
+```scala
+private val NodeQuery =
+  """MATCH (n)
+    |WHERE id(n) = $nodeId AND coalesce(n.graphRunId, n.runId) = $runId
+    |RETURN id(n) AS nodeId, labels(n) AS nodeClasses, properties(n) AS properties
+    |LIMIT 2""".stripMargin
+```
+
+Neighbors, the string `Neighborhood.statement` (line 185) returns, lines 190 to 208
+(indentation removed):
+
+```scala
+s"""MATCH (origin) WHERE id(origin) = $$nodeId
+|  AND coalesce(origin.graphRunId, origin.runId) = $$runId
+|MATCH p=(origin)-[*1..$depth]-(n)
+|WHERE id(n) <> $$nodeId AND id(n) > $$afterId
+|WITH n, length(p) AS depth, nodes(p) AS vertices, relationships(p) AS hops
+|WHERE size([v IN vertices WHERE coalesce(v.graphRunId, v.runId) = $$runId]) = depth + 1
+|  AND size([i IN range(0, depth - 1) WHERE type(hops[i]) IN $$edgeTypes
+|    AND coalesce(hops[i].graphRunId, hops[i].runId) = $$runId$orientation]) = depth
+|WITH n, min(toString(depth) + ':' + join([r IN hops | id(r)], ',')) AS winner
+|ORDER BY id(n) LIMIT ${limit + 1}
+|WITH n, split(substring(winner, 2), ',') AS edgeIds
+|UNWIND range(0, size(edgeIds) - 1) AS position
+|MATCH (source)-[r]->(target) WHERE id(r) = edgeIds[position]
+|  AND coalesce(r.graphRunId, r.runId) = $$runId
+|WITH n, position, {edgeId: id(r), fromId: id(source), toId: id(target),
+|  edgeType: type(r), properties: properties(r)} AS edge ORDER BY id(n), position
+|WITH n, collect(edge) AS chosen
+|RETURN {nodeId: id(n), nodeClasses: labels(n), properties: properties(n)} AS node,
+|  chosen AS path, id(n) AS sortId ORDER BY sortId""".stripMargin
+```
+
+- `$nodeId` and `$runId` in `NodeQuery`, and `$$name` in the interpolated neighbors
+  string, are openCypher parameters (`nodeId`, `runId`, `afterId`, `edgeTypes`).
+  They are sent as JSON parameters, never spliced into the text.
+  `$depth`, `${limit + 1}` and `$orientation` are bounded, validated values.
+- Line 133 sends each statement through `executeOpenCypherQuery` with the prefix
+  `USING QUERY:TIMEOUTMILLISECONDS <ms>`.
+
+Neptune load status, after S7 (Phase 14 has not loaded yet, so none exists today).
+The S7 loader launcher writes its receipt to
+`target/deploy-engineer/p14/loader.json` (one `loader.task-N.json` per launch attempt
+next to it).
+Open it with this local read, no AWS call:
+
+```sh
+python3 -I -c 'import json,sys
+last=json.load(open(sys.argv[1]))["attempts"][-1]["loader"]
+print(last["outcome"], last["loadId"], last["loadStatus"])' \
+  target/deploy-engineer/p14/loader.json
+```
 
 - You see: the cluster `available`; the researcher node; up to 10 coauthor neighbors
-  with their paths and a `nextCursor`.
-- The graph route runs an openCypher query on Neptune (`executeOpenCypherQuery`), so
-  this is a live Neptune query through the approved path.
-  The cluster endpoint is private, so there is no direct query from the Mac (gap G3).
-- Say: "So this goes through the API to Neptune, it's an openCypher query on the real
-  graph.
+  with their paths and a `nextCursor`; the two templates; then `verified <loadId>
+  LOAD_COMPLETED` from the loader receipt.
+- `loadStatus` is the field of the loader's one outcome document
+  (`modules/services/src/main/scala/scholarchain/services/runtime/`
+  `NeptuneLoadCommand.scala` line 153).
+  `scripts/lib/phase12_ops.py` line 917 accepts only `verified` and `LOAD_COMPLETED`.
+- If S7 did not write `loader.json`, skip the load status line and say so on camera.
+- Say: "So this goes through the API to Neptune, it's this openCypher query on the real
+  graph, and the loader says the load completed.
   Like these are this researcher's actual coauthors, one hop out."
 
 ### B12. DynamoDB run or query record (item 12, 3 minutes)
@@ -448,26 +508,73 @@ sc_api "$SC_ORIGIN/v1/explain/$q14" | python3 -m json.tool | head -80
 - Say: "So I can click through any claim to the exact source record.
   And explain shows the whole plan, which stages ran, how long each took, which model."
 
-### B16. Claim verification behavior, live half (item 16, 3 minutes)
+### B16. Claim verification behavior, live (item 16, 5 minutes)
+
+Warm the test off camera in B0 once: run the `locked-check.sh` command below a single
+time before you start recording.
+Warm, it took 6 seconds wall time (observed); a cold start that compiles first takes
+longer.
+
+First the live query from B14 and its explain statuses:
 
 ```sh
 python3 -c 'import json,sys
 for c in json.load(open(sys.argv[1]))["claims"]:
     print(c["verificationStatus"], c["evidenceIds"])' "$demo/q14.json"
-aws dynamodb get-item --table-name scholarchain-course-query-session \
-  --key "{\"pk\":{\"S\":\"$q14\"},\"sk\":{\"S\":\"audit-v1\"}}" \
-  --query 'Item.payload.S' --output text | python3 -c 'import json,sys
-print(json.load(sys.stdin).get("claimStatuses"))'
+sc_api "$SC_ORIGIN/v1/explain/$q14" | python3 -c 'import json,sys
+for c in json.load(sys.stdin)["verificationStatus"]:
+    print(c["status"], c["claimId"], c["evidenceIds"])'
 ```
 
-- You see: only `VERIFIED` or `PARTIALLY_SUPPORTED` claims in the public answer, each with
-  evidence; the audit record lists every proposed claim's status.
-- The public API drops unsupported claims, so a live query shows a flagged claim only if
-  the model happened to propose one (gap G4).
-  The deterministic unsupported claim is the fixture scene A16; cut it in right here.
+- You see: every published claim is `VERIFIED`, each with its evidence IDs, in both the
+  answer and `/v1/explain`.
+- The verifier publishes only claims it rebuilt from a matching evidence fact, and marks
+  them `VERIFIED` (`modules/rag/src/main/scala/scholarchain/rag/runtime/`
+  `ClaimVerificationAgent.scala` line 116).
+  `/v1/explain` lists the published claims only
+  (`modules/services/src/main/scala/scholarchain/services/read/ReadDocuments.scala`
+  line 290).
+
+Then the claim verification test, live on camera (local, no AWS):
+
+```sh
+bash scripts/locked-check.sh 'rag/testOnly scholarchain.rag.runtime.GroundedAnswerSuite -- -v "*forged claim proposed by the Luna model is dropped by verification"'
+```
+
+- You see: `+ a forged claim proposed by the Luna model is dropped by verification`, then
+  `[info] Passed: Total 1, Failed 0, Errors 0, Passed 1` (observed, exit 0).
+- The test ([GroundedAnswerSuite.scala][claim-test] line 1181) has the model propose a
+  count of 999 that no evidence backs, and asserts that neither the answer nor any claim
+  contains it.
+- Use `-v "*<name>"`, not `-z "<name>"`: under MUnit `-z` matched no test (observed
+  `Ignored 1`, `Total 0`).
+
+Then the audit record, which keeps the status of every proposed claim:
+
+```sh
+aws dynamodb get-item --no-cli-pager --table-name scholarchain-course-query-session \
+  --key "{\"pk\":{\"S\":\"$q14\"},\"sk\":{\"S\":\"audit-v1\"}}" \
+  --query 'Item.payload.S' --output text | python3 -c 'import json,sys
+s=json.load(sys.stdin)["claimStatuses"]
+print(s)
+print("not published:", sum(1 for x in s if x != "VERIFIED"), "of", len(s))'
+```
+
+- You see: the `claimStatuses` list, one status per claim the model proposed,
+  `UNSUPPORTED` and `CONFLICTING` included, and how many of them were not published.
+- Key: `pk` = query ID, `sk` = `audit-v1`
+  (`modules/rag/src/main/scala/scholarchain/rag/runtime/QueryAudit.scala` line 114).
+  The list is written from the verifier's result
+  (`modules/rag/src/main/scala/scholarchain/rag/runtime/QueryWorkflow.scala` line 605).
+- It is a list, not a counter; the count above is computed on screen from it.
+  If the model proposed only supported claims, every entry is `VERIFIED`; the forged
+  claim test is the deterministic unsupported case.
+- There is no CloudWatch metric for dropped or unsupported claims; the service metrics
+  are `ApiErrors`, `VectorWrites`, `VectorQueryDurationMs`, `VectorRejected`,
+  `VectorRetries`, `QueryDurationMs` and `QueryErrors`.
 - Say: "The verifier checks every claim against the evidence before it goes out.
-  Anything it can't back up is flagged and dropped, and I'll show that exact case in the
-  test."
+  Here the model made up a number, and the test shows it never reaches the answer.
+  And the audit in DynamoDB keeps every claim's status, so you can see what got dropped."
 
 ### B19. CloudWatch elasticity dashboard (item 19, 4 minutes)
 
@@ -550,12 +657,12 @@ Commands are short forms; the full command is in the step named in the Part colu
 | 8 | Manifest, samples | A8 | no | `datasets/dataset-manifest.yaml` | pinned sources |
 | 9 | Hadoop counters | A9 | no | `hadoop/testOnly ...`; G1 | J01 to J09, counters |
 | 10 | Spark outputs | A10 | no | `sparkAnalytics/test`; G1 | graph outputs |
-| 11 | Neptune query | B11 | yes | `GET /v1/graph/nodes/{id}/neighbors` | neighbors |
+| 11 | Neptune query | B11 | yes | `/v1/graph`, `loader.json` | `LOAD_COMPLETED` |
 | 12 | DynamoDB record | B12 | yes | `dynamodb get-item` `audit-v1` | query audit record |
 | 13 | S3 Vectors query | B13 | yes | vector-only query, `list-vectors` | pointers |
 | 14 | Full API query | B14 | yes | fused `POST /v1/query` (DQ-04) | cited claims |
 | 15 | Evidence, explain | B15 | yes | `GET /v1/evidence`, `/v1/explain` | URI, plan |
-| 16 | Claim check | B16, A16 | B16 yes | `*GroundedAnswerSuite` | `Unsupported` |
+| 16 | Claim check | B16, A16 | B16 yes | explain, forged test, `audit-v1` | dropped |
 | 17 | Reproduction | A17 | no | `README.md`, rehearsal record | clean bounded run |
 | 18 | Terraform plan | A18 | no | `git show main:.../human-gate.md` | signed digest |
 | 19 | Dashboard | B19 | yes | `scholarchain-course-elasticity` | live metrics |
@@ -570,12 +677,15 @@ Commands are short forms; the full command is in the step named in the Part colu
   Until then items 9 and 10 have only the local replay.
 - G2: the Phase 15 teardown receipt and after-inventory path (item 22) is not known
   until deploy-engineer runs the signed retirement.
-- G3: there is no approved direct Neptune read path for the human; the endpoint is
-  private, so item 11 goes through the `/v1/graph` routes, which query Neptune.
-  If a raw openCypher query is wanted on camera, an owner must add a reviewed path.
-- G4: no exact query or fixture makes the deployed API flag an unsupported claim on
-  demand, because the public answer and explain show only published claims.
-  Item 16 uses the A16 fixture for the unsupported case and B16 for live statuses.
+- G3: closed.
+  The human ruled that `/v1/graph` is enough, with no raw Neptune path (P17-T-DEMO-2).
+  B11 quotes the two openCypher templates the route runs and reads the Neptune load
+  status from the S7 `loader.json`, which exists only after S7 runs.
+- G4: narrowed, nothing new built.
+  B16 shows the live explain statuses, runs the forged claim test live, and reads the
+  audit `claimStatuses` list, which keeps unsupported and conflicting proposals.
+  No CloudWatch metric counts dropped or unsupported claims, and the deployed API still
+  cannot flag one on demand, because it publishes only verified claims.
 - G5: the Phase 15 `runtime_stop_at` and any retirement watcher must leave the 45 minute
   window after the last experiment, or ECS scales to zero mid-recording
   ([recording window][window]).
