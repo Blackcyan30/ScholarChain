@@ -382,9 +382,12 @@ resource "aws_neptune_cluster" "graph" {
   skip_final_snapshot                  = false
   final_snapshot_identifier            = local.neptune_final_snapshot
 
+  # Neptune accepts a maximum of 2.5 to 128 NCU (CreateDBCluster rejects 2); 1 to 2.5 is the
+  # cheapest accepted range.
+  # https://docs.aws.amazon.com/neptune/latest/userguide/neptune-serverless-capacity-scaling.html
   serverless_v2_scaling_configuration {
     min_capacity = 1
-    max_capacity = 2
+    max_capacity = 2.5
   }
 
   depends_on = [aws_iam_role_policy.neptune_bulk_read]

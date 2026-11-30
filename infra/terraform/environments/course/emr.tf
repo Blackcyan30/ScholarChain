@@ -402,7 +402,14 @@ resource "aws_emr_security_configuration" "bounded" {
         }
       }
     }
-    InstanceMetadataServiceConfiguration = { MinimumInstanceMetadataServiceVersion = 2 }
+    # Both fields are required once the block is present (CreateSecurityConfiguration returns 400
+    # otherwise). Version 2 allows IMDSv2 only. The hop limit stays at the documented default of
+    # 1: Hadoop and Spark run as host processes under YARN, with no container network hop.
+    # https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-create-security-configuration.html
+    InstanceMetadataServiceConfiguration = {
+      MinimumInstanceMetadataServiceVersion = 2
+      HttpPutResponseHopLimit               = 1
+    }
   })
 }
 
