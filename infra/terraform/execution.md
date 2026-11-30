@@ -20,6 +20,19 @@ every other component renders 0 to 0, so no policy can start a task outside it.
 Query and graph track average CPU (`runtime_cpu_target_percent`).
 The worker tracks visible SQS messages per running task
 (`runtime_worker_backlog_target`) and a wake alarm adds one task from an empty fleet.
+Each worker task paces Titan V2 at `runtime_worker_embedding_rpm`
+(`SCHOLARCHAIN_EMBEDDING_RPM`, 4 to 60), or at the binary default of 50 when unset.
+Below 4 rpm the paced gap between calls (60 / rpm seconds) outlasts the worker's
+17-second Titan call deadline, so the plan refuses it.
+The 60 rpm Titan V2 quota is account-wide and cannot be raised.
+So while the worker can run tasks, its max_capacity times that rate must be at most 55,
+which leaves 5 rpm for the query path; the plan fails otherwise.
+The default worker range of 0 to 2 at 50 rpm is therefore refused inside a window.
+The Phase 15 release sets the worker to 0 to 2 at 27 rpm (54 rpm in total), so
+experiment C keeps its 0 to 2 scale-out.
+Two workers embed 11,000 chunks in about 204 minutes plus the scale-out ramp.
+One worker at 27 rpm would take about 407 minutes, over the 240-minute runner cap,
+so the run depends on the second task starting.
 Every policy has a scale-in cooldown (`runtime_scale_in_cooldown_seconds`).
 Scale down is scheduled at the approved UTC `runtime_stop_at`.
 The stop schedule sets both bounds to zero, which policies cannot exceed.
@@ -194,7 +207,8 @@ The integrated profile has 16 partitions, so 10,000 chunks make about 16 message
 about 625 chunks, not more than 200.
 With the default target of 100 per task, one worker never scales out.
 For a 0 to 1 to 2 and back run, set `runtime_worker_backlog_target = 4` and
-`runtime_worker_backlog_counts_in_flight = true`.
+`runtime_worker_backlog_counts_in_flight = true`, and keep two workers within the Titan
+share with `runtime_worker_embedding_rpm = 27` (54 rpm in total).
 The wake alarm then starts the first task, and 16 shards per task exceed 4, so a second
 task starts.
 Counting held shards delays scale-in, but it does not guard a busy task.

@@ -476,6 +476,8 @@ class RuntimeDashboardsTest(unittest.TestCase):
             "enable_private_egress": True,
             "runtime_stop_at": stop.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "runtime_desired_counts": {"query": 1, "graph": 1, "worker": 1},
+            # P15-T16: an open worker window signs its Titan share; two workers x 27 <= 55 rpm.
+            "runtime_worker_embedding_rpm": 27,
         } | extra
 
     def test_scaling_bounds_apply_only_to_active_services_and_override_defaults(self):
@@ -651,6 +653,38 @@ class RuntimeDashboardsTest(unittest.TestCase):
             with self.subTest(allowed=allowed):
                 output = self.terraform(command, allowed)
                 self.assertEqual(output.returncode, 0, output.stderr)
+
+    def test_an_open_worker_window_keeps_its_titan_share_under_55_rpm(self):
+        # The 60 rpm Titan V2 quota is account-wide; the worker fleet may use 55 of it.
+        refused = (self.window(runtime_worker_embedding_rpm=None, enable_course_alarms=True),
+                   self.window(runtime_worker_embedding_rpm=28, enable_course_alarms=True))
+        for settings in refused:
+            with self.subTest(rpm=settings["runtime_worker_embedding_rpm"]):
+                output = self.terraform(PLAN, settings)
+                self.assertNotEqual(output.returncode, 0)
+                self.assertIn("must be at most 55 rpm of the 60 rpm Titan quota", " ".join(output.stderr.split()))
+        one = {"worker": {"min_capacity": 0, "max_capacity": 1}}
+        for settings in (self.window(enable_course_alarms=True),
+                         self.window(runtime_worker_embedding_rpm=55, runtime_scaling_bounds=one,
+                                     enable_course_alarms=True),
+                         self.window(runtime_worker_embedding_rpm=None, runtime_scaling_bounds=one,
+                                     enable_course_alarms=True),
+                         self.window(runtime_worker_embedding_rpm=None, runtime_desired_counts={"query": 1})):
+            with self.subTest(settings={key: settings.get(key) for key in (
+                    "runtime_worker_embedding_rpm", "runtime_scaling_bounds", "runtime_desired_counts")}):
+                output = self.terraform(PLAN, settings)
+                self.assertEqual(output.returncode, 0, output.stderr)
+        # The unset rate mirrors the worker binary's default.
+        self.assertEqual(self.render("local.runtime_worker_embedding_rpm",
+                                     **self.window(runtime_worker_embedding_rpm=None)), 50)
+        config = (Path(__file__).resolve().parents[2] / "modules/services/src/main/scala/scholarchain/"
+                  "services/runtime/ServiceConfig.scala").read_text(encoding="utf-8")
+        self.assertRegex(config, r'get\("SCHOLARCHAIN_EMBEDDING_RPM"\) match\s+case None\s+=> Right\(50\)')
+        env = json.loads(self.render("local.test_containers", **self.window())["worker"])[0]["environment"]
+        self.assertIn({"name": "SCHOLARCHAIN_EMBEDDING_RPM", "value": "27"}, env)
+        env = json.loads(self.render("local.test_containers", **self.window(
+            runtime_worker_embedding_rpm=None))["worker"])[0]["environment"]
+        self.assertNotIn("SCHOLARCHAIN_EMBEDDING_RPM", {item["name"] for item in env})
 
     def test_mantle_policy_needs_the_model_id_it_bounds(self):
         mantle = self.release() | {"runtime_answer_provider": "bedrock-mantle"}

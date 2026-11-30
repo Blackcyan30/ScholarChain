@@ -51,8 +51,19 @@ locals {
     worker = merge(local.runtime_vector_env, {
       SCHOLARCHAIN_EMBEDDING_QUEUE = aws_sqs_queue.embedding.url
       SCHOLARCHAIN_DYNAMO_TABLES   = jsonencode({ for name, table in aws_dynamodb_table.data : name => table.name })
-    })
+      },
+      var.runtime_worker_embedding_rpm == null ? {} : { SCHOLARCHAIN_EMBEDDING_RPM = tostring(var.runtime_worker_embedding_rpm) },
+    )
   }
+  # Titan V2 allows 60 rpm per account and the quota cannot be raised. Every worker task paces
+  # itself at the signed rate, or at the binary default (ServiceConfig.embeddingRpm) when
+  # unset, so the worker fleet can send max_capacity x that rate. It may use at most 55 rpm,
+  # leaving 5 for the unpaced query path. The rendered range is 0 outside an approved window
+  # and after retirement, so only a worker that can run tasks is bounded.
+  runtime_worker_default_embedding_rpm = 50
+  runtime_worker_embedding_rpm_ceiling = 55
+  runtime_worker_embedding_rpm         = coalesce(var.runtime_worker_embedding_rpm, local.runtime_worker_default_embedding_rpm)
+  runtime_worker_fleet_embedding_rpm   = try(local.runtime_scaling_limits["worker"].max_capacity, 0) * local.runtime_worker_embedding_rpm
   # Nova over bedrock-converse stays the default and adds no variable. Only bedrock-mantle
   # names its provider, its SigV4 auth (the one wired mode) and any approved request tuning.
   runtime_mantle = var.runtime_answer_provider == "bedrock-mantle"
@@ -173,6 +184,10 @@ resource "aws_ecs_cluster" "runtime" {
         local.runtime_scaling_configured[role].min_capacity > 0 || !contains(keys(local.runtime_backlog_policies), role) || var.enable_course_alarms
       ])
       error_message = "An active worker that may scale to zero needs enable_course_alarms: target tracking can drain it to zero and only the wake alarm restarts it."
+    }
+    precondition {
+      condition     = local.runtime_worker_fleet_embedding_rpm <= local.runtime_worker_embedding_rpm_ceiling
+      error_message = "An active worker's max_capacity times its embedding rate (runtime_worker_embedding_rpm, 50 when unset) must be at most 55 rpm of the 60 rpm Titan quota; set worker max_capacity 1 or lower the rate."
     }
     precondition {
       condition     = !local.runtime_retired || length(local.runtime_active) == 0
