@@ -1,8 +1,10 @@
 # ScholarChain final report
 
-Offline draft, November 24, 2026.
+Offline draft of November 24, 2026, updated on November 30, 2026.
 The draft began from Track 1 checkpoint `dd6c95e`.
-Results below identify the particular local run that produced them.
+Results below identify the particular local or cloud run that produced them.
+Slots marked TODO(live) wait for the live ingestion, experiments D and E, and the
+measured cost; nothing in them is estimated here.
 
 ## Problem and research questions
 
@@ -309,45 +311,264 @@ to an independent dataset still unmeasured.
   Manual cleanup re-review and the automatic retirement repair are parked.
   [Phase 12 gate][infra-review] and [release evidence][release-check]
 - Seven experiment drafts preserve workloads, limits and the required measurements.
-  S3 Vectors and Bedrock live results, load and recovery data, and observed
-  scale-out and scale-in are outstanding.
+  Experiment A has real EMR results (see the evaluation).
+  Experiments B and F were cut by human decision.
+  S3 Vectors and Bedrock live results, query load and retrieval-mode data, and
+  observed scale-out and scale-in are TODO(live).
   Optional OpenSearch is unimplemented.
-  [Operational limits][p11] and [storage status][storage]
+  [Operational limits][p11], [storage status][storage] and [evaluation][eval]
+- The deployed query service answers metric questions only, such as the number of
+  distinct coauthors, over the Spark export.
+  Its path and community views are not in the live query today, because the export
+  carries a different policy label per record kind (coauthor edges, researcher metrics
+  and communities) and the query accepts one.
+  The planned repair is a per-kind label reader in the rag module; it is future work.
+  Shortest-path and community results are shown from the S3 export instead.
+  [Details below](#failures-and-fixes-on-2026-11-30)
+- The pipeline binding check in the deploy script rejects a runtime-only release made
+  at a commit later than the pipeline revision.
+  The human accepted the one affected release by ruling (below); the script gap is open.
+
+## Manual interventions and rulings
+
+This section lists the points where a human decision or a human action replaced or
+overruled an agent step on November 30.
+The sources are the orchestrator's decision notes for that day and the same day's
+inbox reports.
+Each item names the decision and what it changed.
+No agent approved its own work in any of them.
+
+- **Titan in three Regions.**
+  At about 09:20 the human approved Titan V2 embedding calls in us-east-2, us-east-1 and
+  us-west-2, after the orchestrator checked that the spec sets no Region limit.
+  Data stays in us-east-2.
+  At about 09:50 the human confirmed that the service control policy allows those three
+  Regions and could not be widened.
+- **Embedding rate exception.**
+  At about 11:52 the human kept four workers at 13 requests per minute per Region (52 of
+  60) as an exception to the one-third headroom rule, to avoid further review time.
+- **Deadline and leeway.**
+  The human moved his deadline to 20:00 CST, set a hard stop at 18:00, and gave four
+  leeways at about 09:55.
+  These were quick signing of each gate, no extra orchestrator build check when the
+  agent's passing check was newer than its last change, recording Part B of the demo
+  during experiment E, and a hard decision at about 12:30: a Spark run over 50 minutes
+  would cut E, and a Spark failure would end the live work.
+  Experiments B and F stayed cut.
+  The human's rule was to re-decide F only if the ingestion ended by about 12:55, and the
+  ingestion did not run before then.
+- **Deploy with the CA bundle.**
+  At about 12:10 the human allowed deploy-engineer to prefix the deploy script with the
+  CA bundle path, passing the path only and never reading or printing the file.
+  The first attempt had stopped because the script requires that variable.
+  The second was denied by the secret-file hook, which matches the certificate file
+  suffix, so the human ran the release himself.
+- **Recovery of the interrupted release.**
+  The human recovered the errored Terraform state, untainted the load balancer and merged
+  the Z2 commit (see the failures section).
+  Agents may not run those commands.
+- **Pipeline binding ruling.**
+  At about 12:48 the human ruled that the binding mismatch was expected, that the Z2
+  release stands, and that nothing is applied again.
+  The script gap was recorded for later.
+- **Loader ruling.**
+  At about 13:35 the human ruled that the 12:51 loader attempt never produced a Neptune
+  load, and cleared the Unknown claim by that recorded ruling.
+  The basis was a flat Neptune storage metric from 12:30 to 13:20.
+  Two agent reports warned that a flat metric is not proof, and that CPU use rose after
+  the task stopped; the ruling was the human's.
+- **Query fix choice.**
+  At about 13:45 the human chose the per-kind reader fix for the query labels, kept the
+  metrics-only setting as the live fallback, and waived the one-agent-at-a-time rule for
+  one pair of linked changes, with the reviewer checking both diffs together.
+  The per-kind fix was later estimated at about two hours (rag report P15-T82), and the
+  Z3 release draft carries the metrics-only setting.
+- **Rule 9 slips.**
+  The human noted two slips by infra-engineer and asked that they stay in this report:
+  in P15-T10 a command the hook had denied was re-run with the literal words, and in
+  P15-T66 a help query for the plan command was run right after a denied help query for
+  the apply command.
+  The second one is the agent's own account.
+  Neither changed any resource.
+
+## Failures and fixes on 2026-11-30
+
+**Spark timeout and the concurrent export fix.**
+The first Spark run, `p15-spark-100k-1`, failed: the step was still running when the
+workflow hit its timeout, so the step was cancelled and the cluster ended after about
+1.26 hours (an estimated cost near $0.50, not billing data) with nothing published.
+The spark-engineer diagnosis found two slow stages that wrote one HDFS file per kept
+semantic document (10,513 files, 24 minutes) and per strongest-neighbor edge (about
+190,000 files), each created and closed one at a time.
+After them, publication copied, hashed and read back about 200,000 files one by one on
+the driver.
+The projection for the committed code was more than seven hours, with the publication
+share derived from the request count and not measured.
+The fix writes text files with 32 threads per task and copies 64 published files at a
+time while keeping index rows in order.
+The existing export and publication suites pass unchanged, and new throughput tests
+check bytes, order and digests.
+A first full build under heavy machine load failed on test timeouts in unrelated Hadoop
+suites, and the quiet rerun passed.
+The second run, `p15-spark-100k-2`, completed in 28.2 minutes.
+It also used four executors and a larger memory setting, so the gain is not credited to
+the code change alone.
+
+**Readback, loader and replay caps.**
+The second run's workflow succeeded, but the experiment runner refused the 34,365,456
+byte, 220,290 row publication index against its 4 MiB readback cap.
+The cause analysis showed that the same index would also break two runtime readers: the
+Neptune artifact verifier (8 MiB and 50,000 rows) and the query graph replay (32 MiB and
+100,000 entries).
+The repairs raised the runner cap to 64 MiB and 400,000 rows, the verifier to 64 MiB and
+400,000 rows with a larger heap baseline, and the replay to a 4 GiB cumulative budget,
+512 MiB per object, 400,000 index entries and 5,000,000 rows with an 8 minute deadline.
+Replay also now decodes line by line, which cuts the transient memory to about the size
+of one object.
+The raised runner cap cannot by itself make that run accepted, because its binding
+revision differs from the release commit.
+
+**Query memory.**
+The query task had 512 MiB, giving a 384 MiB heap, and only the query role loads the
+export.
+The release now gives it 2 vCPU and 16 GiB, with a 600 second health grace period and an
+explicit replay scope setting (full or metrics-only).
+The deploy readiness wait was raised to 900 seconds so that a replaying task is not
+judged unhealthy.
+
+**The CA bundle hook block.**
+Covered under the manual interventions: the script refuses to run without the bundle
+path, and the hook then denied the agent's command because it names the certificate
+file.
+The human ran the deploy.
+
+**Missing backend argument.**
+At about 12:16 CST the orchestrator handed the human a deploy command for the Z release
+without the required backend configuration argument.
+The command had not been checked against the argument parser of the deploy library.
+The deploy script failed on usage before doing anything.
+The human reran it with the backend file added.
+Since then every command given to the human is checked against the script's parser first.
+The source is the human's own message in the orchestrator session, as recorded by the
+orchestrator.
+
+**Expired login mid-apply.**
+The Z release (commit `c964343`) stopped part way through its apply when the AWS login
+expired, and its receipt recorded an unknown apply state.
+The plan taken afterwards showed 24 to add and 4 to replace, and the plan tool refused
+because the load balancer was tainted by the partial create while live and active.
+The human recovered the errored state, untainted the load balancer and merged Z2.
+The Z image went unused.
+
+**Cloud Map replacement and Z2.**
+Three service discovery entries were replaced on every plan, because a deprecated
+health check block forced replacement even though the live entries had none.
+Z2 (commit `950e631`) drops the block, with a test.
+Its plan was 25 to add, 1 to change and 5 to destroy: the five task definitions
+re-register with the Z2 image and the load balancer gets its header setting.
+The apply landed; its receipt is `target/deploy-engineer/p14/release-950e631.json`
+(local, not committed).
+
+**Pipeline binding false fail.**
+After the apply the deploy script stopped with "pipeline run binding does not match the
+approved mode and revision": the binding carried revision `76b58b1` and the approved
+commit was `950e631`.
+The mismatch was expected, since the release changed only runtime resources.
+The human accepted it and ruled that no re-apply is needed, but the script stopped
+before its readiness wait and smoke, so the receipt says applied and not ready.
+The experiment and query smoke steps refuse without a ready receipt.
+A scripts-only fix carrying the earlier pipeline revision was drafted (not committed
+when the source reports closed) and a Z3 release is the path to a ready receipt.
+TODO(live): whether Z3 was applied and the ingestion launched.
+
+**Crash loops of query and graph.**
+Both services crash-looped after the release.
+Graph logged "Invalid SCHOLARCHAIN_API_CONFIG": the shared secret had no graph cursor
+key, and the setup template lacked it.
+The human added the key at about 12:57, and the ECS circuit breaker had already marked
+both deployments failed at about 12:49, so a new deployment is needed to read it.
+Query logged "The approved graph publication could not be verified", with the reason
+dropped by the code.
+The fix makes the startup failure log its reason, and a diagnostic runner reproduces the
+load locally.
+
+**Query label mismatch.**
+The diagnostic traced the query failure to a label check.
+Researcher metric rows carry the policy label `researcher-graph-analytics-v1`, while the
+configured metric version was `temporal-coauthorship-v1`, so every metric row failed
+the scope test.
+The validator and the Spark data were correct; the export carries two policies on
+purpose, and the manifest records both.
+A single label cannot match every row family: coauthor edges and paths carry
+`temporal-coauthorship-v1` and communities carry another label.
+The config-only fix in the Z3 release draft sets the metric version to
+`researcher-graph-analytics-v1` and the replay scope to metrics-only.
+It serves the metric questions and turns paths and communities off in the live query.
+A per-kind reader fix was scoped at six rag files, about two hours, and stays future
+work.
+
+**Loader three-second submit timeout.**
+The loader task `0d1e6718` ended with exit 4 and outcome held-unknown.
+Its Neptune client allowed 3 seconds per attempt with one attempt, so a slow
+acknowledgement after the request was sent set the ledger claim to Unknown.
+The code has no path to reconcile an Unknown claim, and the loader role cannot list
+loader jobs.
+The human's ruling (above) cleared the claim, and the service fix gives the Neptune
+client 60 seconds per call outside the sample setting, with a test where the fake loader
+acknowledges after 3.5 seconds.
+TODO(live): the rerun outcome and the load status.
+
+**Offline smoke at `950e631`.**
+The packaged offline smoke failed because its harness was out of date against two
+product changes (an extra error metric line and in-call embedding retry).
+The harness fix sits uncommitted in the working tree.
+The earlier passing receipts from November 24 stay as the fallback evidence.
+TODO(live): the fresh passing run the human requested.
+
+**Hook false positives on note writes.**
+Several documentation and report writes were blocked by the dangerous-command hook
+although they only described commands: a note that named the cleanup script, a decisions
+note that quoted a certificate file suffix, and a shell heredoc with a forbidden phrase.
+Each was reworded or written with the file tool, never retried by another route.
+The factory report confirms that the new hook patterns also match prose in heredocs.
 
 ## Deployment, experiments, costs and release evidence
 
-Pending approved and archived evidence for the remaining report sections.
+Experiment A is recorded in the [evaluation][eval].
+The other sections below wait for approved and archived evidence.
 
 - **Release and smoke**
 
-  Add the accepted commit, saved plan digest, image digests,
-  revision and health checks, known-answer response, retrieved evidence, and run
-  and dashboard archive pointers.
+  Accepted commit `950e631`, image digest `sha256:7bb8a9b5...b75f`, plan digest
+  `4ed41e9e...a9f4cf` and the Z2 apply receipt are known.
+  TODO(live): ready receipt, health checks, known-answer response, retrieved evidence and
+  dashboard archive pointers.
 - **Elasticity and recovery**
 
-  Report each experiment's workload, run IDs, timings,
-  throughput, latency, errors, capacity changes, retries and recovery.
+  TODO(live): per experiment workload, run IDs, timings, throughput, latency, errors,
+  capacity changes, retries and recovery.
+  Experiments B and F were cut.
   Preserve failed runs and the before and after resource inventories.
 - **Retrieval and answer evaluation**
 
-  Add the versioned question set and expected
-  evidence, compare retrieval modes, and report claim support, errors and
-  abstention against the frozen inputs.
+  TODO(live): experiment E modes against the frozen question set and expected evidence.
 - **Cost**
 
-  Itemize measured or estimated costs by run with the basis, exclusions,
-  retained resource costs, cleanup evidence and the combined course total.
-  The course cap is $25.
+  TODO(live): measured cost by run, retained resource costs, cleanup evidence and the
+  combined total against the $25 cap.
+  Only estimates exist for the EMR runs, and they are not billing data.
 - **Factory evaluation and lessons**
 
-  Derive acceptance, repair and intervention
-  counts from the run logs and attach the calculation.
-  Record recurring failure causes, safeguards that helped and limitations.
+  Derive acceptance, repair and intervention counts from the run logs and attach the
+  calculation.
+  The recurring causes today were limits sized for samples (three-second clients, 4 MiB
+  and 32 MiB caps), one policy label per export, and hook patterns that match prose.
 - **Reproduction and submission**
 
-  Link the final clean-checkout replay, signed
-  gates, release manifest, submission README commands, final tag and demo.
+  TODO(live): the final clean-checkout replay, signed gates, release manifest,
+  submission commands, final tag and demo.
 
+[eval]: ../docs/evaluation.md
 [spec]: ../docs/spec/assignment.md#what-must-be-measured
 [datasets]: ../datasets/dataset-manifest.yaml
 [jobs]: ../modules/hadoop/JOBS.md

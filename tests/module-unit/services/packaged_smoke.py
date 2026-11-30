@@ -202,22 +202,19 @@ class CloudFixture:
         with self.lock:
             if operation == "ReceiveMessage":
                 assert body["MaxNumberOfMessages"] == 1
-                if not self.messages and self.embed_failed and not self.retried:
-                    self.messages.append(("work-retry", self.work))
-                    self.retried = True
                 if self.messages:
                     receipt, message = self.messages.popleft()
                     return {"Messages": [{"MessageId": receipt, "ReceiptHandle": receipt,
                                           "Body": message,
                                           "MD5OfBody": md5(message.encode(), usedforsecurity=False).hexdigest()}]}
             elif operation == "DeleteMessage":
-                assert body["ReceiptHandle"] == "work-retry", "incomplete or malformed delivery acknowledged"
+                assert body["ReceiptHandle"] == "work", "incomplete or malformed delivery acknowledged"
                 assert len(self.published) == SHARD_ROWS, "acknowledged before the shard completed"
                 self.deleted.set()
                 return {}
             elif operation == "ChangeMessageVisibility":
                 assert 60 <= body["VisibilityTimeout"] <= 180, body["VisibilityTimeout"]
-                assert body["ReceiptHandle"] in ("work", "work-retry")
+                assert body["ReceiptHandle"] == "work"
                 self.visibility_receipts.append(body["ReceiptHandle"])
                 return {}
             else:
@@ -451,8 +448,13 @@ def expect_foreign_snapshot_rejected(java, jar, fixture, endpoint):
 
 
 def verify_neptune_metrics(output, environment_name, query_count, started_ms, finished_ms):
-    metrics = [json.loads(line) for line in output.splitlines() if line.startswith('{"_aws":')]
+    emitted = [json.loads(line) for line in output.splitlines() if line.startswith('{"_aws":')]
+    # The service also emits its own ApiErrors metric (namespace ScholarChain) for the 503;
+    # only the per-query Neptune metrics are counted here.
+    metrics = [m for m in emitted if m["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "ScholarChain/Neptune"]
     assert len(metrics) == query_count, metrics
+    others = [m for m in emitted if m not in metrics]
+    assert all(m.keys() == {"_aws", "Environment", "ApiErrors"} for m in others), others
     labels = [{"Name": "QueryDurationMs", "Unit": "Milliseconds"},
               {"Name": "QueryErrors", "Unit": "Count"}]
     for metric in metrics:
@@ -556,8 +558,10 @@ def smoke(java, jar):
             assert len(fixture.published) == SHARD_ROWS
             assert fixture.calls["AmazonSQS.DeleteMessage"] == 1
             assert fixture.visibility_receipts.count("work") >= 2
-            assert fixture.visibility_receipts.count("work-retry") >= 2
-        print("worker: published nine unique vectors across a redelivery and acknowledged once")
+            # The injected upstream failure is absorbed by the in-call embed retry, so the
+            # first delivery completes and no redelivery happens.
+            assert fixture.embed_failed
+        print("worker: published nine unique vectors, retried one failed embed and acknowledged once")
 
         with service(java, jar, query) as process:
             base = f"http://127.0.0.1:{query['SCHOLARCHAIN_PORT']}"

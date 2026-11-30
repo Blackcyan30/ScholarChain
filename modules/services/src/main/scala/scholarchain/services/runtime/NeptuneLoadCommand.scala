@@ -117,9 +117,7 @@ private[runtime] object NeptuneLoadCommand:
           .region(region)
           .credentialsProvider(credentials)
           .endpointOverride(config.fixtureEndpoint.getOrElse(config.writerEndpoint))
-          .overrideConfiguration(
-            settings.toBuilder().addExecutionInterceptor(new LoaderResponses).build()
-          )
+          .overrideConfiguration(neptuneSettings(config, settings))
           .build()
       )
       val ledger = new DynamoStore(
@@ -130,6 +128,18 @@ private[runtime] object NeptuneLoadCommand:
       receipt(config, result)
     }
     .getOrElse(outcome(1, "failed"))
+
+  /** One attempt, but long enough for the loader to acknowledge a submit. */
+  private[runtime] def neptuneSettings(
+      config: NeptuneLoadConfig,
+      base: ClientOverrideConfiguration
+  ): ClientOverrideConfiguration =
+    base
+      .toBuilder()
+      .apiCallTimeout(Duration.ofSeconds(config.neptuneCallSeconds))
+      .apiCallAttemptTimeout(Duration.ofSeconds(config.neptuneAttemptSeconds))
+      .addExecutionInterceptor(new LoaderResponses)
+      .build()
 
   private def outcome(code: Int, name: String): Result =
     Result(code, ujson.Obj("schemaVersion" -> 1, "outcome" -> name))

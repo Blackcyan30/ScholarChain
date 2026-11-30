@@ -231,6 +231,27 @@ class PackagedStartupSuite extends FunSuite:
         """{"event":"embedding_attempts_per_region","runId":"run:def","attemptsPerRegion":{"us-east-1":1,"us-east-2":4},"deniedPerRegion":{"us-east-1":1,"us-east-2":0},"unhealthyRegions":["us-east-1"]}"""
       )
     )
+    val failure = new ProductionRuntime.InvalidPublication(
+      Some(scholarchain.rag.runtime.QueryIssue.InvalidData("replay shard is corrupt"))
+    )
+    assertEquals(
+      ujson.read(ProductionRuntime.invalidPublicationLine(failure)),
+      ujson.read(
+        """{"event":"graph_publication_load_failed","issueKind":"InvalidData","message":"replay shard is corrupt"}"""
+      )
+    )
+    assert(failure.getMessage.contains("replay shard is corrupt"))
+    assertEquals(
+      ujson
+        .read(ProductionRuntime.invalidPublicationLine(new ProductionRuntime.InvalidPublication()))(
+          "issueKind"
+        )
+        .str,
+      "MissingPublication"
+    )
+    val request = ProductionRuntime.sdkSettings(3000)
+    assertEquals(request.apiCallTimeout().get.toMillis, 3000L)
+    assertEquals(request.apiCallAttemptTimeout().get.toMillis, 2900L)
     val resources = new ProductionRuntime.Resources
     try
       val vectorsForEmbed = VectorConfig("b", "r", "amazon.titan-embed-text-v2:0", 256)

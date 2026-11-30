@@ -561,7 +561,38 @@ def inspect_plan(target, path, operation, digest):
             and variables.get("pipeline_accepts_new_runs", {}).get("value", True)
             and not variables.get("course_cleanup_enabled", {}).get("value", False)):
         summary["pipelineVersioned"] = planned_pipeline_workflow(document, target)
+        if operation == "release":
+            carried = carried_pipeline_revision(document, changes, git("rev-parse", "HEAD"))
+            if carried is not None:
+                summary["pipelineCarriedRevision"] = carried
     return summary, active
+
+
+# P15-T66: a release at a later commit keeps the pipeline revision that was signed and deployed
+# before it (bounded_pipeline.revision stays X while the runtime moves on). The deploy may verify
+# that binding against X instead of the release commit only when the saved plan leaves every
+# pipeline resource unchanged, so no workflow, EMR grant or role is rewritten at the new commit,
+# and X is an ancestor of the release commit. Anything else keeps the strict revision check.
+PIPELINE_FENCE_ADDRESSES = (
+    "aws_sfn_state_machine.bounded", "aws_iam_policy.data_emr", "aws_iam_role_policy.pipeline_emr[0]",
+)
+
+
+def carried_pipeline_revision(document, changes, commit):
+    try:
+        binding = json.loads(document["output_changes"]["pipeline_run_binding"]["after"])
+        revision = binding["revision"]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not isinstance(revision, str) or not re.fullmatch(HEX_COMMIT, revision) or revision == commit:
+        return None
+    if not all(changes.get(address, {}).get("actions") == ["no-op"] for address in PIPELINE_FENCE_ADDRESSES):
+        return None
+    try:
+        git("merge-base", "--is-ancestor", revision, commit)
+    except OperationError:
+        return None
+    return revision
 
 
 def plan(args, target):
@@ -732,6 +763,7 @@ def deploy(args, target):
         if summary.get("pipelineVersioned"):
             evidence["workflow"] = capture_workflow(
                 target, receipt["commit"], summary["pipelineVersioned"],
+                carried=summary.get("pipelineCarriedRevision"),
             )
             evidence["status"] = "WORKFLOW_VERIFIED"
         if runtime:
@@ -1124,11 +1156,15 @@ def check_workflow_version(target, base, version):
     return {"arn": base, "versionArn": version, **proof}
 
 
-def capture_workflow(target, commit, planned):
+def capture_workflow(target, commit, planned, carried=None):
     base = pipeline_machine_arn(target, target.output("pipeline_state_machine_arn"))
     version = target.output("pipeline_state_machine_version_arn")
+    # A carried revision comes only from the re-verified plan summary (carried_pipeline_revision):
+    # an earlier, already deployed pipeline revision that this plan leaves untouched.
+    require(carried is None or (re.fullmatch(HEX_COMMIT, carried) and carried != commit),
+            "invalid carried pipeline revision")
     binding = pipeline_binding(parse_json(target.output("pipeline_run_binding"),
-                                          "Terraform pipeline run binding"), commit)
+                                          "Terraform pipeline run binding"), carried or commit)
     proof = check_workflow_version(target, base, version)
     _, current = workflow_definition(target, base, base)
     require(all(proof.get(key) == value and (key == "arn" or current.get(key) == value)

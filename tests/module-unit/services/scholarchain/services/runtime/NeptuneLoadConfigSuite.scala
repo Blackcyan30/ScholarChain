@@ -1,6 +1,15 @@
 package scholarchain.services.runtime
 
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.time.Duration
 import scholarchain.storage.dynamodb.Table
+import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration
+import software.amazon.awssdk.regions.{Region => AwsRegion}
+import software.amazon.awssdk.retries.StandardRetryStrategy
+import software.amazon.awssdk.services.neptunedata.NeptunedataClient
+import software.amazon.awssdk.services.neptunedata.model.StartLoaderJobRequest
 
 class NeptuneLoadConfigSuite extends munit.FunSuite:
   private val account = "123456789012"
@@ -131,4 +140,53 @@ class NeptuneLoadConfigSuite extends munit.FunSuite:
     Vector("1201", "34", "0", "-5", "9e2", "", "99999999").foreach { value =>
       assert(NeptuneLoadConfig.read(environment().updated(maxKey, value)).isEmpty, value)
     }
+  }
+
+  test("a loader submit acknowledged after 3 s but inside the new limit is accepted") {
+    val loadId = "0123abcd-0123-0123-0123-0123456789ab"
+    val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext(
+      "/",
+      exchange =>
+        // The fake loader acknowledges slower than the old 3 s attempt limit.
+        Thread.sleep(3500)
+        val body = s"""{"status":"200 OK","payload":{"loadId":"$loadId"}}""".getBytes("UTF-8")
+        exchange.getResponseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(200, body.length.toLong)
+        exchange.getResponseBody.write(body)
+        exchange.close()
+    )
+    server.start()
+    try
+      val config = NeptuneLoadConfig
+        .read(environment().updated("SCHOLARCHAIN_NEPTUNE_LOAD_MAX_SECONDS", "600"))
+        .get
+      assertEquals(config.neptuneCallSeconds, 60L)
+      assertEquals(config.neptuneAttemptSeconds, 59L)
+      val base = ClientOverrideConfiguration
+        .builder()
+        .apiCallTimeout(Duration.ofSeconds(4))
+        .apiCallAttemptTimeout(Duration.ofSeconds(3))
+        .retryStrategy(StandardRetryStrategy.builder().maxAttempts(1).build())
+        .build()
+      val client = NeptunedataClient
+        .builder()
+        .region(AwsRegion.US_EAST_2)
+        .credentialsProvider(AnonymousCredentialsProvider.create())
+        .endpointOverride(java.net.URI.create(s"http://127.0.0.1:${server.getAddress.getPort}"))
+        .overrideConfiguration(NeptuneLoadCommand.neptuneSettings(config, base))
+        .build()
+      try
+        val response = client.startLoaderJob(
+          StartLoaderJobRequest
+            .builder()
+            .source("s3://b/p/")
+            .format("csv")
+            .iamRoleArn(s"arn:aws:iam::$account:role/course-graph-load")
+            .s3BucketRegion(region)
+            .build()
+        )
+        assertEquals(response.payload().get("loadId"), loadId)
+      finally client.close()
+    finally server.stop(0)
   }
