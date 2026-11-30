@@ -95,6 +95,9 @@ evidence_archive_operator_role_arn = "arn:aws:iam::111122223333:role/managed/Acc
 #     input_inventory_sha256   = "<hadoopReadback.inputInventorySha256>"
 #     start_year               = 1989
 #     end_year                 = 2026
+#     # Optional: the signed S3 Vectors document cap (--max-vector-documents), 1 to 50000;
+#     # the Phase 15 integrated run signs 11000 to match the ingestion maxChunks.
+#     # max_vector_documents   = 11000
 #   }
 # }
 

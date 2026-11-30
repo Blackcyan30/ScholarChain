@@ -1077,6 +1077,27 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
             ):
                 self.render(rejected)
 
+    def test_signed_vector_document_cap_reaches_spark_only_when_set(self):
+        # P15-T10: the integrated run signs --max-vector-documents 11000 (spark P15-T6).
+        argv = self.spark_command(self.render(self.spark_settings()))
+        self.assertNotIn("--max-vector-documents", argv)
+        settings = self.spark_settings() | {"run_size": "integrated"}
+
+        def capped(value):
+            return settings | {"spark": settings["spark"] | {"max_vector_documents": value}}
+
+        argv = self.spark_command(self.render(capped(11000)))
+        self.assertEqual(argv.count("--max-vector-documents"), 1)
+        self.assertEqual(argv[argv.index("--max-vector-documents") + 1], "11000")
+        self.assertEqual(argv[-2:], ["--max-vector-documents", "11000"])
+        self.assertEqual(self.spark_command(self.render(capped(50000)))[-1], "50000")
+        for bad in (0, -1, 1.5, 50001):
+            with self.subTest(bad=bad), self.assertRaisesRegex(AssertionError, "vector document cap"):
+                self.render(capped(bad))
+        graph = self.graph_settings()
+        with self.assertRaisesRegex(AssertionError, "configure only approved Hadoop inputs"):
+            self.render(graph | {"spark": capped(11000)["spark"]})
+
 
 
 class WorkflowDependencyTest(unittest.TestCase):

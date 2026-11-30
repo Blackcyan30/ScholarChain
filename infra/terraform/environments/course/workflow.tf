@@ -113,6 +113,8 @@ locals {
     "--code-version", var.bounded_pipeline.revision,
     "--max-input-bytes", tostring(local.pipeline_handoff.max_bytes),
     "--max-input-objects", tostring(local.pipeline_handoff.max_objects),
+    ], try(local.pipeline_spark.max_vector_documents, null) == null ? [] : [
+    "--max-vector-documents", tostring(local.pipeline_spark.max_vector_documents),
   ]) : []
   pipeline_graph_launcher_args = local.pipeline_four_stage ? [
     "bash", "-c", file("${local.pipeline_script_dir}/run_bounded_hadoop_step.sh"),
