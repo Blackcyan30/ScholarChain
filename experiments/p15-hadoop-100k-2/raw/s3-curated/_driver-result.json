@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "sourceSha256": "5696daa8b0a29fb687ec9f9ee8d7f293ffdaed6c7d7cb27d854c133bb2e1b34b",
+  "codeVersion": "afba930bf5d95a2edd28abf36cba074101afaa18",
+  "j09ManifestSha256": "045f7e97a7e5e12c70ce0819890ea73c0ad692cba8583d8bbe0035be700cd8b5",
+  "stages": [
+    {
+      "jobName": "J01-dblp-extract",
+      "path": "hdfs://ip-10-72-4-138.us-east-2.compute.internal:8020/tmp/scholarchain/p15-hadoop-100k-2/hadoop/snapshot=dblp.2026-11-01/run_id=b3cc51f6c0b05e0e69608b280c9639a2/J01-dblp-extract",
+      "runId": "run:b3cc51f6c0b05e0e69608b280c9639a2",
+      "inputRunIds": [],
+      "manifestSha256": "6d1eaee89e42b857126b63229fe233e0c9f9b2ff41f23f9f71e103f17f48e2e2",
+      "receiptSha256": "7a99e6cf7c7ee0c26c89ab043a407926c1fb3e7839d773396da8ee8eb4e9c928"
+    },
+    {
+      "jobName": "J07-publication-team",
+      "path": "hdfs://ip-10-72-4-138.us-east-2.compute.internal:8020/tmp/scholarchain/p15-hadoop-100k-2/hadoop/snapshot=dblp.2026-11-01/run_id=f602221e0b4b5347509c33dad692e4b2/J07-publication-team",
+      "runId": "run:f602221e0b4b5347509c33dad692e4b2",
+      "inputRunIds": [
+        "run:b3cc51f6c0b05e0e69608b280c9639a2"
+      ],
+      "manifestSha256": "a6cd7f5d6fc40f0de7ab9523192a294963029811f526259d48ee8c3e8f602830",
+      "receiptSha256": "d22c9bb616919f6fe6912bba40175b359ab74c8dcfba998c740b5645e2349897"
+    },
+    {
+      "jobName": "J08-coauthor-pair-expansion",
+      "path": "hdfs://ip-10-72-4-138.us-east-2.compute.internal:8020/tmp/scholarchain/p15-hadoop-100k-2/hadoop/snapshot=dblp.2026-11-01/run_id=a96b7f5a3e24b27718a327d53c6e63c2/J08-coauthor-pair-expansion",
+      "runId": "run:a96b7f5a3e24b27718a327d53c6e63c2",
+      "inputRunIds": [
+        "run:f602221e0b4b5347509c33dad692e4b2"
+      ],
+      "manifestSha256": "4cf17fc82b1e79c070f1a10635ffd4bae11d360603c0f7cf5bbf9cf0888363ec",
+      "receiptSha256": "6b5bdc5ada7d99d6f5eb6e741cc7a3fd92c6c1a3bd5dabcfdbdd81592328a113"
+    },
+    {
+      "jobName": "J09-graph-candidate-export",
+      "path": "hdfs://ip-10-72-4-138.us-east-2.compute.internal:8020/tmp/scholarchain/p15-hadoop-100k-2/hadoop/snapshot=dblp.2026-11-01/run_id=b41fee12ef9a14b472ec1bdcabcf7ba9/J09-graph-candidate-export",
+      "runId": "run:b41fee12ef9a14b472ec1bdcabcf7ba9",
+      "inputRunIds": [
+        "run:b3cc51f6c0b05e0e69608b280c9639a2",
+        "run:f602221e0b4b5347509c33dad692e4b2",
+        "run:a96b7f5a3e24b27718a327d53c6e63c2"
+      ],
+      "manifestSha256": "045f7e97a7e5e12c70ce0819890ea73c0ad692cba8583d8bbe0035be700cd8b5",
+      "receiptSha256": "cf60fefbc4de844065b197cf2316c6b5ce625382ccfaa936ac157a45fd08f783"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "stage": "snapshot=dblp.2026-11-01/run_id=a96b7f5a3e24b27718a327d53c6e63c2/J08-coauthor-pair-expansion",
+  "artifacts": {
+    "_SUCCESS": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "_counters.json": "sha256:958b7869e1815e07f4cef0a03a5b9f5c1490fecc89f04d4ad848d5e304a518d9",
+    "_run-manifest.json": "sha256:4cf17fc82b1e79c070f1a10635ffd4bae11d360603c0f7cf5bbf9cf0888363ec",
+    "pairs/": "directory",
+    "pairs/part-m-00000.gz": "sha256:f804157324740e4c8ff307ae05c55944cb725656f6939bd50bba7d160550fa1f"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "state": "APPROVED",
+  "experimentId": "integrated",
+  "mode": "hadoop-j09",
+  "commit": "afba930bf5d95a2edd28abf36cba074101afaa18",
+  "region": "us-east-2",
+  "environment": "course",
+  "account": "762197749394",
+  "profile": "scholarchain-project",
+  "runId": "p15-hadoop-100k-2",
+  "stateMachineArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline",
+  "dataset": {
+    "snapshot": "2026-11-01",
+    "inputSha256": "5696daa8b0a29fb687ec9f9ee8d7f293ffdaed6c7d7cb27d854c133bb2e1b34b"
+  },
+  "limits": {
+    "instanceType": "m6g.xlarge",
+    "workflowSeconds": 7200,
+    "pollSeconds": 7680,
+    "maxCostUsd": "1.05"
+  },
+  "planSha256": "9fa24fa2fe64dca047ac5600954cb352033506e7f2ceeda17fee48034d294267",
+  "deploymentReceiptSha256": "657733cb1fefeaa93fad4dcaf93ee37150ce2db4c0e0b33e365ba5e222438a3f"
+}

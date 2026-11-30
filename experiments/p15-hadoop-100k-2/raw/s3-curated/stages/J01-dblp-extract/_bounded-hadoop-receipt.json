@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "stage": "snapshot=dblp.2026-11-01/run_id=b3cc51f6c0b05e0e69608b280c9639a2/J01-dblp-extract",
+  "artifacts": {
+    "_SUCCESS": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "_counters.json": "sha256:b44954fc2f0eca5deb0c76894074becd45f8135ef0f095cb140fff2ab5b609a0",
+    "_run-manifest.json": "sha256:6d1eaee89e42b857126b63229fe233e0c9f9b2ff41f23f9f71e103f17f48e2e2",
+    "details/": "directory",
+    "details/part-r-00000.gz": "sha256:ea655602048f1d119405be37d78fe7762b8a9df8c053a3bd88da8eb235b8310e",
+    "mentions/": "directory",
+    "mentions/part-r-00000.gz": "sha256:612327443a1c9128e622920a6b78698a6693d516f4fadd78387f09cc1ea8bbad",
+    "rejects/": "directory",
+    "rejects/part-r-00000.gz": "sha256:046cb5913d61866bda0fa5d5001d499c6cfa6ae025699f01b8db29f84b2de645",
+    "works/": "directory",
+    "works/part-r-00000.gz": "sha256:864b1326df19e8a0b49712ea1eec13bd95c9545eebd634f9ffa488576b40f642"
+  }
+}
