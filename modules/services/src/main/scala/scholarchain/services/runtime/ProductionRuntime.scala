@@ -186,7 +186,7 @@ private[runtime] object ProductionRuntime:
       S3Client.builder().region(region).overrideConfiguration(sdkSettings(3000)).build()
     )
     val vectors = vectorStore(region, binding.vectors, config.environmentName, resources)
-    val embedder = embedding(region, binding.vectors, resources, Some(binding.embeddingRpm))
+    val embedder = workerEmbedding(binding, resources)
     val sqs = resources.add(
       SqsClient.builder().region(region).overrideConfiguration(sdkSettings(15000)).build()
     )
@@ -200,16 +200,23 @@ private[runtime] object ProductionRuntime:
       BatchLimits(maxJobs = EmbeddingWorker.JobsPerSlice, maxTextBytes = 8192, maxAttempts = 3)
     )
     val queue = new AwsEmbeddingQueue(sqs, binding.queue)
+    val evidence = new ShardEvidence(
+      () => embedder.attemptsPerRegion(),
+      () => embedder.deniedPerRegion(),
+      () => embedder.unhealthyRegions()
+    )
     resources.add(
       EmbeddingWorker.start(
         queue,
         (manifest, beforeBatch) =>
-          batch.runLoadManifestBatched(
-            manifest,
-            EmbeddingWorker.MaxShardBytes,
-            EmbeddingWorker.MaxShardJobs,
-            beforeBatch
-          )
+          try
+            batch.runLoadManifestBatched(
+              manifest,
+              EmbeddingWorker.MaxShardBytes,
+              EmbeddingWorker.MaxShardJobs,
+              beforeBatch
+            )
+          finally System.err.println(evidence.line(manifest.runId))
       )
     )
 
@@ -292,7 +299,55 @@ private[runtime] object ProductionRuntime:
   private[runtime] val QueryEmbeddingTimeoutMs = 2500L
   private[runtime] val WorkerEmbeddingTimeoutMs = 10000L
 
-  private def embedding(
+  /** One structured evidence line per shard with the change since the previous line, so lines sum
+    * without double counting. Counters only, never a text or a secret.
+    */
+  private[runtime] final class ShardEvidence(
+      attempts: () => Map[String, Long],
+      denied: () => Map[String, Long],
+      unhealthy: () => Set[String]
+  ):
+    private var lastAttempts = Map.empty[String, Long]
+    private var lastDenied = Map.empty[String, Long]
+
+    private def delta(now: Map[String, Long], before: Map[String, Long]) =
+      ujson.Obj.from(
+        now.toSeq.sortBy(_._1).map((k, v) => k -> ujson.Num((v - before.getOrElse(k, 0L)).toDouble))
+      )
+
+    def line(runId: String): String = synchronized {
+      val a = attempts()
+      val d = denied()
+      val out = ujson.Obj(
+        "event" -> "embedding_attempts_per_region",
+        "runId" -> runId,
+        "attemptsPerRegion" -> delta(a, lastAttempts),
+        "deniedPerRegion" -> delta(d, lastDenied),
+        "unhealthyRegions" -> ujson.Arr.from(unhealthy().toSeq.sorted.map(ujson.Str(_)))
+      )
+      lastAttempts = a
+      lastDenied = d
+      ujson.write(out)
+    }
+
+  /** Worker embedder: one client and pacer per configured region; the rate is per region. */
+  private[runtime] def workerEmbedding(
+      binding: ServiceBinding.Worker,
+      resources: Resources
+  ): BedrockTitanEmbedder =
+    resources.add(
+      BedrockTitanEmbedder.createMultiRegion(
+        name =>
+          BedrockRuntimeClient
+            .builder()
+            .region(Region.of(name))
+            .overrideConfiguration(sdkSettings(WorkerEmbeddingTimeoutMs)),
+        binding.embeddingRegions,
+        embeddingConfig(binding.vectors, Some(binding.embeddingRpm))
+      )
+    )
+
+  private[runtime] def embedding(
       region: Region,
       config: VectorConfig,
       resources: Resources,
@@ -352,7 +407,7 @@ private[runtime] object ProductionRuntime:
       .retryStrategy(StandardRetryStrategy.builder().maxAttempts(1).build())
       .build()
 
-  private final class Resources:
+  private[runtime] final class Resources:
     private var owned = List.empty[AutoCloseable]
 
     def add[A <: AutoCloseable](resource: A): A =

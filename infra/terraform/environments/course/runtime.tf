@@ -53,6 +53,11 @@ locals {
       SCHOLARCHAIN_DYNAMO_TABLES   = jsonencode({ for name, table in aws_dynamodb_table.data : name => table.name })
       },
       var.runtime_worker_embedding_rpm == null ? {} : { SCHOLARCHAIN_EMBEDDING_RPM = tostring(var.runtime_worker_embedding_rpm) },
+      # P15-T32 (storage P15-T31 contract): the ordered Regions, primary first, comma-separated;
+      # SCHOLARCHAIN_EMBEDDING_RPM above is the per-task rate in each of them.
+      var.runtime_worker_embedding_regions == null ? {} : {
+        SCHOLARCHAIN_EMBEDDING_REGIONS = join(",", var.runtime_worker_embedding_regions)
+      },
     )
   }
   # Titan V2 allows 60 rpm per account and the quota cannot be raised. Every worker task paces
@@ -60,10 +65,17 @@ locals {
   # unset, so the worker fleet can send max_capacity x that rate. It may use at most 55 rpm,
   # leaving 5 for the unpaced query path. The rendered range is 0 outside an approved window
   # and after retirement, so only a worker that can run tasks is bounded.
+  # P15-T32: with runtime_worker_embedding_regions each listed Region is its own 60 rpm quota and
+  # every worker task sends the same rate to each, so the 55 ceiling holds in every Region
+  # (storage P15-T31 EmbeddingRegions.MaxPerRegionRate); var.region keeps 5 rpm for queries.
   runtime_worker_default_embedding_rpm = 50
   runtime_worker_embedding_rpm_ceiling = 55
   runtime_worker_embedding_rpm         = coalesce(var.runtime_worker_embedding_rpm, local.runtime_worker_default_embedding_rpm)
+  runtime_worker_embedding_regions     = coalesce(var.runtime_worker_embedding_regions, [var.region])
   runtime_worker_fleet_embedding_rpm   = try(local.runtime_scaling_limits["worker"].max_capacity, 0) * local.runtime_worker_embedding_rpm
+  runtime_worker_region_fleet_rpm = {
+    for region in local.runtime_worker_embedding_regions : region => local.runtime_worker_fleet_embedding_rpm
+  }
   # Nova over bedrock-converse stays the default and adds no variable. Only bedrock-mantle
   # names its provider, its SigV4 auth (the one wired mode) and any approved request tuning.
   runtime_mantle = var.runtime_answer_provider == "bedrock-mantle"
@@ -186,8 +198,11 @@ resource "aws_ecs_cluster" "runtime" {
       error_message = "An active worker that may scale to zero needs enable_course_alarms: target tracking can drain it to zero and only the wake alarm restarts it."
     }
     precondition {
-      condition     = local.runtime_worker_fleet_embedding_rpm <= local.runtime_worker_embedding_rpm_ceiling
-      error_message = "An active worker's max_capacity times its embedding rate (runtime_worker_embedding_rpm, 50 when unset) must be at most 55 rpm of the 60 rpm Titan quota; set worker max_capacity 1 or lower the rate."
+      condition = alltrue([
+        for region, fleet in local.runtime_worker_region_fleet_rpm :
+        fleet <= local.runtime_worker_embedding_rpm_ceiling
+      ])
+      error_message = "An active worker's max_capacity times its embedding rate (runtime_worker_embedding_rpm, 50 when unset, in each runtime_worker_embedding_regions Region) must be at most 55 rpm of the 60 rpm Titan quota; set worker max_capacity 1 or lower the rate."
     }
     precondition {
       condition     = !local.runtime_retired || length(local.runtime_active) == 0

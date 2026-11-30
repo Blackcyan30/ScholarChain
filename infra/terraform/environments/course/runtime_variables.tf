@@ -79,6 +79,23 @@ variable "runtime_worker_embedding_rpm" {
   }
 }
 
+variable "runtime_worker_embedding_regions" {
+  description = "Optional ordered list of Regions the ingestion worker embeds in with Titan V2 (P15-T32, human-approved multi-Region embedding; all data stays in var.region). It reaches the worker as SCHOLARCHAIN_EMBEDDING_REGIONS (comma-separated, storage P15-T31 contract) and must start with var.region, the primary. runtime_worker_embedding_rpm (SCHOLARCHAIN_EMBEDDING_RPM) is the per-task rate in every listed Region. Each Region has its own 60 rpm Titan V2 quota that cannot be raised, and the worker's max_capacity times that rate must stay at most 55 in each Region. The list alone drives the worker's InvokeModel ARNs, so adding a Region the organization SCP allows is a tfvars change. Unset, the worker embeds only in var.region."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition = var.runtime_worker_embedding_regions == null || try(
+      length(var.runtime_worker_embedding_regions) >= 1 &&
+      var.runtime_worker_embedding_regions[0] == var.region &&
+      length(distinct(var.runtime_worker_embedding_regions)) == length(var.runtime_worker_embedding_regions) &&
+      alltrue([for region in var.runtime_worker_embedding_regions : can(regex("^[a-z]{2}(-gov)?-[a-z]+-[1-9]$", region))]),
+      false
+    )
+    error_message = "List distinct AWS Region codes for worker embedding, starting with var.region (the primary), such as [\"us-east-2\", \"us-east-1\", \"us-west-2\"]."
+  }
+}
+
 variable "runtime_cpu_target_percent" {
   description = "Average CPU percentage that the query and graph services track."
   type        = number

@@ -16,6 +16,7 @@ import scholarchain.rag.runtime.{
 import scholarchain.rag.semantic.YearWindow
 import scholarchain.services.http.{ApiError, Authorization, Caller, HttpJson, RouteAccess}
 import scholarchain.storage.dynamodb.Table
+import scholarchain.storage.embeddings.EmbeddingRegions
 import software.amazon.awssdk.regions.Region
 
 private[runtime] enum StartupIssue(val message: String):
@@ -99,7 +100,8 @@ private[runtime] enum ServiceBinding:
       queue: String,
       dynamoTables: Map[Table, String],
       vectors: VectorConfig,
-      embeddingRpm: Int = 50
+      embeddingRpm: Int = 50,
+      embeddingRegions: Vector[String] = Vector(EmbeddingRegions.Primary)
   )
 
 private[runtime] final case class ServiceConfig(
@@ -226,7 +228,8 @@ private[runtime] object ServiceConfig:
               .flatMap(parse(_, InvalidWorkerConfig))
               .flatMap(document => validated(InvalidWorkerConfig)(decodeTables(document)))
             rpm <- embeddingRpm(environment)
-          yield ServiceBinding.Worker(queue, tables, vectors, rpm)
+            regions <- embeddingRegions(environment, region)
+          yield ServiceBinding.Worker(queue, tables, vectors, rpm, regions)
         case _ => Left(InvalidComponent)
     yield ServiceConfig(
       region,
@@ -237,7 +240,20 @@ private[runtime] object ServiceConfig:
       binding
     )
 
-  /** Per-worker share of the 60 rpm Titan quota; 1 to 60, default 50 for one worker. */
+  /** Ordered Bedrock regions for worker embeds; the first is the primary. Absent or blank means the
+    * data region alone. A malformed list is a startup error.
+    */
+  private def embeddingRegions(
+      environment: Map[String, String],
+      region: Region
+  ): Either[StartupIssue, Vector[String]] =
+    EmbeddingRegions
+      .parse(environment.getOrElse("SCHOLARCHAIN_EMBEDDING_REGIONS", ""), region.id)
+      .left
+      .map(_ => InvalidWorkerConfig)
+      .filterOrElse(_.head == region.id, InvalidWorkerConfig)
+
+  /** Per-worker, per-region share of the 60 rpm Titan quota; 4 to 60, default 50. */
   private def embeddingRpm(environment: Map[String, String]): Either[StartupIssue, Int] =
     environment.get("SCHOLARCHAIN_EMBEDDING_RPM") match
       case None       => Right(50)
