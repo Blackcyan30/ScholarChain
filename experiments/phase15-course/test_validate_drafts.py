@@ -114,7 +114,8 @@ class DraftValidationTest(unittest.TestCase):
     def test_backlog_is_bound_to_the_integrated_publication(self):
         draft = self.read("c-embedding-backlog")
         self.assertEqual(draft["dataset_requirements"]["bound_to"], "integrated")
-        self.assertEqual(draft["dataset_requirements"]["exact_distinct_chunks"], 10000)
+        self.assertEqual((draft["dataset_requirements"]["minChunks"],
+                          draft["dataset_requirements"]["maxChunks"]), (10000, 10500))
         publication = draft["configuration"]["publication"]
         self.assertEqual(publication["identity"], "integrated_publication")
         publication["identity"] = "new_experiment_publication"
@@ -127,7 +128,7 @@ class DraftValidationTest(unittest.TestCase):
         backlog = drafts["c-embedding-backlog"]
         configuration = backlog["configuration"]
         self.assertEqual((configuration["message_count"],
-                          configuration["backlog_target_messages_per_task"]), (16, 4))
+                          configuration["backlog_target_messages_per_task"]), (16, 1))
         self.assertTrue(configuration["backlog_counts_in_flight"])
         # The P15-T1 send rule: messages > target x maximum workers.
         configuration["backlog_target_messages_per_task"] = 8

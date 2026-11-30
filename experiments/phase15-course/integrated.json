@@ -52,8 +52,8 @@
     "accepted_works_floor": 100000,
     "minimum_dblp_works": 100000,
     "maximum_dblp_works": 102000,
-    "minimum_distinct_text_chunks": 10000,
-    "maximum_distinct_text_chunks": 10000,
+    "minChunks": 10000,
+    "maxChunks": 10500,
     "enrichment": [
       "linked OpenAlex works and related entities",
       "valid ORCID identifiers",

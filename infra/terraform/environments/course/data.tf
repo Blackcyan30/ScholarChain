@@ -356,10 +356,13 @@ resource "aws_neptune_cluster_parameter_group" "graph" {
   name   = "${local.name_prefix}-graph"
   family = "neptune1.4"
 
+  # neptune_query_timeout is static, so Neptune accepts only pending-reboot; immediate fails
+  # with InvalidParameterCombination. A new cluster's first instance starts with the value.
+  # https://docs.aws.amazon.com/neptune/latest/userguide/parameters.html
   parameter {
     name         = "neptune_query_timeout"
     value        = "30000"
-    apply_method = "immediate"
+    apply_method = "pending-reboot"
   }
 }
 
