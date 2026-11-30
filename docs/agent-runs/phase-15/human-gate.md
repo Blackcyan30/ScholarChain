@@ -32,11 +32,17 @@ refused the 34.4 MB index (old 4 MiB cap). The Y image (b1b0af22) was pushed and
 Z = Y plus the readback, loader and replay caps, the query task at 2 vCPU and 16 GiB with a
 600 s grace, and the 900 s deploy readiness wait.
 
+Z image pushed and VERIFIED: imageDigest sha256:a58dd0e1 (config 45a8007c). The release plan
+creates the runtime, ALB, loader task and alarms (65 add, 6 change, 0 destroy); the pipeline,
+data fence grants and Neptune are no-ops.
+
 APPROVED-COMMIT: c96434326a799c638c019ce27231ca2659604d6e
 APPROVED-ENVIRONMENT: course
 APPROVED-IMAGE-CONFIG-DIGEST: sha256:45a8007c1596253edf817b34a9edc152816f1c13d0db656cbdbf096b55ccc61b
 IMAGE-PUSH-COST-ESTIMATE-USD: 0.01
-BUDGET-REMAINING-USD: 20.79
+APPROVED-PLAN-SHA256: 15881536adc27e31168606f49db4068bc4df90141c4d11e9ef989363908223a2
+COST-ESTIMATE-USD: 2.20
+BUDGET-REMAINING-USD: 20.78
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
 APPROVED-STAGING-COMMIT: 76b58b1b28c023c5977c839fc46875507b5d1e41
 APPROVED-STAGING-ENVIRONMENT: course
