@@ -2,12 +2,15 @@ package scholarchain.storage.embeddings
 
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.util.control.NonFatal
 
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration
 import software.amazon.awssdk.core.SdkBytes
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration
+import software.amazon.awssdk.core.exception.SdkServiceException
 import software.amazon.awssdk.retries.StandardRetryStrategy
 import software.amazon.awssdk.services.bedrockruntime.{
   BedrockRuntimeClient,
@@ -26,7 +29,10 @@ final case class BedrockEmbeddingConfig(
     maxInputBytes: Int = 8192,
     maxAttempts: Int = 3,
     initialBackoffMillis: Long = 100,
-    maxBackoffMillis: Long = 1000
+    maxBackoffMillis: Long = 1000,
+    totalDeadlineMillis: Long = 60000,
+    maxRequestsPerMinute: Int = 50,
+    callTimeoutMillis: Long = 10000
 ):
   private val token = "[A-Za-z0-9][A-Za-z0-9._:/-]*"
   require(modelId != null && modelId.matches(token), "invalid model ID")
@@ -35,16 +41,63 @@ final case class BedrockEmbeddingConfig(
   require(maxInputBytes > 0 && maxInputBytes <= 50000, "invalid input byte limit")
   require(maxAttempts > 0, "maxAttempts must be positive")
   require(initialBackoffMillis > 0 && maxBackoffMillis >= initialBackoffMillis)
+  require(totalDeadlineMillis > 0, "totalDeadlineMillis must be positive")
+  require(callTimeoutMillis > 0, "callTimeoutMillis must be positive")
+  require(maxRequestsPerMinute >= 0, "maxRequestsPerMinute must not be negative (0 disables)")
 
-/** Titan V2 adapter with a single SDK attempt per bounded adapter attempt. */
+/** Spaces calls at least 60000 / rate milliseconds apart in this process; 0 disables pacing. */
+private[embeddings] final class RequestPacer(
+    requestsPerMinute: Int,
+    nanoTime: () => Long,
+    sleep: Long => Unit
+):
+  private val intervalNanos =
+    if requestsPerMinute <= 0 then 0L else 60000000000L / requestsPerMinute
+  private var nextSlot = Long.MinValue
+
+  /** Takes the next slot and waits for it, unless the wait would pass `deadlineNanos`.
+    *
+    * A refused request reserves no slot, so a caller that gives up never delays other threads.
+    */
+  def acquire(deadlineNanos: Long): Boolean =
+    if intervalNanos <= 0 then true
+    else
+      val waitNanos = synchronized {
+        val now = nanoTime()
+        val slot = if nextSlot == Long.MinValue then now else math.max(now, nextSlot)
+        if slot - now > deadlineNanos - now then -1L
+        else
+          nextSlot = slot + intervalNanos
+          slot - now
+      }
+      if waitNanos < 0 then false
+      else
+        if waitNanos > 0 then sleep((waitNanos + 999999L) / 1000000L)
+        true
+
+/** Titan V2 adapter: paced calls, bounded jittered retry of throttling and 5xx only.
+  *
+  * `totalDeadlineMillis` is a hard bound on one embed: no pacing wait or backoff is started, and no
+  * call is started, unless it can finish inside it. Each call's SDK timeout is clamped to the time
+  * left. When the deadline stops a retry the last throttling or 5xx error is thrown; when the first
+  * pacing slot is too far away a local `ThrottlingException` is thrown.
+  *
+  * Every attempt, including a retry, takes a pacing slot. Validation, access and malformed response
+  * errors are never retried.
+  */
 final class BedrockTitanEmbedder private[embeddings] (
     client: BedrockRuntimeClient,
     config: BedrockEmbeddingConfig,
-    sleep: Long => Unit = millis => Thread.sleep(millis)
+    sleep: Long => Unit = millis => Thread.sleep(millis),
+    nanoTime: () => Long = () => System.nanoTime(),
+    random: () => Double = () => java.util.concurrent.ThreadLocalRandom.current().nextDouble()
 ) extends Embedder,
       AutoCloseable:
   require(client != null && config != null && sleep != null)
+  require(nanoTime != null && random != null)
+  private val pacer = new RequestPacer(config.maxRequestsPerMinute, nanoTime, sleep)
   private val closed = new AtomicBoolean(false)
+  private val MinCallMillis = 100L
 
   override val modelVersion: String = s"${config.modelId}@${config.revision}#${config.dimensions}"
 
@@ -71,27 +124,53 @@ final class BedrockTitanEmbedder private[embeddings] (
       "normalize" -> ujson.Bool(true),
       "embeddingTypes" -> ujson.Arr(ujson.Str("float"))
     )
-    val request = InvokeModelRequest
-      .builder()
-      .modelId(config.modelId)
-      .contentType("application/json")
-      .accept("application/json")
-      .body(SdkBytes.fromUtf8String(ujson.write(body)))
-      .build()
-    var attempt = 1
+    val started = nanoTime()
+    val deadline = started + config.totalDeadlineMillis * 1000000L
+    def remainingMillis: Long = (deadline - nanoTime()) / 1000000L
+    var attempt = 0
     var delay = config.initialBackoffMillis
-    while attempt < config.maxAttempts do
-      try
-        onAttempt()
-        return decode(client.invokeModel(request).body().asUtf8String())
+    var last: Option[SdkServiceException] = None
+    def giveUp(): Nothing =
+      throw last.getOrElse(
+        ThrottlingException
+          .builder()
+          .message("local pacing wait exceeds the embedding deadline")
+          .build()
+      )
+    while true do
+      if !pacer.acquire(deadline) then giveUp()
+      val remaining = remainingMillis
+      if remaining < MinCallMillis then giveUp()
+      val timeout = math.min(config.callTimeoutMillis, remaining)
+      val request = InvokeModelRequest
+        .builder()
+        .modelId(config.modelId)
+        .contentType("application/json")
+        .accept("application/json")
+        .body(SdkBytes.fromUtf8String(ujson.write(body)))
+        .overrideConfiguration(
+          AwsRequestOverrideConfiguration
+            .builder()
+            .apiCallTimeout(Duration.ofMillis(timeout))
+            .apiCallAttemptTimeout(Duration.ofMillis(timeout))
+            .build()
+        )
+        .build()
+      attempt += 1
+      onAttempt()
+      try return decode(client.invokeModel(request).body().asUtf8String())
       catch
-        case _: ThrottlingException =>
-          sleep(delay)
+        case e: SdkServiceException if retryable(e) && attempt < config.maxAttempts =>
+          last = Some(e)
+          val jittered = math.max(1L, (delay * (0.5 + 0.5 * random())).toLong)
+          if jittered + MinCallMillis > remainingMillis then throw e
+          sleep(jittered)
           delay = if delay > config.maxBackoffMillis / 2 then config.maxBackoffMillis
           else math.min(config.maxBackoffMillis, delay * 2)
-          attempt += 1
-    onAttempt()
-    decode(client.invokeModel(request).body().asUtf8String())
+    throw new IllegalStateException("unreachable")
+
+  private def retryable(e: SdkServiceException): Boolean =
+    e.isInstanceOf[ThrottlingException] || e.statusCode() == 429 || e.statusCode() >= 500
 
   private def decode(body: String): Vector[Float] =
     try
