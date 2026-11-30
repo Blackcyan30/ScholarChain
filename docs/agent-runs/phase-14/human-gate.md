@@ -31,3 +31,5 @@ APPROVED-AWS-ACCOUNT: 762197749394
 APPROVED-AWS-PROFILE: scholarchain-project
 APPROVED-STATE-MACHINE-ARN: arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline
 APPROVED-RUN-LIMIT-USD: 1.05
+APPROVED-STATE-MACHINE-VERSION-ARN: arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline:5
+APPROVED-DEPLOYMENT-RECEIPT-SHA256: 657733cb1fefeaa93fad4dcaf93ee37150ce2db4c0e0b33e365ba5e222438a3f
