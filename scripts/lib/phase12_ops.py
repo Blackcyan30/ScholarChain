@@ -44,6 +44,11 @@ HANDOFF_MAX_BYTES = 2 * 1024 * 1024 * 1024
 HANDOFF_MAX_OBJECTS = 8192
 # Without a signed bound the Spark readback keeps the sample's 64 MiB budget.
 SPARK_READ_BYTES = 64 * 1024 * 1024
+# P15-T45: the sealed Spark publication index lists every published object. The P15-T24 export of
+# the 100k integrated run indexes 220,290 objects in 34,365,456 bytes (p15-spark-100k-2), so the
+# operator readback bounds it at 64 MiB and 400,000 rows (the old 4 MiB cap refused it).
+SPARK_INDEX_MAX_BYTES = 64 * 1024 * 1024
+SPARK_INDEX_MAX_ROWS = 400_000
 # A pipeline execution may run for at most five hours; the operator wait adds readback time.
 PIPELINE_MAX_EXECUTION = 18000
 PIPELINE_READBACK_SECONDS = 480
@@ -1772,12 +1777,14 @@ def verify_spark_metric(row, run_id, window, vertices, degree):
 
 
 def verify_spark_publication(read, prefix, binding):
-    index_bytes = read("_publication-index.ndjson", 4 * 1024 * 1024)
+    index_bytes = read("_publication-index.ndjson", SPARK_INDEX_MAX_BYTES)
     index_hash = hashlib.sha256(index_bytes).hexdigest()
     require(read("_SUCCESS", 72) == f"sha256:{index_hash}\n".encode(),
             "Spark publication seal does not bind the output index")
     entries = {}
     for row in spark_rows(index_bytes, "Spark publication index"):
+        require(len(entries) < SPARK_INDEX_MAX_ROWS,
+                f"Spark publication index exceeds {SPARK_INDEX_MAX_ROWS} objects")
         require(row.keys() == {"path", "sha256"}
                 and isinstance(row["path"], str)
                 and re.fullmatch(r"[A-Za-z0-9._=+-]+(?:/[A-Za-z0-9._=+-]+)*", row["path"])

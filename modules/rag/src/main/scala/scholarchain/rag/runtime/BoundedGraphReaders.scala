@@ -8,6 +8,16 @@ import scholarchain.storage.neptune.GraphBatch
 import software.amazon.awssdk.core.exception.SdkException
 import software.amazon.awssdk.services.s3.S3Client
 
+/** Which parts of the pinned export one load replays into memory. */
+enum ReplayScope:
+  /** Metrics, identity, community and graph path support. */
+  case Full
+
+  /** Metrics and identity only. Community and graph path support are not replayed, and their
+    * readers answer Unsupported with a "not replayed" reason, never an empty success.
+    */
+  case MetricsOnly
+
 /** Production ports backed by one immutable Spark export selected by deployment configuration. This
   * deliberately does not offer a full-corpus in-memory serving mode.
   */
@@ -16,7 +26,8 @@ final class BoundedGraphReaders private (
     val metrics: MetricReader,
     val communities: CommunityReader,
     val pathSupport: PathSupportReader,
-    pathScope: Option[GraphScope]
+    pathScope: Option[GraphScope],
+    val replayScope: ReplayScope = ReplayScope.Full
 ):
   def supportsPaths(scope: GraphScope): Boolean = pathScope.contains(scope)
 
@@ -28,10 +39,13 @@ object BoundedGraphReaders:
       scope: GraphScope,
       manifestUri: String,
       manifestSha256: String,
-      expectedSnapshotId: Option[String] = None
+      expectedSnapshotId: Option[String] = None,
+      replayScope: ReplayScope = ReplayScope.Full
   ): Either[QueryIssue, BoundedGraphReaders] =
-    if client == null || scope == null || !scope.valid || manifestUri == null ||
-      manifestSha256 == null || !IdHash.TextHashPattern.matches(manifestSha256) ||
+    if client == null || scope == null || replayScope == null || !scope.valid ||
+      manifestUri == null || manifestSha256 == null || !IdHash.TextHashPattern.matches(
+        manifestSha256
+      ) ||
       expectedSnapshotId == null || expectedSnapshotId.exists(id =>
         id == null || !StableIds.isSnapshotId(id)
       )
@@ -40,26 +54,33 @@ object BoundedGraphReaders:
       try
         val replay = new BoundedGraphExport(client, scope, manifestUri, manifestSha256)
         expectedSnapshotId.foreach(replay.verifySnapshot)
-        Right(build(replay, scope))
+        Right(build(replay, scope, replayScope))
       catch
         case error: InvalidExport                  => Left(QueryIssue.InvalidData(error.getMessage))
         case _: (SdkException | ExportUnavailable) =>
           Left(QueryIssue.Unavailable("approved graph export could not be read"))
         case NonFatal(_) => Left(QueryIssue.InvalidData("invalid approved graph export"))
 
-  private def build(replay: BoundedGraphExport, scope: GraphScope): BoundedGraphReaders =
-    val verifiedMetrics = replay
-      .records("replay/runtime-metrics", "S3") { (row, uri) =>
-        val metric = decode[ResearcherMetrics](row)
-        check(
-          CollaborationMetrics.inScope(scope, metric),
-          "researcher metrics differ from the approved graph view"
-        )
-        metric -> uri
-      }
-      .getOrElse(throw new InvalidExport("researcher metrics replay is missing"))
-    val byResearcher = verifiedMetrics.map((row, uri) => row.researcherId -> (row, uri)).toMap
-    check(byResearcher.size == verifiedMetrics.size, "duplicate researcher metrics in graph replay")
+  private def build(
+      replay: BoundedGraphExport,
+      scope: GraphScope,
+      replayScope: ReplayScope
+  ): BoundedGraphReaders =
+    // Scoped so the row vector is garbage once the lookup map exists; the later replays are large.
+    val byResearcher =
+      val verified = replay
+        .records("replay/runtime-metrics", "S3") { (row, uri) =>
+          val metric = decode[ResearcherMetrics](row)
+          check(
+            CollaborationMetrics.inScope(scope, metric),
+            "researcher metrics differ from the approved graph view"
+          )
+          metric -> uri
+        }
+        .getOrElse(throw new InvalidExport("researcher metrics replay is missing"))
+      val rows = verified.map((row, uri) => row.researcherId -> (row, uri)).toMap
+      check(rows.size == verified.size, "duplicate researcher metrics in graph replay")
+      rows
 
     val identities = replay.records("replay/runtime-researchers", "S3") { (row, _) =>
       decode[CanonicalResearcher](row)
@@ -75,19 +96,33 @@ object BoundedGraphReaders:
       )
     }
 
-    val community = replay.records("replay/dynamodb", "DYNAMODB") { (row, _) =>
-      communityRecord(row)
-    }
-    val eligibleCommunities = community.flatMap(rows => communityRows(rows, scope))
-    val path = replay
-      .records("replay/graph", "S3") { (row, uri) => graphRecord(row, uri) }
-      .flatMap(rows => pathReader(rows, scope))
+    val metricsOnly = replayScope == ReplayScope.MetricsOnly
+    // Filtered straight into the eligible records so the raw community rows are not kept alive
+    // while the graph shards load.
+    val eligibleCommunities =
+      if metricsOnly then None
+      else
+        replay
+          .records("replay/dynamodb", "DYNAMODB") { (row, _) => communityRecord(row) }
+          .flatMap(rows => communityRows(rows, scope))
+    val path =
+      if metricsOnly then None
+      else
+        replay
+          .records("replay/graph", "S3") { (row, uri) => graphRecord(row, uri) }
+          .flatMap(rows => pathReader(rows, scope))
     new BoundedGraphReaders(
       new ReplayIdentity(identities),
       new ReplayMetrics(scope, byResearcher),
-      new ReplayCommunities(scope, eligibleCommunities, byResearcher.view.mapValues(_._1).toMap),
-      path.getOrElse(UnavailablePaths),
-      Option.when(path.nonEmpty)(scope)
+      new ReplayCommunities(
+        scope,
+        eligibleCommunities,
+        byResearcher.view.mapValues(_._1).toMap,
+        if metricsOnly then CommunitiesNotReplayed else CommunitiesUnavailable
+      ),
+      path.getOrElse(if metricsOnly then PathsNotReplayed else UnavailablePaths),
+      Option.when(path.nonEmpty)(scope),
+      replayScope
     )
 
   private final class ReplayMetrics(
@@ -175,15 +210,14 @@ object BoundedGraphReaders:
   private final class ReplayCommunities(
       scope: GraphScope,
       rows: Option[CommunityRecords],
-      metrics: Map[String, ResearcherMetrics]
+      metrics: Map[String, ResearcherMetrics],
+      missing: String
   ) extends CommunityReader:
     def read(selection: CommunitySelection): Either[QueryIssue, CommunityRecords] =
       Option
         .when(selection.scope == scope && selection.filters == QueryFilters())(rows)
         .flatten
-        .toRight(
-          QueryIssue.Unsupported("community replay is unavailable for this graph view or filter")
-        )
+        .toRight(QueryIssue.Unsupported(missing))
         .map { source =>
           val memberships = source.memberships
             .filter(row =>
@@ -241,10 +275,19 @@ object BoundedGraphReaders:
       new IndexedGraphPathSupportReader(scope.runId, graph, workSources.apply)
     }
 
-  private object UnavailablePaths extends PathSupportReader:
+  private val CommunitiesUnavailable =
+    "community replay is unavailable for this graph view or filter"
+  private val CommunitiesNotReplayed =
+    "community replay was not loaded (metrics-only replay scope)"
+
+  private final class UnsupportedPaths(reason: String) extends PathSupportReader:
     def read(
         scope: GraphScope,
         edgeIds: Vector[String],
         timeoutMillis: Int
     ): Either[QueryIssue, Vector[PathEdgeSupport]] =
-      Left(QueryIssue.Unsupported("path support is unavailable for this graph view"))
+      Left(QueryIssue.Unsupported(reason))
+
+  private val UnavailablePaths = UnsupportedPaths("path support is unavailable for this graph view")
+  private val PathsNotReplayed =
+    UnsupportedPaths("path support was not loaded (metrics-only replay scope)")

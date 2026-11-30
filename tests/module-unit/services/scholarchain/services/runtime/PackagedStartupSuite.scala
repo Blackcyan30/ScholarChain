@@ -133,6 +133,39 @@ class PackagedStartupSuite extends FunSuite:
       val parsed = ServiceConfig.read(common.updated("SCHOLARCHAIN_COMPONENT", role))
       assert(parsed.isRight, clues(role, parsed.left.toOption))
 
+    def scopeOf(value: Option[String]) =
+      ServiceConfig
+        .read(
+          value
+            .fold(common)(v => common.updated("SCHOLARCHAIN_GRAPH_REPLAY_SCOPE", v))
+            .updated("SCHOLARCHAIN_COMPONENT", "query")
+        )
+        .map(_.binding match
+          case q: ServiceBinding.Query => q.graph.replayScope
+          case _                       => null)
+    assertEquals(scopeOf(None), Right(scholarchain.rag.runtime.ReplayScope.Full))
+    assertEquals(scopeOf(Some("  ")), Right(scholarchain.rag.runtime.ReplayScope.Full))
+    assertEquals(scopeOf(Some("full")), Right(scholarchain.rag.runtime.ReplayScope.Full))
+    assertEquals(
+      scopeOf(Some("metrics-only")),
+      Right(scholarchain.rag.runtime.ReplayScope.MetricsOnly)
+    )
+    for bad <- Seq("Full", "metrics", "none", "full,metrics-only") do
+      assertEquals(scopeOf(Some(bad)), Left(StartupIssue.InvalidGraphConfig), bad)
+    assertEquals(
+      ProductionRuntime.pathUnavailable(scholarchain.rag.runtime.ReplayScope.MetricsOnly),
+      "not loaded (metrics-only replay scope)"
+    )
+    assertEquals(
+      ProductionRuntime.pathUnavailable(scholarchain.rag.runtime.ReplayScope.Full),
+      "no approved path view for this window"
+    )
+    assert(
+      ProductionRuntime
+        .replayScopeLine(scholarchain.rag.runtime.ReplayScope.MetricsOnly)
+        .contains("MetricsOnly")
+    )
+
     val worker = (common - "SCHOLARCHAIN_API_CONFIG" - "SCHOLARCHAIN_PORT") ++ Map(
       "SCHOLARCHAIN_COMPONENT" -> "worker",
       "SCHOLARCHAIN_EMBEDDING_QUEUE" -> "https://sqs.us-east-2.amazonaws.com/123456789012/test",

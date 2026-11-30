@@ -122,10 +122,18 @@ private[runtime] object ProductionRuntime:
       EvidenceLimits(maxItems = 100, maxBytes = 160 * 1024, maxMillis = 1000)
     )
     val embedModel = EmbeddingModelVersion(binding.vectors.model, "v2", binding.vectors.dimension)
+    System.err.println(replayScopeLine(binding.graph.replayScope))
     val tenants = binding.graph.tenants.view.mapValues { scope =>
       val publication = scope.publication.getOrElse(throw new InvalidPublication)
       val ports = BoundedGraphReaders
-        .load(s3, scope.views.default, publication.uri, publication.sha256, Some(scope.snapshotId))
+        .load(
+          s3,
+          scope.views.default,
+          publication.uri,
+          publication.sha256,
+          Some(scope.snapshotId),
+          binding.graph.replayScope
+        )
         .fold(_ => throw new InvalidPublication, identity)
       val uri = java.net.URI.create(publication.uri)
       val prefix = uri.getRawPath.stripPrefix("/").stripSuffix("_load-manifests.ndjson") + "texts/"
@@ -148,7 +156,7 @@ private[runtime] object ProductionRuntime:
       val paths = new PathFinder(new PathReader:
         def read(selection: PathSelection): Either[QueryIssue, Vector[CollaborationPath]] =
           if ports.supportsPaths(selection.scope) then pathReader.read(selection)
-          else Left(QueryIssue.Unsupported("no approved path view for this window")))
+          else Left(QueryIssue.Unsupported(pathUnavailable(ports.replayScope))))
       val communities = new CommunityAnalyst(ports.communities)
       def workflow(context: Option[WorkflowSemantic]): QueryWorkflow = new QueryWorkflow(
         planner,
@@ -298,6 +306,13 @@ private[runtime] object ProductionRuntime:
 
   private[runtime] val QueryEmbeddingTimeoutMs = 2500L
   private[runtime] val WorkerEmbeddingTimeoutMs = 10000L
+
+  private[runtime] def pathUnavailable(scope: ReplayScope): String =
+    if scope == ReplayScope.MetricsOnly then "not loaded (metrics-only replay scope)"
+    else "no approved path view for this window"
+
+  private[runtime] def replayScopeLine(scope: ReplayScope): String =
+    ujson.write(ujson.Obj("event" -> "graph_replay_scope", "replayScope" -> scope.toString))
 
   /** One structured evidence line per shard with the change since the previous line, so lines sum
     * without double counting. Counters only, never a text or a secret.

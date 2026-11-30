@@ -12,7 +12,7 @@
   "limits": {
     "workflowSeconds": 6600,
     "pollSeconds": 30,
-    "maxCostUsd": "1.85"
+    "maxCostUsd": "1.95"
   },
   "deploymentReceiptSha256": "<RELEASE_READY_RECEIPT_SHA256>",
   "ingestion": {

@@ -1501,5 +1501,116 @@ class Phase12OpsTests(unittest.TestCase):
                 self.assertEqual(target.aws.call_count, 5)
 
 
+
+class SparkIndexBoundTests(unittest.TestCase):
+    """P15-T45: the sealed Spark publication index of the 100k export (p15-spark-100k-2) is
+    34,365,456 bytes and 220,290 rows; the operator readback bounds it at 64 MiB and 400,000."""
+
+    @staticmethod
+    def publication(rows):
+        index = "".join(json.dumps({"path": f"replay/vector-jobs/part-{n:06d}",
+                                    "sha256": f"{n:064x}"}) + "\n" for n in range(rows)).encode()
+        seal = f"sha256:{hashlib.sha256(index).hexdigest()}\n".encode()
+        requested = {}
+
+        def read(name, limit):
+            requested[name] = limit
+            content = {"_publication-index.ndjson": index, "_SUCCESS": seal}[name]
+            if len(content) > limit:
+                raise ops.OperationError(f"oversized or incomplete Spark object {name}")
+            return content
+
+        return read, requested
+
+    def test_the_bounds_cover_the_measured_100k_export(self):
+        self.assertEqual(ops.SPARK_INDEX_MAX_BYTES, 64 * 1024 * 1024)
+        self.assertEqual(ops.SPARK_INDEX_MAX_ROWS, 400_000)
+        self.assertLessEqual(34_365_456, ops.SPARK_INDEX_MAX_BYTES)
+        self.assertLessEqual(220_290, ops.SPARK_INDEX_MAX_ROWS)
+        self.assertGreater(34_365_456, 4 * 1024 * 1024)
+
+    def test_the_index_is_read_with_the_64_mib_bound(self):
+        read, requested = self.publication(2)
+        # Two valid rows pass the index stage; the run manifest is not indexed, so it stops there.
+        with self.assertRaisesRegex(ops.OperationError, "does not index _run-manifest.json"):
+            ops.verify_spark_publication(read, "s3://fixture-graph/p/", SPARK_BINDING)
+        self.assertEqual(requested["_publication-index.ndjson"], ops.SPARK_INDEX_MAX_BYTES)
+
+    def test_the_row_bound_admits_exactly_its_limit_and_refuses_one_more(self):
+        with patch.object(ops, "SPARK_INDEX_MAX_ROWS", 3):
+            read, _ = self.publication(3)
+            with self.assertRaisesRegex(ops.OperationError, "does not index _run-manifest.json"):
+                ops.verify_spark_publication(read, "s3://fixture-graph/p/", SPARK_BINDING)
+            read, _ = self.publication(4)
+            with self.assertRaisesRegex(ops.OperationError, "exceeds 3 objects"):
+                ops.verify_spark_publication(read, "s3://fixture-graph/p/", SPARK_BINDING)
+
+    def readback(self, cap, stated=None):
+        """Drive verify_spark_execution's real S3 reader (head-object size check, then get-object)
+        against a one-row sealed index whose head-object size is `stated` (default: its length)."""
+        target = operator()
+        run_id, graph_run, cluster_id = "bounded-spark", "f" * 32, "j-FIXTURE"
+        prefix = f"s3://fixture-graph/pipeline-work/{run_id}/spark/run_id={graph_run}/window=1989-2026/"
+        report = {
+            "runId": run_id, "clusterId": cluster_id, "mode": "spark-j09",
+            "releaseLabel": "emr-spark-8.2.0", "datasetSnapshot": "sample",
+            "codeVersion": COMMIT, "evidencePrefix": prefix,
+            "manifestS3Uri": prefix + "_run-manifest.json",
+            "publicationSealS3Uri": prefix + "_SUCCESS",
+            "logUri": f"s3://fixture-logs/emr/{cluster_id}/",
+        }
+        cluster = {"Cluster": {
+            "Id": cluster_id, "Name": f"scholarchain-course-{run_id}",
+            "ReleaseLabel": report["releaseLabel"], "Applications": [{"Name": "Spark"}],
+            "Tags": [{"Key": "ScholarChainWorkflow", "Value": "scholarchain-course"}],
+            "Status": {"State": "TERMINATED", "Timeline": {"EndDateTime": "2026-11-24T12:00:00Z"}},
+        }}
+        index = (json.dumps({"path": "replay/vector-jobs/part-000000", "sha256": "0" * 64}) + "\n").encode()
+        objects = {"_publication-index.ndjson": index,
+                   "_SUCCESS": f"sha256:{hashlib.sha256(index).hexdigest()}\n".encode()}
+        sizes = {"_publication-index.ndjson": len(index) if stated is None else stated}
+
+        def aws(service, operation, *flags, **options):
+            if service == "emr":
+                return cluster
+            name = flags[flags.index("--key") + 1].rsplit("/", 1)[-1]
+            content = objects[name]
+            etag = '"' + hashlib.md5(content).hexdigest() + '"'
+            if operation == "get-object":
+                Path(flags[-1]).write_bytes(content)
+            return {"ContentLength": sizes.get(name, len(content)), "ETag": etag}
+
+        target.aws.side_effect = aws
+        evidence = {"output": report, "stateMachineArn": MACHINE}
+        with patch.object(ops, "SPARK_INDEX_MAX_BYTES", cap):
+            ops.verify_spark_execution(target, SPARK_BINDING, evidence, ops.time.monotonic() + 30)
+        return len(index)
+
+    def test_the_real_head_object_check_admits_exactly_the_cap(self):
+        # Review MINOR (P15-T45): the head-object size check in verify_spark_execution's reader,
+        # not a test reader, decides. At exactly the cap it reads on and stops at the next object.
+        length = len((json.dumps({"path": "replay/vector-jobs/part-000000", "sha256": "0" * 64})
+                      + "\n").encode())
+        with self.assertRaisesRegex(ops.OperationError, "does not index _run-manifest.json"):
+            self.readback(length)
+
+    def test_the_real_head_object_check_refuses_one_byte_over_the_cap(self):
+        length = len((json.dumps({"path": "replay/vector-jobs/part-000000", "sha256": "0" * 64})
+                      + "\n").encode())
+        with self.assertRaisesRegex(ops.OperationError,
+                                    "oversized or incomplete Spark object _publication-index.ndjson"):
+            self.readback(length - 1)
+        # A head-object size one byte over the real 64 MiB cap is refused before any download.
+        with self.assertRaisesRegex(ops.OperationError,
+                                    "oversized or incomplete Spark object _publication-index.ndjson"):
+            self.readback(ops.SPARK_INDEX_MAX_BYTES, stated=ops.SPARK_INDEX_MAX_BYTES + 1)
+
+    def test_an_index_over_the_byte_bound_is_refused(self):
+        with patch.object(ops, "SPARK_INDEX_MAX_BYTES", 200):
+            read, _ = self.publication(3)
+            with self.assertRaisesRegex(ops.OperationError, "oversized or incomplete Spark object"):
+                ops.verify_spark_publication(read, "s3://fixture-graph/p/", SPARK_BINDING)
+
+
 if __name__ == "__main__":
     unittest.main()

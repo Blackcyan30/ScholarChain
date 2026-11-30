@@ -271,7 +271,10 @@ private object S3NeptuneArtifactVerifier:
   private val CsvIndex = "replay/neptune-files.ndjson"
   private val TypedFolder = "replay/graph/"
   private val MaxCsvFiles = 2048
-  private val MaxIndexRows = 50000
+  // The integrated publication index (p15-spark-100k-2) has 220,290 rows in 34,365,456 bytes.
+  // The index is read whole (one bounded array, one decoded string, one digest map of about
+  // 300 heap bytes a row), so a 64 MiB read and 400,000 rows retain well under 200 MB.
+  private[neptune] val MaxIndexRows = 400000
 
   // Bounds derived from the signed Phase 15 integrated manifest
   // (experiments/phase15-course/integrated.json, dataset_requirements.maximum_dblp_works), the
@@ -286,12 +289,13 @@ private object S3NeptuneArtifactVerifier:
   // One typed part or CSV is decoded whole; Spark's 16 integrated partitions put about 135 MB in
   // each typed part at the allowance, and a JVM array holds at most 2 GiB.
   private[neptune] val MaxObjectBytes = 512L * 1024 * 1024
-  private[neptune] val MaxMetadataBytes = 8L * 1024 * 1024
+  private[neptune] val MaxMetadataBytes = 64L * 1024 * 1024
   // Measured on the integrated shape (IntegratedGraphShape, 36,001 and 144,001 typed rows): the
   // decoded graph and CSV verification maps retain about 1,110 heap bytes a typed row. The
   // allowance adds the transient decode of one typed part; the baseline covers the JVM and SDKs.
   private[neptune] val HeapBytesPerTypedRow = 1280L
-  private[neptune] val HeapBaselineBytes = 64L * 1024 * 1024
+  // 512 MiB: the JVM, the SDKs and the transient 64 MiB index (bytes, string, rows, map).
+  private[neptune] val HeapBaselineBytes = 512L * 1024 * 1024
 
   private case class ObjectIdentity(size: Long, etag: String)
 
@@ -319,7 +323,7 @@ private object S3NeptuneArtifactVerifier:
   private def indexedLines(bytes: Array[Byte]): Iterator[collection.Map[String, ujson.Value]] =
     utf8(bytes).linesIterator.map(line => ujson.read(line).obj)
 
-  private def uniqueDigests(entries: Iterator[(String, String)]): Map[String, String] =
+  private[neptune] def uniqueDigests(entries: Iterator[(String, String)]): Map[String, String] =
     val checked = mutable.Map.empty[String, String]
     entries.foreach { (path, hash) =>
       require(

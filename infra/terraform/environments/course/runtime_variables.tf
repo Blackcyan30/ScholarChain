@@ -79,6 +79,18 @@ variable "runtime_worker_embedding_rpm" {
   }
 }
 
+variable "runtime_graph_replay_scope" {
+  description = "Replay scope of the query service's startup graph export replay (P15-T49; rag P15-T47-R1): full replays the whole export (paths need it), metrics-only replays the runtime metrics alone as a fallback. Reaches only the query task, as SCHOLARCHAIN_GRAPH_REPLAY_SCOPE (the service treats an absent value as full)."
+  type        = string
+  default     = "full"
+  nullable    = false
+
+  validation {
+    condition     = contains(["full", "metrics-only"], var.runtime_graph_replay_scope)
+    error_message = "Set the query graph replay scope to full or metrics-only."
+  }
+}
+
 variable "runtime_worker_embedding_regions" {
   description = "Optional ordered list of Regions the ingestion worker embeds in with Titan V2 (P15-T32, human-approved multi-Region embedding; all data stays in var.region). It reaches the worker as SCHOLARCHAIN_EMBEDDING_REGIONS (comma-separated, storage P15-T31 contract) and must start with var.region, the primary. runtime_worker_embedding_rpm (SCHOLARCHAIN_EMBEDDING_RPM) is the per-task rate in every listed Region. Each Region has its own 60 rpm Titan V2 quota that cannot be raised, and the worker's max_capacity times that rate must stay at most 55 in each Region. The list alone drives the worker's InvokeModel ARNs, so adding a Region the organization SCP allows is a tfvars change. Unset, the worker embeds only in var.region."
   type        = list(string)
