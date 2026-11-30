@@ -1438,3 +1438,315 @@ final class SparkExportSuite extends FunSuite:
     assertEquals(path.coauthorEdgeIds, Vector(edge(a, b), edge(b, d)))
     assert(intercept[IllegalArgumentException](search(3)).getMessage.contains("path visited limit"))
   }
+
+  /** Researchers, communities, paths, two topics and six abstracts in one J09 fixture. */
+  private def vectorFixture(name: String): Path =
+    val works = Vector(
+      work("conf/test/Cap0", 2011, "A", "B"),
+      work("conf/test/Cap1", 2011, "B", "C"),
+      work("conf/test/Cap2", 2012, "C", "D", "E"),
+      work("conf/test/Cap3", 2010, "F", "G"),
+      work("conf/test/Cap4", 2011, "H"),
+      work("conf/test/Cap5", 2012, "A", "D")
+    )
+    val input = fixture(name, works)
+    val topics = Vector("T10001" -> "Graph mining", "T10002" -> "Storage systems")
+    write(
+      input.resolve("topics"),
+      topics.map { (key, label) =>
+        val p = works.head.provenance.copy(sourceRecordIds = Vector(key))
+        Topic(s"topic:openalex:$key", label, Normalization.label(label), None, p)
+      }
+    )
+    write(
+      input.resolve("metadata"),
+      works.zipWithIndex.map { (w, i) =>
+        SourceWorkMetadata(
+          w.workId,
+          w.source,
+          w.sourceRecordId,
+          Vector.empty,
+          Vector(s"topic:openalex:${topics(i / 3)._1}"),
+          Some(s"Abstract number $i about collaboration."),
+          w.provenance
+        )
+      }
+    )
+    input
+
+  private def vectorSpec(input: Path, output: String, partitions: Int): SparkExportMain.Spec =
+    SparkExportMain.Spec(
+      input.toString,
+      root.resolve(output).toString,
+      "fixture",
+      window,
+      partitions,
+      "test"
+    )
+
+  /** One digest over every byte-stable exported file and the non-Parquet load manifests. Spark SQL
+    * names each Parquet part with a fresh UUID, so Parquet never repeats bytes.
+    */
+  private def stableDigest(output: Path): String =
+    val files = Using.resource(Files.walk(output)) { paths =>
+      paths.iterator.asScala.filter(p => Files.isRegularFile(p)).toVector
+    }
+    val stable = files
+      .map(output.relativize(_).toString)
+      .filterNot(p => p.startsWith("parquet/") || p == "_load-manifests.ndjson")
+      .filterNot(_.split('/').last.startsWith("."))
+      .sorted
+      .map(p => s"$p ${sha(output.resolve(p))}")
+    val manifests = Files
+      .readAllLines(output.resolve("_load-manifests.ndjson"), UTF_8)
+      .asScala
+      .toVector
+      .filterNot(_.contains("/parquet/"))
+    IdHash.textHash((stable ++ manifests).mkString("", "\n", "\n"))
+
+  test("an export without a vector cap keeps the exact pre-cap bytes") {
+    val input = vectorFixture("vector-uncapped-golden")
+    val result = SparkExportMain.run(spark, vectorSpec(input, "vector-uncapped-golden-out", 2))
+    // Captured from the export at 849783f, before the vector cap existed.
+    assertEquals(
+      stableDigest(Path.of(result.outputPath)),
+      "sha256:b1fb9349e64be564b41cb4159730cbd2d1633603f8e4d37335387647ddc191e5"
+    )
+    assert(!result.runManifest.parameters.keySet.exists(_.toLowerCase.contains("vector")))
+    assert(!result.counters.keySet.exists(_.startsWith("vector-")))
+    val vectorLines = result.manifests.filter(_.destination == "S3_VECTORS").map(_.recordCount)
+    assertEquals(vectorLines.sum, result.counters("semantic-documents"))
+    assertEquals(result.counters("semantic-documents"), 33L)
+  }
+
+  /** Text hashes in vector selection order: round by type position, then type priority. */
+  private def priorityOrder(documents: Seq[(DocumentType, String, String)]): Vector[String] =
+    documents.toVector
+      .groupBy(_._1)
+      .toVector
+      .flatMap { (kind, rows) =>
+        rows.sortBy(row => (row._2, row._3)).zipWithIndex.map { (row, position) =>
+          (position, VectorSelection.Priority.indexOf(kind), row._2)
+        }
+      }
+      .sorted
+      .map(_._3)
+
+  private def selectionKey(document: SemanticDocument): (DocumentType, String, String) =
+    (document.documentType, document.textHash, document.documentId)
+
+  test("the vector selection keeps the exact type-priority prefix at every cut") {
+    def hex(i: Int): String = f"$i%032x"
+    val text = Vector(
+      Vector.tabulate(5)(i => DocumentType.ResearcherProfile -> s"researcher:sc1:${hex(i)}"),
+      Vector.tabulate(4)(i => DocumentType.CollaborationPath -> s"evidence:${hex(100 + i)}"),
+      Vector.tabulate(3)(i => DocumentType.CommunitySummary -> s"researcher:sc1:${hex(200 + i)}"),
+      Vector.tabulate(2)(i => DocumentType.TopicInstitutionSummary -> s"topic:openalex:T1000$i"),
+      Vector.tabulate(4)(i =>
+        DocumentType.PaperAbstract -> StableIds.workId(source, s"conf/test/S$i").toOption.get
+      )
+    ).flatten.zipWithIndex.map { case ((kind, entity), i) =>
+      InitialEvidence
+        .semantic(
+          kind,
+          entity,
+          s"Fixture $i.",
+          Vector(entity),
+          window,
+          inputRun,
+          "s3://fixture/out"
+        )
+    }
+    // Shuffle the input so its order cannot leak into the selection.
+    val rows = scala.util.Random(7).shuffle(text)
+    val input = rows.map(_.document)
+    val expected = priorityOrder(input.map(selectionKey))
+    assertEquals(expected.size, 18)
+    for
+      partitions <- Vector(1, 2, 5)
+      cap <- Vector(1, 4, 5, 6, 9, 13, 17, 18, 19)
+    do
+      val rdd = spark.sparkContext.parallelize(rows, partitions)
+      val selection = VectorSelection.select(rdd, cap, partitions)
+      val keptRows = selection.documents.collect().toVector
+      // A document keeps its own text: the selection moves whole rows only.
+      assertEquals(keptRows.toSet.subsetOf(rows.toSet), true)
+      val kept = keptRows.map(_.document)
+      val clue = s"partitions=$partitions cap=$cap"
+      assertEquals(priorityOrder(kept.map(selectionKey)), expected.take(cap))
+      assertEquals(kept.toSet, input.filter(d => expected.take(cap).contains(d.textHash)).toSet)
+      assertEquals(selection.total, 18L, clue)
+      assertEquals(selection.kept, cap.min(18).toLong, clue)
+      assertEquals(
+        selection.keptByType,
+        VectorSelection.Priority.map(kind => kept.count(_.documentType == kind).toLong),
+        clue
+      )
+      assertEquals(selection.totalByType, Vector(5L, 4L, 3L, 2L, 4L), clue)
+      assertEquals(selection.keptByType, VectorSelection.shares(selection.totalByType, cap), clue)
+    val error = intercept[IllegalArgumentException] {
+      VectorSelection.select(spark.sparkContext.parallelize(rows, 1), 0, 1)
+    }
+    assert(error.getMessage.contains("vector document cap must be at least 1"))
+  }
+
+  test("the vector shares deal whole rounds across types, priority types first") {
+    val totals = Vector(10L, 1L, 5L, 0L, 2L)
+    assertEquals(VectorSelection.shares(totals, 1L), Vector(1L, 0L, 0L, 0L, 0L))
+    assertEquals(VectorSelection.shares(totals, 4L), Vector(1L, 1L, 1L, 0L, 1L))
+    assertEquals(VectorSelection.shares(totals, 5L), Vector(2L, 1L, 1L, 0L, 1L))
+    assertEquals(VectorSelection.shares(totals, 8L), Vector(3L, 1L, 2L, 0L, 2L))
+    assertEquals(VectorSelection.shares(totals, 9L), Vector(3L, 1L, 3L, 0L, 2L))
+    assertEquals(VectorSelection.shares(totals, 18L), totals)
+    assertEquals(VectorSelection.shares(totals, 100L), totals)
+    // An illustrative large mix: the small topic type stays whole and the cap is exact.
+    val integrated = Vector(150000L, 90000L, 70000L, 300L, 4000L)
+    val kept = VectorSelection.shares(integrated, 11000L)
+    assertEquals(kept.sum, 11000L)
+    assertEquals(kept, Vector(2675L, 2675L, 2675L, 300L, 2675L))
+  }
+
+  /** The exported S3_VECTORS documents of a local export, each from one whole NDJSON line. */
+  private def vectorDocuments(result: SparkExportMain.Result): Vector[SemanticDocument] =
+    val output = Path.of(result.outputPath)
+    result.manifests.filter(_.destination == "S3_VECTORS").flatMap { manifest =>
+      val file = output.resolve(manifest.artifactUri.stripPrefix(result.baseUri + "/"))
+      val bytes = Files.readString(file, UTF_8)
+      assert(bytes.endsWith("\n"), file.toString)
+      val rows = bytes.split("\n", -1).toVector.init.map(read[SemanticDocument])
+      assertEquals(rows.size.toLong, manifest.recordCount)
+      rows
+    }
+
+  /** Names under texts/ of a local export, without checksum or lineage companions. */
+  private def textNames(output: Path): Set[String] =
+    Using.resource(Files.list(output.resolve("texts"))) { files =>
+      files.iterator.asScala
+        .map(_.getFileName.toString)
+        .filter(name => name.endsWith(".txt") && !name.startsWith("."))
+        .map(name => s"texts/$name")
+        .toSet
+    }
+
+  test("a vector cap exports whole lines and the same documents at any partition count") {
+    val input = vectorFixture("vector-capped")
+    val uncapped = vectorDocuments(
+      SparkExportMain.run(spark, vectorSpec(input, "vector-capped-reference", 2))
+    )
+    assertEquals(uncapped.size, 33)
+    def capped(partitions: Int): (SparkExportMain.Result, Vector[String]) =
+      val spec = vectorSpec(input, s"vector-capped-$partitions", partitions)
+        .copy(maxVectorDocuments = Some(15))
+      val result = SparkExportMain.run(spark, spec)
+      val output = Path.of(result.outputPath)
+      val documents = vectorDocuments(result)
+      documents.foreach { doc =>
+        assertEquals(
+          sha(output.resolve(doc.textS3Uri.stripPrefix(result.baseUri + "/"))),
+          doc.textHash
+        )
+      }
+      // texts/ holds exactly the kept documents' texts, so no URI dangles and none is extra.
+      assertEquals(
+        textNames(output),
+        documents.map(_.textS3Uri.stripPrefix(result.baseUri + "/")).toSet
+      )
+      val catalog = spark.read
+        .parquet(output.resolve("parquet/semantic-documents").toString)
+        .collect()
+        .toVector
+        .map { row =>
+          (
+            WireEnum.fromWire(DocumentType.values, row.getAs[String]("documentType")).get,
+            row.getAs[String]("textHash"),
+            row.getAs[String]("documentId")
+          )
+        }
+      // The Parquet catalog holds the kept documents only; the counters keep the total.
+      assertEquals(catalog.toSet, documents.map(selectionKey).toSet)
+      assertEquals(
+        priorityOrder(documents.map(selectionKey)),
+        priorityOrder(uncapped.map(selectionKey)).take(15)
+      )
+      // Path document IDs embed the run, so runs compare by run-independent text hash.
+      (result, documents.map(_.textHash).sorted)
+
+    val (one, oneIds) = capped(1)
+    val (three, threeIds) = capped(3)
+    assertEquals(oneIds.size, 15)
+    assertEquals(threeIds, oneIds)
+    for result <- Vector(one, three) do
+      val parameters = result.runManifest.parameters
+      assertEquals(parameters("maxVectorDocuments"), "15")
+      assertEquals(parameters("vectorSelectionPolicy"), VectorSelection.Policy)
+      assertEquals(
+        parameters("vectorSelectionPriority"),
+        "RESEARCHER_PROFILE,COLLABORATION_PATH,COMMUNITY_SUMMARY,TOPIC_INSTITUTION_SUMMARY," +
+          "PAPER_ABSTRACT"
+      )
+      assertEquals(result.counters("vector-documents-total"), 33L)
+      assertEquals(result.counters("vector-documents-kept"), 15L)
+      // 12 profiles, 6 paths, 7 communities, 2 topics, 6 abstracts: three full rounds
+      // and the fourth round's first document.
+      assertEquals(result.counters("vector-documents-kept-researcher-profile"), 4L)
+      assertEquals(result.counters("vector-documents-kept-collaboration-path"), 3L)
+      assertEquals(result.counters("vector-documents-kept-community-summary"), 3L)
+      assertEquals(result.counters("vector-documents-kept-topic-institution-summary"), 2L)
+      assertEquals(result.counters("vector-documents-kept-paper-abstract"), 3L)
+      assertEquals(result.counters("semantic-documents"), 15L)
+      val written = ujson.read(Files.readString(Path.of(result.outputPath, "_counters.json")))
+      assertEquals(written("vector-documents-kept").num, 15.0)
+  }
+
+  // Native S3 publication requires one staged text per vector line, so this needs the Spark
+  // export itself, which runs only in this suite's session.
+  test("native publication accepts a capped export and verifies its text inventory") {
+    val input = vectorFixture("vector-native-capped")
+    val spec = vectorSpec(input, "vector-native-capped-stage", 2)
+      .copy(maxVectorDocuments = Some(15))
+    val result = SparkExportMain.run(spark, spec)
+    val stage = Path.of(result.outputPath)
+    val kept = vectorDocuments(result)
+    assertEquals(kept.size, 15)
+    assertEquals(result.counters("vector-documents-total"), 33L)
+    val published = root.resolve("vector-native-capped-published")
+    val metadata = Set("_run-manifest.json", "_load-manifests.ndjson", "_counters.json")
+    Using.resource(new CloudExportPublicationSuite.MetadataFileSystem) { local =>
+      local.initialize(URI.create("file:///"), new Configuration())
+      val target = new HadoopPath(published.toUri)
+      CloudExportPublication.publish(
+        local,
+        new HadoopPath(stage.toUri),
+        local,
+        target,
+        metadata,
+        result.baseUri
+      )
+      CloudExportPublication.verify(local, target, metadata, result.baseUri)
+      kept.foreach { doc =>
+        val name = doc.textS3Uri.stripPrefix(result.baseUri + "/")
+        assertEquals(local.attributes(new HadoopPath(target, name))("sha256"), doc.textHash)
+      }
+    }
+    assertEquals(
+      textNames(published),
+      kept.map(_.textS3Uri.stripPrefix(result.baseUri + "/")).toSet
+    )
+  }
+
+  test("the CLI reads the optional vector cap and rejects a malformed one") {
+    assertEquals(SparkExportMain.parse(cliArgs())._1.maxVectorDocuments, None)
+    assertEquals(
+      SparkExportMain.parse(cliArgs("--max-vector-documents", "11000"))._1.maxVectorDocuments,
+      Some(11000)
+    )
+    Vector(
+      Seq("--max-vector-documents", "11k") -> "--max-vector-documents must be a whole number",
+      Seq("--max-vector-documents", "99999999999") -> "--max-vector-documents must be a whole",
+      Seq("--max-vector-documents", "0") -> "vector document cap must be at least 1",
+      Seq("--max-vector-documents", "-5") -> "vector document cap must be at least 1"
+    ).foreach { (extra, expected) =>
+      val error = intercept[IllegalArgumentException](SparkExportMain.parse(cliArgs(extra*)))
+      assert(error.getMessage.contains(expected), s"$extra: ${error.getMessage}")
+    }
+  }
