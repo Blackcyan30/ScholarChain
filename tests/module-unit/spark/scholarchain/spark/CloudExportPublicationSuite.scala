@@ -5,7 +5,7 @@ import java.net.URI
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
 import java.util.Base64
-import scala.collection.mutable
+import scala.collection.concurrent.TrieMap
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
@@ -24,7 +24,7 @@ import scholarchain.core.wire.Wire
 
 object CloudExportPublicationSuite:
   private[spark] class MetadataFileSystem extends RawLocalFileSystem:
-    val attributes = mutable.Map.empty[Path, Map[String, String]]
+    val attributes = TrieMap.empty[Path, Map[String, String]]
     val header = "fs.s3a.create.header"
     val exclusive = "fs.option.create.conditional.overwrite"
 

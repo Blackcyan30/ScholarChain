@@ -4,6 +4,8 @@ import java.io.{BufferedReader, BufferedWriter, InputStreamReader, OutputStream,
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.{DigestInputStream, MessageDigest}
 import java.util.{Arrays, Base64, HexFormat}
+import java.util.concurrent.{Callable, ExecutionException, ExecutorService, Executors, TimeUnit}
+import scala.collection.mutable.ArrayBuffer
 import scala.util.Using
 
 import org.apache.hadoop.fs.{FSDataOutputStream, FileSystem, Path}
@@ -36,7 +38,43 @@ private[spark] object CloudExportPublication:
   def readText(fs: FileSystem, path: Path): String =
     Using.resource(fs.open(path))(stream => String(stream.readAllBytes(), UTF_8))
 
-  /** Copy and read back each payload without collecting data or a file inventory in memory. */
+  /** Concurrent copies in flight; each copy is a few S3 round trips, so the latency overlaps. */
+  private[spark] val CopyThreads = 64
+  private val CopyBatch = 512
+  private val CopyBatchBytes = 32L * 1024 * 1024
+
+  /** Runs queued copies in parallel batches and records their index rows in queue order. */
+  private final class OrderedCopies(pool: ExecutorService, record: (String, String) => Unit):
+    private val queued = ArrayBuffer.empty[Callable[Vector[(String, String)]]]
+    private var weight = 0L
+
+    def add(bytes: Long)(work: => Vector[(String, String)]): Unit =
+      queued += new Callable[Vector[(String, String)]]:
+        override def call(): Vector[(String, String)] = work
+      weight += bytes
+      if queued.size >= CopyBatch || weight >= CopyBatchBytes then flush()
+
+    def flush(): Unit =
+      val futures = queued.toVector.map(task => pool.submit(task))
+      queued.clear()
+      weight = 0L
+      try
+        futures.foreach { future =>
+          val rows =
+            try future.get()
+            catch case failure: ExecutionException => throw failure.getCause
+          rows.foreach(record.tupled)
+        }
+      catch
+        case failure: Throwable =>
+          futures.foreach(_.cancel(true))
+          throw failure
+
+  /** Copy and read back each payload without collecting data or a file inventory in memory.
+    *
+    * Copies run `CopyThreads` at a time. Index rows keep the order a sequential copy would give:
+    * embedding companion and primary first, then listed files, then the required metadata.
+    */
   def publish(
       stagingFs: FileSystem,
       stage: Path,
@@ -54,51 +92,82 @@ private[spark] object CloudExportPublication:
     val stagePrefix = stagingFs.makeQualified(stage).toUri.getPath.stripSuffix("/") + "/"
     val inputIndex = new Path(stage, Index)
     val files = stagingFs.listFiles(stage, true)
-    Using.resource(
-      new BufferedWriter(new OutputStreamWriter(stagingFs.create(inputIndex, false), UTF_8))
-    ) { index =>
-      def indexEntry(name: String, hash: String): Unit =
-        index.write(ujson.write(ujson.Obj("path" -> name, "sha256" -> hash)))
-        index.newLine()
-      def copyFile(name: String, metadata: Map[String, String] = Map.empty): Unit =
-        val hash = copyVerified(
-          stagingFs,
-          child(stage, name),
-          outputFs,
-          child(output, name),
-          native,
-          metadata
+    val pool = Executors.newFixedThreadPool(
+      CopyThreads,
+      (task: Runnable) =>
+        val thread = new Thread(task, "export-publisher")
+        thread.setDaemon(true)
+        thread
+    )
+    try
+      Using.resource(
+        new BufferedWriter(new OutputStreamWriter(stagingFs.create(inputIndex, false), UTF_8))
+      ) { index =>
+        val copies = new OrderedCopies(
+          pool,
+          (name, hash) =>
+            index.write(ujson.write(ujson.Obj("path" -> name, "sha256" -> hash)))
+            index.newLine()
         )
-        indexEntry(name, hash)
-      // Index companion and primary consecutively in wire-record order for streaming verification.
-      val embeddingCount =
-        if native then
-          foreachEmbedding(stagingFs, stage, baseUri) { (name, hash, lineage) =>
-            lineage match
-              case Lineage.Companion(bytes, digest) =>
-                val companion = name + SourcesSuffix
-                val path = child(output, companion)
-                Using.resource(create(outputFs, path, true, Map("sha256" -> digest)))(
-                  _.write(bytes)
-                )
-                verifyCompanion(outputFs, path, bytes, digest)
-                indexEntry(companion, digest.stripPrefix("sha256:"))
-              case Lineage.Inline(_) => ()
-            copyFile(name, lineage.metadata(hash))
-          }
-        else 0L
-      var skipped = 0L
-      while files.hasNext do
-        val source = files.next().getPath
-        val fullPath = source.toUri.getPath
-        require(fullPath.startsWith(stagePrefix), s"invalid staged export path $source")
-        val name = fullPath.stripPrefix(stagePrefix)
-        require(!native || !embeddingCompanion(name), s"unexpected staged lineage file $name")
-        if native && embeddingArtifact(name) then skipped += 1
-        else if name != Index && name != Success && !required(name) then copyFile(name)
-      require(skipped == embeddingCount, "embedding artifacts do not match staged files")
-      required.toVector.sorted.foreach(name => copyFile(name))
-    }
+        def copyFile(name: String, metadata: Map[String, String] = Map.empty): Unit =
+          copies.add(0L)(
+            Vector(
+              name -> copyVerified(
+                stagingFs,
+                child(stage, name),
+                outputFs,
+                child(output, name),
+                native,
+                metadata
+              )
+            )
+          )
+        // Index companion and primary consecutively in wire-record order for streaming verification.
+        val embeddingCount =
+          if native then
+            foreachEmbedding(stagingFs, stage, baseUri) { (name, hash, lineage) =>
+              lineage match
+                case Lineage.Companion(bytes, digest) =>
+                  val companion = name + SourcesSuffix
+                  val path = child(output, companion)
+                  copies.add(bytes.length.toLong)(
+                    Vector(
+                      companion -> {
+                        Using.resource(create(outputFs, path, true, Map("sha256" -> digest)))(
+                          _.write(bytes)
+                        )
+                        verifyCompanion(outputFs, path, bytes, digest)
+                        digest.stripPrefix("sha256:")
+                      },
+                      name -> copyVerified(
+                        stagingFs,
+                        child(stage, name),
+                        outputFs,
+                        child(output, name),
+                        native,
+                        lineage.metadata(hash)
+                      )
+                    )
+                  )
+                case Lineage.Inline(_) => copyFile(name, lineage.metadata(hash))
+            }
+          else 0L
+        var skipped = 0L
+        while files.hasNext do
+          val source = files.next().getPath
+          val fullPath = source.toUri.getPath
+          require(fullPath.startsWith(stagePrefix), s"invalid staged export path $source")
+          val name = fullPath.stripPrefix(stagePrefix)
+          require(!native || !embeddingCompanion(name), s"unexpected staged lineage file $name")
+          if native && embeddingArtifact(name) then skipped += 1
+          else if name != Index && name != Success && !required(name) then copyFile(name)
+        require(skipped == embeddingCount, "embedding artifacts do not match staged files")
+        required.toVector.sorted.foreach(name => copyFile(name))
+        copies.flush()
+      }
+    finally
+      pool.shutdownNow()
+      pool.awaitTermination(60, TimeUnit.SECONDS)
     val publishedHash =
       copyVerified(stagingFs, inputIndex, outputFs, new Path(output, Index), native, Map.empty)
     Using.resource(create(outputFs, new Path(output, Success), native, Map.empty))(

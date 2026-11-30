@@ -3,7 +3,8 @@ package scholarchain.spark
 import java.io.{BufferedInputStream, InputStream}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
-import java.util.HexFormat
+import java.util.{ArrayDeque, Arrays, HexFormat}
+import java.util.concurrent.{Callable, ExecutionException, Executors, Future}
 
 import org.apache.hadoop.fs.{FSDataOutputStream, FileSystem, Path}
 import org.apache.hadoop.io.{NullWritable, Text}
@@ -20,19 +21,67 @@ import scholarchain.core.ids.ExportHashFields
 import scholarchain.core.model.*
 import scholarchain.core.wire.{StrictJson, Wire}
 
-/** The Hadoop committer publishes each executor's immutable, exact UTF-8 document bytes. */
+/** The Hadoop committer publishes each executor's immutable, exact UTF-8 document bytes.
+  *
+  * One HDFS file is created per record and each create-write-close costs a round trip to the name
+  * node and data node, so a task writes its files from `scholarchain.export.text-writers` threads
+  * (default `ExportTextOutputFormat.DefaultWriters`). Output files and bytes do not depend on that
+  * setting.
+  */
 final class ExportTextOutputFormat extends FileOutputFormat[Text, Text]:
   override def getRecordWriter(context: TaskAttemptContext): RecordWriter[Text, Text] =
     val directory = getDefaultWorkFile(context, "").getParent
     val fs = directory.getFileSystem(context.getConfiguration)
-    new RecordWriter[Text, Text]:
-      override def write(name: Text, text: Text): Unit =
-        require(name.toString.matches("[a-z]+-[0-9a-f]{32}"), "invalid text output name")
-        val stream = fs.create(new Path(directory, s"$name.txt"), false)
-        try stream.write(text.getBytes, 0, text.getLength)
-        finally stream.close()
+    val writers = context.getConfiguration
+      .getInt(ExportTextOutputFormat.WritersKey, ExportTextOutputFormat.DefaultWriters)
+    new ConcurrentTextWriter(fs, directory, writers)
 
-      override def close(context: TaskAttemptContext): Unit = ()
+object ExportTextOutputFormat:
+  val WritersKey = "scholarchain.export.text-writers"
+  val DefaultWriters = 32
+
+/** Writes each text file on a bounded pool; `close` waits for every file and rethrows a failure. */
+private[spark] final class ConcurrentTextWriter(fs: FileSystem, directory: Path, writers: Int)
+    extends RecordWriter[Text, Text]:
+  require(writers >= 1, "text writer threads must be at least 1")
+  private val pool = Executors.newFixedThreadPool(
+    writers,
+    (task: Runnable) =>
+      val thread = new Thread(task, "export-text-writer")
+      thread.setDaemon(true)
+      thread
+  )
+  private val pending = new ArrayDeque[Future[Unit]]()
+  // Bounds the buffered document bytes to a small multiple of the pool size.
+  private val window = writers * 4
+
+  private def await(file: Future[Unit]): Unit =
+    try file.get()
+    catch
+      case failure: ExecutionException =>
+        pool.shutdownNow()
+        pending.clear()
+        throw failure.getCause
+      case failure: Throwable =>
+        pool.shutdownNow()
+        pending.clear()
+        throw failure
+
+  override def write(name: Text, text: Text): Unit =
+    require(name.toString.matches("[a-z]+-[0-9a-f]{32}"), "invalid text output name")
+    val file = new Path(directory, s"$name.txt")
+    // Hadoop reuses the Text instance, so the asynchronous write needs its own bytes.
+    val bytes = Arrays.copyOfRange(text.getBytes, 0, text.getLength)
+    pending.add(pool.submit(new Callable[Unit]:
+      override def call(): Unit =
+        val stream = fs.create(file, false)
+        try stream.write(bytes, 0, bytes.length)
+        finally stream.close()))
+    while pending.size >= window do await(pending.poll())
+
+  override def close(context: TaskAttemptContext): Unit =
+    try while !pending.isEmpty do await(pending.poll())
+    finally pool.shutdownNow()
 
 /** Commit the numbered NDJSON chunks with their parent Hadoop task attempt. */
 final class BoundedVectorShardOutputFormat extends FileOutputFormat[NullWritable, Text]:
