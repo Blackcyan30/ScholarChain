@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import signal
 import socket
 import ssl
 import stat
@@ -55,6 +56,12 @@ DEFAULT_TOKEN_ENV = "SCHOLARCHAIN_SMOKE_BEARER_TOKEN"
 # Runner mode: the values the D and E manifests sign (until plan.json carries them).
 DEFAULT_RETRIEVAL = {"graphLimit": 8, "vectorLimit": 5, "maxPathDepth": 2}
 DEFAULT_PAUSE_SECONDS = 30
+# Runner mode ends this long before deadlineUtc so the files are sealed before any SIGTERM.
+SEAL_MARGIN_SECONDS = 10
+# A reply nested deeper than this is not a query answer; it is recorded as invalid.
+MAX_JSON_DEPTH = 64
+# Set by SIGTERM (the runner's deadline): no new request starts; the files are sealed.
+STOP = threading.Event()
 
 
 def require(condition, reason):
@@ -282,12 +289,18 @@ def runner_plan(document, now=None):
     require(deadline.tzinfo is not None, "plan.json deadlineUtc needs a time zone")
     seconds = (deadline - (now or datetime.now(timezone.utc))).total_seconds()
     require(seconds > 0, "plan.json deadline has passed")
+    seconds -= SEAL_MARGIN_SECONDS
+    require(seconds > 0, "plan.json deadline leaves no time to seal the raw files")
     request_ms = integer(workload.get("requestTimeoutMs"), "requestTimeoutMs", 100,
                          HARD["request_ms"])
+    derivation = workload.get("derivationSha256")
+    require(isinstance(derivation, str) and re.fullmatch(r"[0-9a-f]{64}", derivation),
+            "plan workload needs derivationSha256, the derive.py digest the manifest signs")
     bound = document.get("maxRequests")
     run_id = document.get("runId")
     common = {"request_ms": request_ms, "manifest_experiment_id": document.get("experimentId"),
-              "manifest_state": "RUNNER_PLAN", "derivation_sha256": None, "run_id": run_id}
+              "manifest_state": "RUNNER_PLAN", "derivation_sha256": derivation,
+              "run_id": run_id}
     if mode == "query-load":
         require(workload.get("retrievalMode") == "fused", "D runs fused retrieval only")
         cohort = signed_document(workload, "questionsDocument", "questionsSha256",
@@ -346,8 +359,9 @@ class Target:
         if not rehearsal:
             # The ALB certificate is self-signed: a live run must be given its CA bundle path.
             require(cafile is not None and str(cafile) != "",
-                    "a live run needs --cacert (the CA bundle path the operator gives); the "
-                    "system trust store applies only to rehearsal")
+                    "a live run needs the CA bundle path the operator gives (--cacert, or "
+                    "CURL_CA_BUNDLE in runner mode); the system trust store applies only to "
+                    "rehearsal")
             path = Path(cafile).expanduser()
             require(path.is_file() and os.access(path, os.R_OK),
                     "the --cacert path is missing or unreadable; no request was sent")
@@ -434,8 +448,22 @@ class RawWriter:
         self.lines = dict.fromkeys(names, 0)
         self.sealed = False
 
+    @staticmethod
+    def encode(record):
+        """One JSON line; a row whose response cannot be encoded keeps every other field."""
+        try:
+            return json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+        except (ValueError, RecursionError, TypeError) as error:
+            kept = {key: value for key, value in record.items() if key != "response"}
+            kept.update(response=None, row_serialization_error=type(error).__name__)
+            try:
+                return json.dumps(kept, sort_keys=True, separators=(",", ":"), default=str) + "\n"
+            except (ValueError, RecursionError, TypeError):
+                return json.dumps({"row_serialization_error": type(error).__name__,
+                                   "seq": record.get("seq")}, sort_keys=True) + "\n"
+
     def append(self, name, record):
-        line = json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
+        line = self.encode(record)
         with self.lock:
             if self.sealed:
                 raise RuntimeError("raw files are sealed; a late row would be lost")
@@ -529,6 +557,20 @@ def read_body(connection, response, deadline_ns, watchdog):
     return b"".join(chunks)
 
 
+def json_depth(document):
+    """Nesting depth without recursion, stopping once it passes MAX_JSON_DEPTH."""
+    deepest, stack = 0, [(document, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if isinstance(value, (dict, list)):
+            deepest = max(deepest, depth)
+            if deepest > MAX_JSON_DEPTH:
+                return deepest
+            items = value.values() if isinstance(value, dict) else value
+            stack.extend((item, depth + 1) for item in items)
+    return deepest
+
+
 def parse_reply(row, status, data):
     """Classify a received reply; never raises. Returns the document or None."""
     document = None
@@ -541,6 +583,15 @@ def parse_reply(row, status, data):
         row["error_type"] = "InvalidJson" if isinstance(error, json.JSONDecodeError) \
             else type(error).__name__
         row["error_detail"] = str(error)[:200]
+        document = None
+    if row["error_type"] is None and json_depth(document) > MAX_JSON_DEPTH:
+        row["error_type"] = "TooDeep"
+        row["error_detail"] = f"reply nests deeper than {MAX_JSON_DEPTH} levels"
+        document = None
+    elif row["error_type"] is None and status in (200, 202) and not isinstance(document, dict):
+        # An answer or a pending receipt is always a JSON object; anything else is no answer.
+        row["error_type"] = "NotAnObject"
+        row["error_detail"] = f"a {status} reply body must be a JSON object"
         document = None
     if isinstance(document, dict):
         query_id = document.get("queryId")
@@ -661,7 +712,8 @@ def run_level(plan, level_index, level, target, token, run_id, writer, clock, se
         barrier.wait()
         while True:
             with lock:
-                if state["next"] >= level["posts"] or time.monotonic() >= deadline:
+                if state["next"] >= level["posts"] or time.monotonic() >= deadline \
+                        or STOP.is_set():
                     return
                 seq = state["next"]
                 state["next"] += 1
@@ -703,7 +755,8 @@ def run_level(plan, level_index, level, target, token, run_id, writer, clock, se
         "level_seconds_cap": round(seconds, 3), "started_at_utc": started_utc,
         "ended_at_utc": utc_now(), "start_offset_ms": clock.offset_ms(level_start),
         "end_offset_ms": clock.offset_ms(),
-        "stopped_reason": "wall_clock_cap" if sent < level["posts"] else "completed"})
+        "stopped_reason": "completed" if sent == level["posts"]
+        else "sigterm" if STOP.is_set() else "wall_clock_cap"})
     return sent
 
 
@@ -729,11 +782,12 @@ def run_d(plan, target, token, run_id, raw_dir, manifest_bytes, progress=None):
     try:
         for index, level in enumerate(plan["levels"]):
             if index and plan["pause"]:
-                time.sleep(plan["pause"])
+                STOP.wait(plan["pause"])
+            # A stopped run still records every level, with zero or partial sends.
             done = run_level(plan, index, level, target, token, run_id, writer, clock,
-                             level_seconds(plan, index))
+                             0 if STOP.is_set() else level_seconds(plan, index))
             short = short or done < level["posts"]
-        terminal = "completed"
+        terminal = "stopped" if STOP.is_set() else "completed"
     finally:
         document = writer.seal(dict(header(plan, target, run_id, manifest_bytes, started,
                                            terminal, clock_start),
@@ -774,17 +828,25 @@ def run_e(plan, target, token, run_id, raw_dir, manifest_bytes, progress=None):
     clock = Clock()
     clock_start = {"utc": utc_now(), "monotonic_ns": clock.origin_ns}
     deadline = time.monotonic() + plan["start_budget_seconds"]
-    started, terminal, gets, skipped = utc_now(), "interrupted", 0, 0
+    started, terminal, gets, skipped, written = utc_now(), "interrupted", 0, 0, 0
+    abort = None
+
+    def unsent(index, cell, reason):
+        writer.append("requests.jsonl", dict(
+            run_id=run_id, experiment="e-retrieval-modes", seq=index,
+            case_id=cell["case_id"], mode=cell["mode"], outcome="not_started",
+            http_status=None, latency_ms=None, error_detail=reason, response=None,
+            started_at_utc=None, ended_at_utc=None))
+
     try:
         for index, cell in enumerate(plan["cells"]):
             base = dict(run_id=run_id, experiment="e-retrieval-modes", seq=index,
                         case_id=cell["case_id"], mode=cell["mode"])
-            if time.monotonic() >= deadline:
+            if STOP.is_set() or time.monotonic() >= deadline:
                 skipped += 1
-                writer.append("requests.jsonl", dict(
-                    base, outcome="not_started", http_status=None, latency_ms=None,
-                    error_detail="wall-clock cap reached", response=None,
-                    started_at_utc=None, ended_at_utc=None))
+                unsent(index, cell, "stopped by SIGTERM" if STOP.is_set()
+                       else "wall-clock cap reached")
+                written += 1
                 continue
             key = intent_key(run_id, "e", cell["case_id"], cell["mode"])
             retrieval = dict(plan["retrieval"], mode=cell["mode"])
@@ -793,10 +855,11 @@ def run_e(plan, target, token, run_id, raw_dir, manifest_bytes, progress=None):
                                  plan["request_ms"], clock)
             row.update(base, response=stored_body(document))
             writer.append("requests.jsonl", row)
+            written += 1
             if row["outcome"] != "ok" or not isinstance(document, dict):
                 continue
             for evidence in cited_evidence(document)[:plan["gets_per_response"]]:
-                if gets >= plan["gets"] or time.monotonic() >= deadline:
+                if gets >= plan["gets"] or time.monotonic() >= deadline or STOP.is_set():
                     break
                 gets += 1
                 read, body = send(target, token, "GET", f"/v1/evidence/{evidence}", None,
@@ -804,8 +867,15 @@ def run_e(plan, target, token, run_id, raw_dir, manifest_bytes, progress=None):
                 read.update(base, query_id=row["query_id"], evidence_id=evidence,
                             response=stored_body(body))
                 writer.append("evidence.jsonl", read)
-        terminal = "completed"
+        terminal = "stopped" if STOP.is_set() else "completed"
+    except BaseException as error:
+        abort = type(error).__name__
+        raise
     finally:
+        # Every cell of the matrix keeps a row, even when the run aborts part way.
+        for index in range(written, len(plan["cells"])):
+            skipped += 1
+            unsent(index, plan["cells"][index], f"run aborted ({abort or 'unknown'})")
         document = writer.seal(dict(header(plan, target, run_id, manifest_bytes, started,
                                            terminal, clock_start),
                                     retrieval=plan["retrieval"], cells=len(plan["cells"]),
@@ -830,7 +900,9 @@ def parser():
     cli.add_argument("--run-id")
     cli.add_argument("--raw-dir", type=Path)
     cli.add_argument("--cacert", type=Path,
-                     help="optional CA bundle path; default is the system trust store")
+                     help="CA bundle path for manifest mode; required for a live run (the ALB "
+                          "certificate is self-signed); runner mode reads CURL_CA_BUNDLE; only "
+                          "a loopback rehearsal uses the system trust store")
     source = cli.add_mutually_exclusive_group()
     source.add_argument("--token-file", type=Path, help="private token file (mode 600)")
     source.add_argument("--token-secret-arn", help="Secrets Manager ARN of the smoke token")
@@ -901,6 +973,9 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         print(f"loadgen: refused before any request: {error}", file=sys.stderr)
         return 2
+    # SIGTERM (the runner's deadline) stops new requests; the run then seals and exits 3.
+    STOP.clear()
+    previous = signal.signal(signal.SIGTERM, lambda signum, frame: STOP.set())
     try:
         document = run(plan, target, token, run_id, raw_dir, manifest_bytes, progress)
     except Exception as error:  # noqa: BLE001
@@ -910,6 +985,8 @@ def main(argv=None):
         print(f"loadgen: run failed after sending requests ({type(error).__name__}: "
               f"{str(error)[:200]}); raw files sealed as interrupted", file=sys.stderr)
         return 3
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     summary = json.loads((Path(raw_dir) / "summary.json").read_text(encoding="utf-8"))
     print(json.dumps({"run_id": document["run_id"], "terminal_outcome":
                       document["terminal_outcome"], "status": summary["status"],

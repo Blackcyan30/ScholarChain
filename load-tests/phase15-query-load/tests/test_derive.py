@@ -165,6 +165,15 @@ class DeriveTest(unittest.TestCase):
                 derive.write(self.raw, self.root / "experiments/phase15-course/derived/run-x")
             self.assertFalse((self.root / "experiments").exists())
 
+    def test_live_raw_without_a_derivation_pin_is_refused(self):
+        self.seal("d-query-load", {"requests.jsonl": [], "levels.jsonl": []},
+                  rehearsal=False, origin="https://abc-1.us-east-2.elb.amazonaws.com")
+        generator = json.loads((self.raw / "generator.json").read_text(encoding="utf-8"))
+        generator["derivation_sha256"] = None
+        (self.raw / "generator.json").write_text(json.dumps(generator), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "derivation"):
+            derive.derive(self.raw)
+
     def test_derivation_pin_is_enforced(self):
         self.seal("d-query-load", {"requests.jsonl": [], "levels.jsonl": []},
                   derivation="0" * 64)

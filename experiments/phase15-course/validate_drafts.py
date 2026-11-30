@@ -41,6 +41,9 @@ PLAN_A_LIMIT = Decimal("9.65")
 COST_LIMIT_BASIS = {"integrated": str}
 # Expected serial integrated path before ingestion (cut list): EMR 1.5 h plus loader 0.4 h.
 PRE_INGESTION_SECONDS = 6840
+# Neptune and the ALB are up from the loader (0.4 h) through ingestion, with 30 min margin.
+LOADER_SECONDS = 1440
+NEPTUNE_WINDOW_MARGIN_SECONDS = 1800
 EMPTY_BINDINGS = {
     "commit_sha", "run_id", "input_manifest_sha256", "configuration_sha256",
     "started_at_utc", "ended_at_utc", "account", "deployed_revision",
@@ -54,7 +57,7 @@ EMR_PAIR = {
 }
 LIMITS = {
     "integrated": dict(EMR_PAIR, emr_seconds=14400, nat_seconds=21600,
-                       priced_neptune_alb_seconds=14400, embedding_seconds=14400,
+                       priced_neptune_alb_seconds=18000, embedding_seconds=14400,
                        spot_task_nodes=0, spot_task_node_hours=0),
     "a-baseline": dict(added_emr_seconds=0, added_cost_usd="0.00",
                        on_demand_primary_nodes=1, on_demand_core_nodes=1,
@@ -427,8 +430,11 @@ def validate_suite(drafts):
             <= drafts["integrated"]["limits"]["embedding_seconds"],
             "backlog timeout is below the Titan floor or outside the integrated window")
     integrated = drafts["integrated"]
-    require(backlog["timeout_seconds"] <= integrated["limits"]["priced_neptune_alb_seconds"],
-            "the priced Neptune and ALB window is shorter than the backlog timeout")
+    require(LOADER_SECONDS + backlog["timeout_seconds"] + NEPTUNE_WINDOW_MARGIN_SECONDS
+            <= integrated["limits"]["priced_neptune_alb_seconds"]
+            <= integrated["timeout_seconds"],
+            "the priced Neptune and ALB window must cover the loader and the backlog timeout "
+            "with 30 min margin, inside the integrated timeout")
     require(integrated["timeout_seconds"] >= PRE_INGESTION_SECONDS + backlog["timeout_seconds"]
             and integrated["limits"]["nat_seconds"] >= integrated["timeout_seconds"],
             "the integrated timeout leaves no margin over EMR, loader and ingestion")

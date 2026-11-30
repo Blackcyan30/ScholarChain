@@ -155,9 +155,13 @@ class DraftValidationTest(unittest.TestCase):
         integrated = drafts["integrated"]["limits"]
         self.assertGreaterEqual(integrated["priced_neptune_alb_seconds"],
                                 drafts["c-embedding-backlog"]["timeout_seconds"])
-        drafts["integrated"]["limits"]["priced_neptune_alb_seconds"] = 10800
-        with self.assertRaisesRegex(ValueError, "window"):
-            validator.validate_suite(drafts)
+        # The loader (0.4 h) needs Neptune too: loader plus ingestion with no margin fails.
+        for seconds in (10800, 14400, 15840):
+            with self.subTest(seconds=seconds):
+                drafts = self.drafts()
+                drafts["integrated"]["limits"]["priced_neptune_alb_seconds"] = seconds
+                with self.assertRaisesRegex(ValueError, "window"):
+                    validator.validate_suite(drafts)
         drafts = self.drafts()
         drafts["integrated"]["timeout_seconds"] = 18000
         drafts["integrated"]["limits"]["elapsed_seconds"] = 18000

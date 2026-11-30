@@ -8,7 +8,7 @@
   "estimated_cost_usd": "2.40",
   "cost_limit_usd": "4.55",
   "cost_basis": "docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md#3-three-plans",
-  "cost_limit_basis": "cut-list worst case $3.69 plus one more hour at the $0.86/h everything-up rate (offline-handoff line 392) for the 6 h timeout and the 4 h ingestion window",
+  "cost_limit_basis": "cut-list worst case $3.69 plus one more hour at the $0.86/h everything-up rate (offline-handoff line 392) for the 6 h timeout; this covers Neptune and the ALB for 5 h (loader 0.4 h, ingestion up to 4 h, 30 min margin), 2 h more than the cut list at $0.362/h worst ($0.72), and 1 h more NAT ($0.05): $4.46",
   "timeout_seconds": 21600,
   "serves": [
     {
@@ -75,7 +75,7 @@
     "elapsed_seconds": 21600,
     "emr_seconds": 14400,
     "nat_seconds": 21600,
-    "priced_neptune_alb_seconds": 14400,
+    "priced_neptune_alb_seconds": 18000,
     "embedding_seconds": 14400,
     "preferred_instance_type": "m6g.xlarge",
     "fallback_instance_type": "m5.xlarge",

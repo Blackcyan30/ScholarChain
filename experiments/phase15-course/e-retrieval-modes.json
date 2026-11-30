@@ -62,11 +62,11 @@
     "optional_opensearch_is_outside_this_bound": true,
     "load_generator": {
       "path": "load-tests/phase15-query-load/loadgen.py",
-      "sha256": "eda9a422fc2bef580ac4b7b99d2a6f4a3de9cdb25c478c0a3359f2012aec8036"
+      "sha256": "2e85316ec30500dede7b3ddd295d5c12c8670aa7b9491d4a279ac231fffe7580"
     },
     "derivation": {
       "path": "load-tests/phase15-query-load/derive.py",
-      "sha256": "3b0ed12efaf4e5a0c5737673568abd1e05ed1f2dbe44e154d7a70b042f255909"
+      "sha256": "ede0587f551e5ccedb8cd5bc3add5dcb719d0017d894a181b7b2af2df3ca4c7c"
     },
     "shared_window": {
       "id": "phase15-def-window",

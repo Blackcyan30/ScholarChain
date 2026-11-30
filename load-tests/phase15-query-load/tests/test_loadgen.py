@@ -7,6 +7,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -270,6 +271,39 @@ class QueryLoadTest(Scratch):
         self.assertTrue(all(row["error_type"] for row in requests))
         self.assertEqual(rows(self.raw / "levels.jsonl")[0]["sent_posts"], 5)
 
+    def test_deeply_nested_ok_body_is_invalid_and_keeps_its_row(self):
+        deep = b"[" * 9998 + b"]" * 9998
+        with FakeQueryServer(lambda body: (200, 0.0, deep)) as server:
+            self.run_d(server, self.d_manifest(levels=((1, 2, 30),)))
+        requests = rows(self.raw / "requests.jsonl")
+        self.assertEqual([(r["outcome"], r["error_type"]) for r in requests],
+                         [("invalid_response", "TooDeep")] * 2)
+
+    def test_non_object_200_or_202_body_is_invalid_not_ok(self):
+        bodies = [b"", b"[]", b'"x"', b"null", b"5", b"true"]
+        replies = iter(bodies)
+        with FakeQueryServer(lambda body: (200, 0.0, next(replies))) as server:
+            self.run_d(server, self.d_manifest(levels=((1, len(bodies), 30),)))
+        requests = rows(self.raw / "requests.jsonl")
+        self.assertEqual([r["outcome"] for r in requests], ["invalid_response"] * len(bodies))
+        self.assertTrue(all(r["error_type"] == "NotAnObject" for r in requests))
+
+    def test_row_that_cannot_be_serialized_is_kept_without_its_response(self):
+        writer = loadgen.RawWriter(self.raw, ["requests.jsonl"])
+        deep = []
+        for _ in range(200000):
+            deep = [deep]
+        writer.append("requests.jsonl", {"seq": 0, "outcome": "ok", "response": deep})
+        writer.seal({"run_id": "x"})
+        row = rows(self.raw / "requests.jsonl")[0]
+        self.assertEqual((row["seq"], row["response"]), (0, None))
+        self.assertEqual(row["row_serialization_error"], "RecursionError")
+
+    def test_cacert_help_requires_it_for_live_runs(self):
+        text = loadgen.parser().format_help()
+        self.assertNotIn("default is the system trust store", " ".join(text.split()))
+        self.assertIn("required for a live run", " ".join(text.split()))
+
     def test_slow_drip_is_cut_at_the_whole_request_deadline(self):
         drip = Drip(b'{"queryId": "q"}' + b" " * 40, 0.05)
         with FakeQueryServer(lambda body: (200, 0.0, drip)) as server:
@@ -460,6 +494,27 @@ class RetrievalModesTest(Scratch):
         self.assertEqual([(r["case_id"], r["mode"], r["outcome"]) for r in bad],
                          [("SCB-02", "fused", "invalid_response")])
 
+    def test_an_aborted_e_run_still_writes_rows_for_unreached_cells(self):
+        calls = []
+        real = loadgen.send
+
+        def failing(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 3:
+                raise RuntimeError("simulated generator fault")
+            return real(*args, **kwargs)
+
+        with FakeQueryServer() as server, mock.patch.object(loadgen, "send", failing):
+            with self.assertRaises(RuntimeError):
+                self.run_e(server, self.e_manifest(gets_per_response=0))
+        requests = rows(self.raw / "requests.jsonl")
+        self.assertEqual(len(requests), 9)
+        aborted = [r for r in requests if r["outcome"] == "not_started"]
+        self.assertEqual(len(aborted), 7)
+        self.assertTrue(all(r["error_detail"].startswith("run aborted") for r in aborted))
+        generator = json.loads((self.raw / "generator.json").read_text(encoding="utf-8"))
+        self.assertEqual(generator["terminal_outcome"], "interrupted")
+
     def test_e_caps_and_pins(self):
         with self.assertRaisesRegex(ValueError, "hard cap"):
             loadgen.e_plan(self.e_manifest(posts=91), self.root)
@@ -504,9 +559,9 @@ class CommandLineTest(Scratch):
 class RunnerPlanTest(Scratch):
     """The scripts/lib/course_window.py contract: --plan plan.json --out dir."""
 
-    def plan(self, server, mode, **workload_changes):
+    def plan(self, server, mode, origin=None, seconds=60, **workload_changes):
         from datetime import datetime, timedelta, timezone
-        deadline = (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat()
+        deadline = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
         if mode == "query-load":
             text = self.cohort.read_text(encoding="utf-8")
             workload = {"levels": [{"clients": 1, "requests": 2}, {"clients": 2, "requests": 2}],
@@ -520,25 +575,107 @@ class RunnerPlanTest(Scratch):
                         "modes": ["graph-only", "vector-only", "fused"], "caseCount": 3,
                         "requestTimeoutMs": 2000}
             bound = 9
+        workload["derivationSha256"] = self.derivation_pin()["sha256"]
         workload.update(workload_changes)
         workload = {key: value for key, value in workload.items() if value is not None}
         path = self.root / f"plan-{mode}.json"
         path.write_text(json.dumps({"schemaVersion": 1, "runId": "run-test-1",
                                     "experimentId": "D" if mode == "query-load" else "E",
-                                    "mode": mode, "origin": server.origin, "maxRequests": bound,
-                                    "workload": workload, "deadlineUtc": deadline}),
+                                    "mode": mode, "origin": origin or server.origin,
+                                    "maxRequests": bound, "workload": workload,
+                                    "deadlineUtc": deadline}),
                         encoding="utf-8")
         return path
 
-    def run_plan(self, server, path):
+    def run_plan(self, server, path, rehearsal=True, env_changes=None, stderr=None):
         env = {"SCHOLARCHAIN_SMOKE_BEARER_TOKEN": TOKEN, "SCHOLARCHAIN_RUN_ID": "run-test-1"}
+        env.update(env_changes or {})
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
         with mock.patch.object(loadgen, "DEFAULT_PAUSE_SECONDS", 0), \
-                mock.patch.dict(os.environ, env):
-            from contextlib import redirect_stdout
-            from io import StringIO
-            with redirect_stdout(StringIO()):
-                return loadgen.main(["--plan", str(path), "--out", str(self.raw),
-                                     "--rehearsal"])
+                mock.patch.dict(os.environ, env), redirect_stdout(StringIO()), \
+                redirect_stderr(stderr if stderr is not None else StringIO()):
+            if "CURL_CA_BUNDLE" not in (env_changes or {}):
+                os.environ.pop("CURL_CA_BUNDLE", None)
+            return loadgen.main(["--plan", str(path), "--out", str(self.raw)]
+                                + (["--rehearsal"] if rehearsal else []))
+
+    def live_plan_refused(self, env_changes):
+        from io import StringIO
+        err = StringIO()
+
+        def no_send(*args, **kwargs):
+            raise AssertionError("a request was sent")
+
+        with FakeQueryServer() as server, mock.patch.object(loadgen, "send", no_send):
+            path = self.plan(server, "query-load",
+                             origin="https://abc-1.us-east-2.elb.amazonaws.com")
+            code = self.run_plan(server, path, rehearsal=False, env_changes=env_changes,
+                                 stderr=err)
+        self.assertEqual(code, 2)
+        self.assertIn("refused before any request", err.getvalue())
+        self.assertFalse(self.raw.exists())
+        return err.getvalue()
+
+    def test_live_plan_without_curl_ca_bundle_is_refused_before_any_send(self):
+        self.assertIn("CA bundle", self.live_plan_refused({}))
+
+    def test_live_plan_with_an_unreadable_curl_ca_bundle_is_refused_before_any_send(self):
+        message = self.live_plan_refused({"CURL_CA_BUNDLE": str(self.root / "missing")})
+        self.assertIn("missing or unreadable", message)
+
+    def test_runner_plan_records_and_requires_the_derivation_pin(self):
+        with FakeQueryServer() as server:
+            self.assertEqual(self.run_plan(server, self.plan(server, "query-load")), 0)
+        generator = json.loads((self.raw / "generator.json").read_text(encoding="utf-8"))
+        self.assertEqual(generator["derivation_sha256"], self.derivation_pin()["sha256"])
+        shutil.rmtree(self.raw)
+        with FakeQueryServer() as server:
+            code = self.run_plan(server, self.plan(server, "query-load",
+                                                   derivationSha256=None))
+            self.assertEqual(server.posts, [])
+        self.assertEqual(code, 2)
+
+    def sigterm_after(self, seconds):
+        import signal
+        timer = threading.Timer(seconds, os.kill, (os.getpid(), signal.SIGTERM))
+        timer.daemon = True
+        timer.start()
+        return timer
+
+    def test_sigterm_stops_d_and_still_seals(self):
+        import signal
+        previous = signal.getsignal(signal.SIGTERM)
+        with FakeQueryServer(lambda body: (200, 0.2, None)) as server:
+            path = self.plan(server, "query-load",
+                             levels=[{"clients": 1, "requests": 50}], seconds=120)
+            path_doc = json.loads(path.read_text(encoding="utf-8"))
+            path_doc["maxRequests"] = 50
+            path.write_text(json.dumps(path_doc), encoding="utf-8")
+            self.sigterm_after(0.7)
+            code = self.run_plan(server, path)
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+        self.assertEqual(code, 3)
+        generator = json.loads((self.raw / "generator.json").read_text(encoding="utf-8"))
+        self.assertEqual(generator["terminal_outcome"], "stopped")
+        summary = json.loads((self.raw / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["status"], "INCOMPLETE")
+        self.assertEqual(summary["requestsSent"], len(server.posts))
+        self.assertLess(len(server.posts), 50)
+        self.assertEqual(len(rows(self.raw / "requests.jsonl")), len(server.posts))
+
+    def test_sigterm_stops_e_and_unsent_cells_get_rows(self):
+        with FakeQueryServer(lambda body: (200, 0.2, None)) as server:
+            path = self.plan(server, "retrieval-modes", seconds=120)
+            self.sigterm_after(0.5)
+            code = self.run_plan(server, path)
+        self.assertEqual(code, 3)
+        requests = rows(self.raw / "requests.jsonl")
+        self.assertEqual(len(requests), 9)
+        stopped = [row for row in requests if row["outcome"] == "not_started"]
+        self.assertTrue(stopped)
+        self.assertTrue(all(row["error_detail"] == "stopped by SIGTERM" for row in stopped))
+        self.assertEqual(len(server.posts), 9 - len(stopped))
 
     def test_query_load_plan_writes_the_contract_files(self):
         with FakeQueryServer() as server:

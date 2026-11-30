@@ -34,16 +34,28 @@ python3 -B -m unittest discover -s load-tests/phase15-query-load/tests
   5 s of watchdog grace per level; the generator refuses a manifest that does not fit
   in `elapsed_seconds`.
   E stops starting requests one request timeout plus 5 s before its limit.
-- A live run needs an `APPROVED` manifest whose `execution.run_id` equals `--run-id`, an
-  `https` origin on the applied ALB host `*.us-east-2.elb.amazonaws.com`, and `--cacert`.
+- The approved live path is runner mode, through `scripts/run-experiment.sh`.
+  A live run also needs an `https` origin on the applied ALB host
+  `*.us-east-2.elb.amazonaws.com` and a CA bundle path.
   The ALB certificate is self-signed, so a live run without a readable, loadable CA bundle
   path is refused before any request.
+  In runner mode, the single live mechanism, the path comes only from `CURL_CA_BUNDLE`.
+  Manifest mode applies the same rules to `--cacert` and needs an `APPROVED` manifest
+  whose `execution.run_id` equals `--run-id`.
+- SIGTERM (the runner's deadline) stops new requests.
+  In-flight requests end within their timeout, the files are sealed with
+  `terminal_outcome: stopped`, `summary.json` says `INCOMPLETE`, and the exit is 3.
+  Runner-mode D plans its levels to end 10 s before `deadlineUtc`, so a run that uses its
+  whole budget seals before any SIGTERM.
 - A `DRAFT` manifest runs only with `--rehearsal` against a loopback origin, which uses the
   system trust store.
   Rehearsal raw data is refused under `experiments/`; write it to a scratch folder.
 - The manifest pins `loadgen.py` and `derive.py` by SHA-256.
   The generator refuses a stale pin and records the derivation digest in
-  `generator.json`; `derive.py` refuses to derive when its own digest differs from it.
+  `generator.json`; in runner mode it comes from `workload.derivationSha256`, which a plan
+  must carry.
+  `derive.py` refuses to derive when its own digest differs, and refuses a live run that
+  recorded no derivation digest; only a rehearsal may be unpinned.
 
 ## Raw data
 
@@ -59,10 +71,16 @@ read-only under a lock after every client thread has joined, and hashed in
 | `generator.json` | run: rehearsal flag, origin, manifest ID, state and digest, generator and derivation digests, caps, clock origin, file digests, terminal outcome |
 | `summary.json` | run: `requestsSent` (POSTs) and `status` `COMPLETE` or `INCOMPLETE` (runner contract) |
 
-Outcomes: `ok` (200), `pending` (202), `http_error`, `timeout`, `transport_error`,
-`invalid_response` (unparseable, hostile or non-UTF-8 body), `oversize`, `client_error`,
-and `not_started` (E only).
+Outcomes: `ok` (200 with a JSON object body), `pending` (202 with a JSON object body),
+`http_error`, `timeout`, `transport_error`, `invalid_response`, `oversize`,
+`client_error`, and `not_started` (E only).
+`invalid_response` covers an unparseable, non-UTF-8 or hostile body, a body nested more
+than 64 levels deep (`TooDeep`), and a 200 or 202 whose body is empty or not a JSON object
+(`NotAnObject`); none of these counts as `ok`.
 Every sent request gets a row, whatever its reply.
+A row whose response cannot be encoded is written without it, with
+`row_serialization_error`.
+If E aborts part way, every cell it did not reach still gets a `not_started` row.
 A run that fails after its first request still seals its files with
 `terminal_outcome: interrupted` and exits 3, never reported as refused.
 Exit codes: 0 complete, 2 refused before any request, 3 incomplete or failed after start.
@@ -110,8 +128,9 @@ or written:
   `secretsmanager get-secret-value`, output captured, never echoed;
 - otherwise the `SCHOLARCHAIN_SMOKE_BEARER_TOKEN` environment variable, as in the smoke.
 
-A live run takes `--cacert <CA bundle path the operator gives>`; in runner mode the same
-path comes from `CURL_CA_BUNDLE`.
+The single live mechanism for the CA bundle is runner mode: the operator gives the CA
+bundle path to the runner, and the runner sets `CURL_CA_BUNDLE` to it.
+Manifest mode takes the same path as `--cacert <CA bundle path the operator gives>`.
 
 ## The approved runner (`scripts/lib/course_window.py`, owner infra-engineer)
 
@@ -134,6 +153,8 @@ These parts of the runner contract do not yet match; infra-engineer owns the fix
    equals the signed digest.
    D also needs the cohort path, `load-tests/phase15-query-load/d-query-cohort.json`, in
    its workload so that the runner can read it.
+   Both workloads must carry `derivationSha256`, the signed digest of `derive.py`;
+   without it the plan is refused.
 2. `workload` has no retrieval settings or evidence-read caps.
    Until it does, the generator uses graphLimit 8, vectorLimit 5, maxPathDepth 2, 10
    reads per answer and 900 in all, the values the D and E manifests sign.

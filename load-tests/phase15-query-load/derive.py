@@ -61,13 +61,15 @@ def load(raw_dir):
     generator = json.loads((raw_dir / "generator.json").read_text(encoding="utf-8"))
     experiment = generator.get("experiment")
     require(experiment in FILES, f"unknown experiment {experiment!r} in generator.json")
+    rehearsal = generator.get("rehearsal")
+    require(type(rehearsal) is bool, "generator.json must say whether the run is a rehearsal")
     pin = generator.get("derivation_sha256")
+    require(pin is not None or rehearsal,
+            "a live run must record the derivation_sha256 its manifest signs")
     if pin is not None:
         own = hashlib.sha256(SELF.read_bytes()).hexdigest()
         require(pin == own, "this derive.py differs from the one the manifest pinned "
                 "(derivation_sha256 in generator.json)")
-    rehearsal = generator.get("rehearsal")
-    require(type(rehearsal) is bool, "generator.json must say whether the run is a rehearsal")
     host = urlsplit(generator.get("origin") or "").hostname or ""
     if not rehearsal:
         require(re.fullmatch(ALB_HOST, host) is not None,
