@@ -1,29 +1,30 @@
 # Phase 15 human gate
 
-## B'': Spark window, Neptune, admission p15-spark-100k-1, fenced at 67ea8b9, staging p14-stage-9
+## B'' re-plan: Spark window, Neptune, admission p15-spark-100k-1, fenced at 6cc9fcf, staging p14-stage-10
 
-A'' landed: starts off on version :6 and staging p14-stage-8 is VERIFIED. Step B'' stages
-p14-stage-9, then moves the pipeline to spark-j09 at 67ea8b9 bound to p15-hadoop-100k-2,
-creates Neptune and the window with starts still off (EMR data fence). Step C'' enables.
+The 67ea8b9 B'' apply failed on the Neptune parameter group (APPLY_UNKNOWN; its free
+resources landed). 6cc9fcf applies neptune_query_timeout at reboot. Step B'' stages
+p14-stage-10, then finishes the window with starts still off. Step C'' enables.
 
-APPROVED-COMMIT: 67ea8b9bc19ab8f1ca789006742d01b510a99aec
+APPROVED-COMMIT: 6cc9fcffc7877470bdcf3d5173767db91bdbf3c7
 APPROVED-ENVIRONMENT: course
-APPROVED-PLAN-SHA256: ba4f7b593ea219eab3a7c54dd98dfef79408794e846c6d78bbecfa145ea4f7f9
+APPROVED-PLAN-SHA256: 12adb9e444330c7af04f2fdc865d8002533007dd197bffb80323de645cf8b0d9
 COST-ESTIMATE-USD: 0.55
-BUDGET-REMAINING-USD: 24.29
+BUDGET-REMAINING-USD: 24.28
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
-APPROVED-STAGING-COMMIT: 67ea8b9bc19ab8f1ca789006742d01b510a99aec
+APPROVED-STAGING-COMMIT: 6cc9fcffc7877470bdcf3d5173767db91bdbf3c7
 APPROVED-STAGING-ENVIRONMENT: course
 APPROVED-STAGING-AWS-ACCOUNT: 762197749394
 APPROVED-STAGING-AWS-PROFILE: scholarchain-project
-APPROVED-STAGING-MANIFEST-SHA256: 64b3f67ccce8099164a9a9d49a45ab38ff4ccd0e61a9de31387d325c3fdaa02e
-APPROVED-STAGING-ATTEMPT-ID: p14-stage-9
+APPROVED-STAGING-MANIFEST-SHA256: 68a83a81778c9c89263ec02bd5756311aef56235231d91740bcfc1963c2e311d
+APPROVED-STAGING-ATTEMPT-ID: p14-stage-10
 APPROVED-STAGING-PUT-OBJECTS: hadoopJar,publisher,ops,sparkJar
 STAGING-COST-ESTIMATE-USD: 0.01
 APPROVED-STAGING-LIMIT-USD: 0.01
-STAGING-BUDGET-REMAINING-USD: 23.74
-APPROVED-IMAGE-CONFIG-DIGEST: sha256:1a13be604516a80420063e6890fc4a767175d71c79f0e94c5389c5d5e54d6667
+STAGING-BUDGET-REMAINING-USD: 23.73
+APPROVED-IMAGE-CONFIG-DIGEST: sha256:18959562facb318f06536eae037b45ea7369442f00740dd6a13fdaba0161fabf
 IMAGE-PUSH-COST-ESTIMATE-USD: 0.01
 APPROVED-ARCHIVE-PREFLIGHT-KEY: windows/preflight/43410296af148b364a8bb6b25bc6bef1de355f4f/s1-archive-key-probe.txt
 ARCHIVE-PREFLIGHT-COST-ESTIMATE-USD: 0.00
 ARCHIVE-KEY-RETIREMENT-DATE: 2026-12-28
+POST-APPLY-CHECK: aws neptune describe-db-clusters --db-cluster-identifier scholarchain-course-graph shows DBClusterParameterGroupStatus in-sync on every member
