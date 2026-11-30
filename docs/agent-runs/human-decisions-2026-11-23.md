@@ -714,3 +714,44 @@ What it changes (documentation-engineer's reading, plan P17-T0-PLAN):
 - The human adds the accepted commit ea40129 to the phase 01 human gate (E06) personally.
 - The other V1 FAIL and WARN items stay open for the human to decide at the Phase 17
   gate; the plan lists them without deciding them.
+
+### 10. Demo video setup and the P15-B1 certificate ruling, typed in chat, verbatim
+
+Typed by the human in chat, 2026-11-29, recorded by documentation-engineer under work
+order P17-T-DEMO.
+
+```text
+okay so for the demo video, I don't know what to record or how, so I need you to set it
+up for me. the spec says items 11 to 16 (Neptune query, DynamoDB record, S3 Vectors query,
+full API query, evidence and explain endpoints, claim verification with one unsupported
+claim) have to be live, not screenshots, so we record while the phase 15 resources are
+still up. so:
+1. have documentation-engineer write docs/demo-script.md now, offline: all 22 spec demo
+   items in order, for each one the exact command or file to open, what I should see, and
+   one or two lines for me to say. mark which ones need AWS up.
+2. schedule a 45 minute recording window right after the last phase 15 experiment and
+   before teardown, and protect it with the 15:00 and 17:00 fallbacks so a late experiment
+   can't eat it. teardown waits until I say the recording is done.
+3. the items that don't need AWS I can record anytime, so put those in a separate part I
+   can do whenever.
+I'll record with Cmd+Shift+5 on the Mac.
+```
+
+The earlier P15-B1 ruling, typed by the human in chat before this request, verbatim:
+
+```text
+P15-B1: fine, keep the cert path as an optional setting and don't name the file in code. but the ALB cert is self-signed so the system trust store won't accept it, so make sure experiments D and E actually get the cert path when they run, put it in the phase 15 run sheet so the load test doesn't fail on TLS.
+```
+
+What it changes (documentation-engineer's reading):
+
+- [docs/demo-script.md](../demo-script.md) is the demo script: all 22 items, Part A any
+  time without AWS, Part B the live 45 minute window, Part C how to record.
+- [phase-15/recording-window.md](phase-15/recording-window.md) puts a 45 minute recording
+  window after the last Phase 15 experiment and before the signed teardown.
+- The signed teardown waits for the human's explicit "recording done".
+- The Plan A fallbacks (Plan C at Mon 15:00 CST, Plan B at Mon 17:00 CST) protect the
+  window.
+- P15-B1: the CA bundle path stays an optional setting that no code names.
+  Every Phase 15 run sheet for D and E passes `--cacert <CA bundle path>` (runner mode:
+  `CURL_CA_BUNDLE`), and the demo's live calls do the same.
