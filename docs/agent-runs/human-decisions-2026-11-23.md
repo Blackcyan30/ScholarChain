@@ -825,3 +825,68 @@ What it changes (documentation-engineer's reading):
 - Demo item 16: B16 shows a live query with its `/v1/explain` statuses, runs the forged
   claim test live, and reads the audit `claimStatuses`.
   No CloudWatch metric counts dropped claims, and none is built (gap G4).
+
+### 12. Decisions typed in chat, 2026-11-30 night (CST), verbatim
+
+The human typed these decisions in chat on the night of 2026-11-30 (CST), verbatim.
+Each sentence of a quote starts a new line; long sentences wrap with an indent.
+
+- "1. standard roles go back to their default sonnet, don't raise them to opus anymore.
+  mechanical tasks like filing reports, recording decisions and milestone notes
+  run on haiku.
+  code-reviewer, infra-engineer and deploy-engineer stay on opus.
+  2. work orders name only the exact files and sections an agent must read, nothing
+  extra.
+  short digests only.
+  3. skip the P15-B5 flaky test fix for now, and batch small review findings into one
+  sweep before the phase 15 runs instead of a review round each.
+  4. before you ask me to sign S4 (Neptune), tell me if you think we can get from S4
+  to the S7 teardown in one go; I don't want Neptune up if I run out of usage mid-way.
+  5. at the phase 14 gate, phase 15 starts in a fresh orchestrator session.
+  I'll run /compact at the next quiet point between sittings."
+  - Effect: standard roles return to sonnet, and mechanical tasks run on haiku.
+  - Effect: code-reviewer, infra-engineer and deploy-engineer stay on opus.
+  - Effect: work orders name only the exact files and sections an agent must read.
+  - Effect: digests are kept short.
+  - Effect: the P15-B5 flaky test fix is skipped for now.
+  - Effect: small review findings are batched into one sweep before the phase 15 runs.
+  - Effect: before the S4 sign-off request, the orchestrator states if S4 to S7 fits.
+  - Effect: phase 15 starts in a fresh orchestrator session after the phase 14 gate.
+- "C: with image push / C: with corpus fetch"
+  - Effect: none stated in the message; recorded as typed.
+- "A, release from the new track-1 commit. but one condition: the phase 15 teardown
+  change adds the recording gate, and S7 uses the same teardown. confirm the recording
+  gate is off for the phase 14 window so the S7 teardown never waits for a recording,
+  and run the teardown tests in the release folder before plan B. if it would wait,
+  stop and tell me."
+  - Effect: plan A releases from the new track-1 commit.
+  - Effect: recording gate off for the phase 14 window, so S7 teardown never waits.
+  - Effect: teardown tests run in the release folder before plan B.
+  - Effect: if the S7 teardown would wait for a recording, stop and report to the human.
+- "phase 15 start: option 1, one shared window."
+  - Effect: phase 15 runs in option 1, one shared window.
+- "fix 2: okay so let it finish its opus review and go into the release for the A' plan
+  only if it doesn't push A' past about 01:30. if it would, park it until after the
+  phase 15 runs, option 1 doesn't need it tonight."
+  - Effect: A' goes into the release only if it does not push A' past about 01:30.
+  - Effect: otherwise A' is parked until after the phase 15 runs.
+- "the T21 agent was blocked editing its own report, so it writes an addendum instead,
+  no override from me."
+  - Effect: the T21 agent writes an addendum instead of editing its own report.
+- "s3 signed, and also yes lets build it once the image when it's needed."
+  - Effect: the image push left gate C.
+  - Effect: one image build at the A'' commit.
+- "go with path b, A' signed"
+  - Effect: after the S3 failure at EMR validation, B' was bound straight to the 100k
+    fetch.
+  - Effect: the integrated Hadoop run p15-hadoop-100k-1 became the first EMR launch.
+
+Record (factual, from the repository and run records):
+
+- Gate C was signed on main as f242395 after the merge 4b6b0b6.
+- S3 run p14-hadoop-1 failed with an EMR VALIDATION_ERROR on the service role,
+  at 0 instance hours.
+- The fix 30365aa widened the trust to the documented scope and added the launch tag.
+- The 100k fetch p15-fetch-100k-1 was VERIFIED.
+- The release folder moved to bd2e574 (A'), then to afba930 (B' and C').
+- The integrated run was approved on main at 93e7afa.
