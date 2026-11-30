@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "state": "APPROVED",
+  "experimentId": "integrated",
+  "mode": "spark-j09",
+  "commit": "76b58b1b28c023c5977c839fc46875507b5d1e41",
+  "region": "us-east-2",
+  "environment": "course",
+  "account": "762197749394",
+  "profile": "scholarchain-project",
+  "runId": "p15-spark-100k-2",
+  "stateMachineArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline",
+  "dataset": {
+    "snapshot": "2026-11-01",
+    "inputSha256": "56e3168e841f6155d30beb4f1a80711b17aa6a0059b40d4eae744238e6742e59"
+  },
+  "limits": {
+    "instanceType": "m6g.xlarge",
+    "workflowSeconds": 9600,
+    "pollSeconds": 10080,
+    "maxCostUsd": "1.40"
+  },
+  "planSha256": "4e9c92ad690fa4bf49513e12a01dfa11267076d792686a10f472758b3ff91f60",
+  "deploymentReceiptSha256": "fd6e625aee1cc9f6d04f6d1769ab85007845370f2ef95e96a168552d9cc084a2"
+}

@@ -1,0 +1,159 @@
+{
+    "events": [
+        {
+            "timestamp": "2026-11-30T11:07:33.622000-06:00",
+            "type": "ExecutionSucceeded",
+            "id": 247,
+            "previousEventId": 246,
+            "executionSucceededEventDetails": {
+                "output": "{\"clusterId\":\"j-0024586DJ4W50SFQTJF\",\"codeVersion\":\"76b58b1b28c023c5977c839fc46875507b5d1e41\",\"datasetSnapshot\":\"2026-11-01\",\"evidencePrefix\":\"s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/\",\"logUri\":\"s3://scholarchain-course-762197749394-us-east-2-log/emr/j-0024586DJ4W50SFQTJF/\",\"manifestS3Uri\":\"s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/_run-manifest.json\",\"mode\":\"spark-j09\",\"publicationSealS3Uri\":\"s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/_SUCCESS\",\"releaseLabel\":\"emr-spark-8.2.0\",\"runId\":\"p15-spark-100k-2\"}",
+                "outputDetails": {
+                    "truncated": false
+                }
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:07:33.591000-06:00",
+            "type": "PassStateExited",
+            "id": 246,
+            "previousEventId": 245,
+            "stateExitedEventDetails": {
+                "name": "ReportSuccess",
+                "output": "{\"clusterId\":\"j-0024586DJ4W50SFQTJF\",\"codeVersion\":\"76b58b1b28c023c5977c839fc46875507b5d1e41\",\"datasetSnapshot\":\"2026-11-01\",\"evidencePrefix\":\"s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/\",\"logUri\":\"s3://scholarchain-course-762197749394-us-east-2-log/emr/j-0024586DJ4W50SFQTJF/\",\"manifestS3Uri\":\"s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/_run-manifest.json\",\"mode\":\"spark-j09\",\"publicationSealS3Uri\":\"s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/_SUCCESS\",\"releaseLabel\":\"emr-spark-8.2.0\",\"runId\":\"p15-spark-100k-2\"}",
+                "outputDetails": {
+                    "truncated": false
+                }
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:07:33.591000-06:00",
+            "type": "PassStateEntered",
+            "id": 245,
+            "previousEventId": 244,
+            "stateEnteredEventDetails": {
+                "name": "ReportSuccess",
+                "input": "{\"Cluster\":{\"Applications\":[{\"AdditionalInfo\":{},\"Args\":[],\"Name\":\"Spark\",\"Version\":\"4.1.3\"}],\"AutoTerminate\":false,\"ClusterArn\":\"arn:aws:elasticmapreduce:us-east-2:762197749394:cluster/j-0024586DJ4W50SFQTJF\",\"Configurations\":[],\"Ec2InstanceAttributes\":{\"AdditionalMasterSecurityGroups\":[],\"AdditionalSlaveSecurityGroups\":[],\"Ec2AvailabilityZone\":\"us-east-2a\",\"Ec2SubnetId\":\"subnet-0ed8dc33f38d6d704\",\"EmrManagedMasterSecurityGroup\":\"sg-02ad86b937c5fb902\",\"EmrManagedSlaveSecurityGroup\":\"sg-04f07e6e637286a0d\",\"IamInstanceProfile\":\"scholarchain-course-emr-ec2\",\"RequestedEc2AvailabilityZones\":[],\"RequestedEc2SubnetIds\":[\"subnet-0ed8dc33f38d6d704\"],\"ServiceAccessSecurityGroup\":\"sg-0f7dc621c75b55af7\"},\"Id\":\"j-0024586DJ4W50SFQTJF\",\"InstanceCollectionType\":\"INSTANCE_GROUP\",\"KerberosAttributes\":{},\"LogUri\":\"s3n://scholarchain-course-762197749394-us-east-2-log/emr/\",\"MasterPublicDnsName\":\"ip-10-72-12-193.us-east-2.compute.internal\",\"Name\":\"scholarchain-course-bounded-pipeline-p15-spark-100k-2\",\"NormalizedInstanceHours\":16,\"OSReleaseLabel\":\"2023.12.20261109.0\",\"PlacementGroups\":[],\"ReleaseLabel\":\"emr-spark-8.2.0\",\"ScaleDownBehavior\":\"TERMINATE_AT_TASK_COMPLETION\",\"SecurityConfiguration\":\"scholarchain-course-bounded-v1\",\"ServiceRole\":\"scholarchain-course-emr-service\",\"Status\":{\"ErrorDetails\":[],\"State\":\"TERMINATED\",\"StateChangeReason\":{\"Code\":\"USER_REQUEST\",\"Message\":\"Terminated by user request\"},\"Timeline\":{\"CreationDateTime\":1796056370852,\"EndDateTime\":1796058405207,\"ReadyDateTime\":1796056595865}},\"StepConcurrencyLevel\":1,\"Tags\":[{\"Key\":\"Project\",\"Value\":\"ScholarChain\"},{\"Key\":\"Owner\",\"Value\":\"scholarchain-course\"},{\"Key\":\"Expiration\",\"Value\":\"2026-12-02\"},{\"Key\":\"Environment\",\"Value\":\"course\"},{\"Key\":\"ScholarChainWorkflow\",\"Value\":\"scholarchain-course-bounded-pipeline\"},{\"Key\":\"ScholarChainRun\",\"Value\":\"p15-spark-100k-2\"},{\"Key\":\"for-use-with-amazon-emr-managed-policies\",\"Value\":\"true\"},{\"Key\":\"Course\",\"Value\":\"CS441\"}],\"TerminationProtected\":false,\"UnhealthyNodeReplacement\":true,\"VisibleToAllUsers\":true},\"SdkHttpMetadata\":{\"AllHttpHeaders\":{\"x-amzn-RequestId\":[\"07d981b4-e584-49d2-8ed7-05a6bb66c32b\"],\"Content-Length\":[\"1974\"],\"Date\":[\"Mon, 30 Nov 2026 17:07:33 GMT\"],\"Content-Type\":[\"application/x-amz-json-1.1\"]},\"HttpHeaders\":{\"Content-Length\":\"1974\",\"Content-Type\":\"application/x-amz-json-1.1\",\"Date\":\"Mon, 30 Nov 2026 17:07:33 GMT\",\"x-amzn-RequestId\":\"07d981b4-e584-49d2-8ed7-05a6bb66c32b\"},\"HttpStatusCode\":200},\"SdkResponseMetadata\":{\"RequestId\":\"07d981b4-e584-49d2-8ed7-05a6bb66c32b\"}}",
+                "inputDetails": {
+                    "truncated": false
+                }
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:07:33.591000-06:00",
+            "type": "TaskStateExited",
+            "id": 244,
+            "previousEventId": 243,
+            "stateExitedEventDetails": {
+                "name": "TerminateSucceeded",
+                "output": "{\"Cluster\":{\"Applications\":[{\"AdditionalInfo\":{},\"Args\":[],\"Name\":\"Spark\",\"Version\":\"4.1.3\"}],\"AutoTerminate\":false,\"ClusterArn\":\"arn:aws:elasticmapreduce:us-east-2:762197749394:cluster/j-0024586DJ4W50SFQTJF\",\"Configurations\":[],\"Ec2InstanceAttributes\":{\"AdditionalMasterSecurityGroups\":[],\"AdditionalSlaveSecurityGroups\":[],\"Ec2AvailabilityZone\":\"us-east-2a\",\"Ec2SubnetId\":\"subnet-0ed8dc33f38d6d704\",\"EmrManagedMasterSecurityGroup\":\"sg-02ad86b937c5fb902\",\"EmrManagedSlaveSecurityGroup\":\"sg-04f07e6e637286a0d\",\"IamInstanceProfile\":\"scholarchain-course-emr-ec2\",\"RequestedEc2AvailabilityZones\":[],\"RequestedEc2SubnetIds\":[\"subnet-0ed8dc33f38d6d704\"],\"ServiceAccessSecurityGroup\":\"sg-0f7dc621c75b55af7\"},\"Id\":\"j-0024586DJ4W50SFQTJF\",\"InstanceCollectionType\":\"INSTANCE_GROUP\",\"KerberosAttributes\":{},\"LogUri\":\"s3n://scholarchain-course-762197749394-us-east-2-log/emr/\",\"MasterPublicDnsName\":\"ip-10-72-12-193.us-east-2.compute.internal\",\"Name\":\"scholarchain-course-bounded-pipeline-p15-spark-100k-2\",\"NormalizedInstanceHours\":16,\"OSReleaseLabel\":\"2023.12.20261109.0\",\"PlacementGroups\":[],\"ReleaseLabel\":\"emr-spark-8.2.0\",\"ScaleDownBehavior\":\"TERMINATE_AT_TASK_COMPLETION\",\"SecurityConfiguration\":\"scholarchain-course-bounded-v1\",\"ServiceRole\":\"scholarchain-course-emr-service\",\"Status\":{\"ErrorDetails\":[],\"State\":\"TERMINATED\",\"StateChangeReason\":{\"Code\":\"USER_REQUEST\",\"Message\":\"Terminated by user request\"},\"Timeline\":{\"CreationDateTime\":1796056370852,\"EndDateTime\":1796058405207,\"ReadyDateTime\":1796056595865}},\"StepConcurrencyLevel\":1,\"Tags\":[{\"Key\":\"Project\",\"Value\":\"ScholarChain\"},{\"Key\":\"Owner\",\"Value\":\"scholarchain-course\"},{\"Key\":\"Expiration\",\"Value\":\"2026-12-02\"},{\"Key\":\"Environment\",\"Value\":\"course\"},{\"Key\":\"ScholarChainWorkflow\",\"Value\":\"scholarchain-course-bounded-pipeline\"},{\"Key\":\"ScholarChainRun\",\"Value\":\"p15-spark-100k-2\"},{\"Key\":\"for-use-with-amazon-emr-managed-policies\",\"Value\":\"true\"},{\"Key\":\"Course\",\"Value\":\"CS441\"}],\"TerminationProtected\":false,\"UnhealthyNodeReplacement\":true,\"VisibleToAllUsers\":true},\"SdkHttpMetadata\":{\"AllHttpHeaders\":{\"x-amzn-RequestId\":[\"07d981b4-e584-49d2-8ed7-05a6bb66c32b\"],\"Content-Length\":[\"1974\"],\"Date\":[\"Mon, 30 Nov 2026 17:07:33 GMT\"],\"Content-Type\":[\"application/x-amz-json-1.1\"]},\"HttpHeaders\":{\"Content-Length\":\"1974\",\"Content-Type\":\"application/x-amz-json-1.1\",\"Date\":\"Mon, 30 Nov 2026 17:07:33 GMT\",\"x-amzn-RequestId\":\"07d981b4-e584-49d2-8ed7-05a6bb66c32b\"},\"HttpStatusCode\":200},\"SdkResponseMetadata\":{\"RequestId\":\"07d981b4-e584-49d2-8ed7-05a6bb66c32b\"}}",
+                "outputDetails": {
+                    "truncated": false
+                }
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:07:33.577000-06:00",
+            "type": "TaskSucceeded",
+            "id": 243,
+            "previousEventId": 242,
+            "taskSucceededEventDetails": {
+                "resourceType": "elasticmapreduce",
+                "resource": "terminateCluster.sync",
+                "output": "{\"Cluster\":{\"Applications\":[{\"AdditionalInfo\":{},\"Args\":[],\"Name\":\"Spark\",\"Version\":\"4.1.3\"}],\"AutoTerminate\":false,\"ClusterArn\":\"arn:aws:elasticmapreduce:us-east-2:762197749394:cluster/j-0024586DJ4W50SFQTJF\",\"Configurations\":[],\"Ec2InstanceAttributes\":{\"AdditionalMasterSecurityGroups\":[],\"AdditionalSlaveSecurityGroups\":[],\"Ec2AvailabilityZone\":\"us-east-2a\",\"Ec2SubnetId\":\"subnet-0ed8dc33f38d6d704\",\"EmrManagedMasterSecurityGroup\":\"sg-02ad86b937c5fb902\",\"EmrManagedSlaveSecurityGroup\":\"sg-04f07e6e637286a0d\",\"IamInstanceProfile\":\"scholarchain-course-emr-ec2\",\"RequestedEc2AvailabilityZones\":[],\"RequestedEc2SubnetIds\":[\"subnet-0ed8dc33f38d6d704\"],\"ServiceAccessSecurityGroup\":\"sg-0f7dc621c75b55af7\"},\"Id\":\"j-0024586DJ4W50SFQTJF\",\"InstanceCollectionType\":\"INSTANCE_GROUP\",\"KerberosAttributes\":{},\"LogUri\":\"s3n://scholarchain-course-762197749394-us-east-2-log/emr/\",\"MasterPublicDnsName\":\"ip-10-72-12-193.us-east-2.compute.internal\",\"Name\":\"scholarchain-course-bounded-pipeline-p15-spark-100k-2\",\"NormalizedInstanceHours\":16,\"OSReleaseLabel\":\"2023.12.20261109.0\",\"PlacementGroups\":[],\"ReleaseLabel\":\"emr-spark-8.2.0\",\"ScaleDownBehavior\":\"TERMINATE_AT_TASK_COMPLETION\",\"SecurityConfiguration\":\"scholarchain-course-bounded-v1\",\"ServiceRole\":\"scholarchain-course-emr-service\",\"Status\":{\"ErrorDetails\":[],\"State\":\"TERMINATED\",\"StateChangeReason\":{\"Code\":\"USER_REQUEST\",\"Message\":\"Terminated by user request\"},\"Timeline\":{\"CreationDateTime\":1796056370852,\"EndDateTime\":1796058405207,\"ReadyDateTime\":1796056595865}},\"StepConcurrencyLevel\":1,\"Tags\":[{\"Key\":\"Project\",\"Value\":\"ScholarChain\"},{\"Key\":\"Owner\",\"Value\":\"scholarchain-course\"},{\"Key\":\"Expiration\",\"Value\":\"2026-12-02\"},{\"Key\":\"Environment\",\"Value\":\"course\"},{\"Key\":\"ScholarChainWorkflow\",\"Value\":\"scholarchain-course-bounded-pipeline\"},{\"Key\":\"ScholarChainRun\",\"Value\":\"p15-spark-100k-2\"},{\"Key\":\"for-use-with-amazon-emr-managed-policies\",\"Value\":\"true\"},{\"Key\":\"Course\",\"Value\":\"CS441\"}],\"TerminationProtected\":false,\"UnhealthyNodeReplacement\":true,\"VisibleToAllUsers\":true},\"SdkHttpMetadata\":{\"AllHttpHeaders\":{\"x-amzn-RequestId\":[\"07d981b4-e584-49d2-8ed7-05a6bb66c32b\"],\"Content-Length\":[\"1974\"],\"Date\":[\"Mon, 30 Nov 2026 17:07:33 GMT\"],\"Content-Type\":[\"application/x-amz-json-1.1\"]},\"HttpHeaders\":{\"Content-Length\":\"1974\",\"Content-Type\":\"application/x-amz-json-1.1\",\"Date\":\"Mon, 30 Nov 2026 17:07:33 GMT\",\"x-amzn-RequestId\":\"07d981b4-e584-49d2-8ed7-05a6bb66c32b\"},\"HttpStatusCode\":200},\"SdkResponseMetadata\":{\"RequestId\":\"07d981b4-e584-49d2-8ed7-05a6bb66c32b\"}}",
+                "outputDetails": {
+                    "truncated": false
+                }
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:05:31.370000-06:00",
+            "type": "TaskSubmitted",
+            "id": 242,
+            "previousEventId": 241,
+            "taskSubmittedEventDetails": {
+                "resourceType": "elasticmapreduce",
+                "resource": "terminateCluster.sync",
+                "output": "{\"SdkHttpMetadata\":{\"AllHttpHeaders\":{\"x-amzn-RequestId\":[\"f09ddd02-cbff-4707-a25f-238eb4e93697\"],\"Content-Length\":[\"0\"],\"Date\":[\"Mon, 30 Nov 2026 17:05:31 GMT\"],\"Content-Type\":[\"application/x-amz-json-1.1\"]},\"HttpHeaders\":{\"Content-Length\":\"0\",\"Content-Type\":\"application/x-amz-json-1.1\",\"Date\":\"Mon, 30 Nov 2026 17:05:31 GMT\",\"x-amzn-RequestId\":\"f09ddd02-cbff-4707-a25f-238eb4e93697\"},\"HttpStatusCode\":200},\"SdkResponseMetadata\":{\"RequestId\":\"f09ddd02-cbff-4707-a25f-238eb4e93697\"},\"ClusterId\":\"j-0024586DJ4W50SFQTJF\"}",
+                "outputDetails": {
+                    "truncated": false
+                }
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:05:31.262000-06:00",
+            "type": "TaskStarted",
+            "id": 241,
+            "previousEventId": 240,
+            "taskStartedEventDetails": {
+                "resourceType": "elasticmapreduce",
+                "resource": "terminateCluster.sync"
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:05:31.212000-06:00",
+            "type": "TaskScheduled",
+            "id": 240,
+            "previousEventId": 239,
+            "taskScheduledEventDetails": {
+                "resourceType": "elasticmapreduce",
+                "resource": "terminateCluster.sync",
+                "region": "us-east-2",
+                "parameters": "{\"ClusterId\":\"j-0024586DJ4W50SFQTJF\"}",
+                "timeoutInSeconds": 1440
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:05:31.212000-06:00",
+            "type": "TaskStateEntered",
+            "id": 239,
+            "previousEventId": 238,
+            "stateEnteredEventDetails": {
+                "name": "TerminateSucceeded",
+                "input": "{\"AcceptRanges\":\"bytes\",\"ContentLength\":72,\"ContentType\":\"application/octet-stream\",\"ETag\":\"\\\"0fa7fde53aa37acefe5d66264a3d98e3\\\"\",\"LastModified\":\"2026-11-30T17:04:50Z\",\"Metadata\":{},\"ServerSideEncryption\":\"AES256\",\"VersionId\":\"Ec.EJSfajyLwPMOVrFMGnjhrH_jIDaVz\"}",
+                "inputDetails": {
+                    "truncated": false
+                }
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:05:31.212000-06:00",
+            "type": "ChoiceStateExited",
+            "id": 238,
+            "previousEventId": 237,
+            "stateExitedEventDetails": {
+                "name": "CheckSparkSeal",
+                "output": "{\"AcceptRanges\":\"bytes\",\"ContentLength\":72,\"ContentType\":\"application/octet-stream\",\"ETag\":\"\\\"0fa7fde53aa37acefe5d66264a3d98e3\\\"\",\"LastModified\":\"2026-11-30T17:04:50Z\",\"Metadata\":{},\"ServerSideEncryption\":\"AES256\",\"VersionId\":\"Ec.EJSfajyLwPMOVrFMGnjhrH_jIDaVz\"}",
+                "outputDetails": {
+                    "truncated": false
+                }
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:05:31.212000-06:00",
+            "type": "ChoiceStateEntered",
+            "id": 237,
+            "previousEventId": 236,
+            "stateEnteredEventDetails": {
+                "name": "CheckSparkSeal",
+                "input": "{\"AcceptRanges\":\"bytes\",\"ContentLength\":72,\"ContentType\":\"application/octet-stream\",\"ETag\":\"\\\"0fa7fde53aa37acefe5d66264a3d98e3\\\"\",\"LastModified\":\"2026-11-30T17:04:50Z\",\"Metadata\":{},\"ServerSideEncryption\":\"AES256\",\"VersionId\":\"Ec.EJSfajyLwPMOVrFMGnjhrH_jIDaVz\"}",
+                "inputDetails": {
+                    "truncated": false
+                }
+            }
+        },
+        {
+            "timestamp": "2026-11-30T11:05:31.212000-06:00",
+            "type": "TaskStateExited",
+            "id": 236,
+            "previousEventId": 235,
+            "stateExitedEventDetails": {
+                "name": "HeadSparkSeal",
+                "output": "{\"AcceptRanges\":\"bytes\",\"ContentLength\":72,\"ContentType\":\"application/octet-stream\",\"ETag\":\"\\\"0fa7fde53aa37acefe5d66264a3d98e3\\\"\",\"LastModified\":\"2026-11-30T17:04:50Z\",\"Metadata\":{},\"ServerSideEncryption\":\"AES256\",\"VersionId\":\"Ec.EJSfajyLwPMOVrFMGnjhrH_jIDaVz\"}",
+                "outputDetails": {
+                    "truncated": false
+                }
+            }
+        }
+    ],
+    "NextToken": "eyJuZXh0VG9rZW4iOiBudWxsLCAiYm90b190cnVuY2F0ZV9hbW91bnQiOiAxMn0="
+}

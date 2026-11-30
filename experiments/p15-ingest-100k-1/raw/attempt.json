@@ -1,0 +1,46 @@
+{
+  "account": "762197749394",
+  "approval": {
+    "approvedLimitUsd": "1.95",
+    "budgetRemainingUsd": "15.22",
+    "deploymentReceiptSha256": "9c3e86e3f013eac455b730543e27e9e2274675c749569e9575dfbe588d848a46",
+    "runtimeStopAt": "2026-12-01T00:00:00Z"
+  },
+  "approvalGitCommit": "d4b48d9f89ba55e36806d3333eaca48da49e12de",
+  "attemptStartedAt": "2026-11-30T20:20:15Z",
+  "commit": "8aa7b9e9c6c8fc7b1c893b5961eb7958c3ed3f1a",
+  "deploymentReceiptSha256": "9c3e86e3f013eac455b730543e27e9e2274675c749569e9575dfbe588d848a46",
+  "environment": "course",
+  "experimentId": "ingestion",
+  "ingestion": {
+    "drainSamples": 3,
+    "expectedFirstWrites": 10500,
+    "maxChunks": 10500,
+    "maxMessages": 16,
+    "minChunks": 10000,
+    "priorDeadLetters": 0,
+    "priorVectors": 0,
+    "publication": {
+      "loadManifestsSha256": "9f2059e347b8aa64342b98be7e069ef2c31c2bca9f3486befb164a9079e98fee",
+      "prefix": "pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026"
+    },
+    "scaling": {
+      "countsInFlight": true,
+      "maxCapacity": 4,
+      "minCapacity": 0,
+      "targetPerTask": 1
+    }
+  },
+  "limits": {
+    "maxCostUsd": "1.95",
+    "pollSeconds": 30,
+    "workflowSeconds": 6600
+  },
+  "manifestSha256": "540a5a8e48be0972094ad67383f060ff137d7088a9056db0ce5232859fb999a1",
+  "mode": "vector-ingestion",
+  "profile": "scholarchain-project",
+  "region": "us-east-2",
+  "runId": "p15-ingest-100k-1",
+  "schemaVersion": 1,
+  "status": "STARTED"
+}

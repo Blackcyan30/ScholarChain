@@ -1,0 +1,282 @@
+{
+    "services": [
+        {
+            "serviceArn": "arn:aws:ecs:us-east-2:762197749394:service/scholarchain-course-runtime/worker",
+            "serviceName": "worker",
+            "clusterArn": "arn:aws:ecs:us-east-2:762197749394:cluster/scholarchain-course-runtime",
+            "loadBalancers": [],
+            "serviceRegistries": [],
+            "status": "ACTIVE",
+            "desiredCount": 0,
+            "runningCount": 0,
+            "pendingCount": 0,
+            "launchType": "FARGATE",
+            "platformVersion": "1.4.0",
+            "platformFamily": "Linux",
+            "taskDefinition": "arn:aws:ecs:us-east-2:762197749394:task-definition/scholarchain-course-worker:3",
+            "deploymentConfiguration": {
+                "deploymentCircuitBreaker": {
+                    "enable": true,
+                    "rollback": true
+                },
+                "maximumPercent": 100,
+                "minimumHealthyPercent": 0,
+                "strategy": "ROLLING",
+                "bakeTimeInMinutes": 0
+            },
+            "deployments": [
+                {
+                    "id": "ecs-svc/9619454865373006699",
+                    "status": "PRIMARY",
+                    "taskDefinition": "arn:aws:ecs:us-east-2:762197749394:task-definition/scholarchain-course-worker:3",
+                    "desiredCount": 0,
+                    "pendingCount": 0,
+                    "runningCount": 0,
+                    "failedTasks": 0,
+                    "createdAt": "2026-11-30T15:53:48.628000-06:00",
+                    "updatedAt": "2026-11-30T17:28:33.165000-06:00",
+                    "launchType": "FARGATE",
+                    "platformVersion": "1.4.0",
+                    "platformFamily": "Linux",
+                    "networkConfiguration": {
+                        "awsvpcConfiguration": {
+                            "subnets": [
+                                "subnet-0ba31056b71825514",
+                                "subnet-0ed8dc33f38d6d704"
+                            ],
+                            "securityGroups": [
+                                "sg-0612d9c0798da106d"
+                            ],
+                            "assignPublicIp": "DISABLED"
+                        }
+                    },
+                    "rolloutState": "COMPLETED",
+                    "rolloutStateReason": "ECS deployment ecs-svc/9619454865373006699 completed."
+                }
+            ],
+            "roleArn": "arn:aws:iam::762197749394:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS",
+            "events": [
+                {
+                    "id": "29ee515f-7a7c-4014-8b37-f5acf3cddecb",
+                    "createdAt": "2026-11-30T17:28:33.227000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "aa6c06ce-fd56-48b5-b41c-f6b9696cae82",
+                    "createdAt": "2026-11-30T17:28:23.770000-06:00",
+                    "message": "(service worker) has stopped 1 running tasks: (task 0314e12499d2441bb1afa50a43e31aff)."
+                },
+                {
+                    "id": "01c9609a-c51e-4aff-acb4-0e1eb0e4fd89",
+                    "createdAt": "2026-11-30T17:25:38.109000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "e23bd38b-3069-4c8c-9bb4-e1e1f117695f",
+                    "createdAt": "2026-11-30T17:25:29.142000-06:00",
+                    "message": "(service worker) has stopped 1 running tasks: (task c4b4c38d74ba4304b94f8ee9c2fa0439)."
+                },
+                {
+                    "id": "bf8bd352-685e-475b-82c3-b9d1259c6b2d",
+                    "createdAt": "2026-11-30T17:22:33.774000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "ccae63ca-e432-4d7d-8347-0fc5690258d0",
+                    "createdAt": "2026-11-30T17:22:24.409000-06:00",
+                    "message": "(service worker) has stopped 1 running tasks: (task 39e737365dc841bfaf22277a1c95e2c8)."
+                },
+                {
+                    "id": "962fe88a-a415-4e6c-8004-49d754af26bb",
+                    "createdAt": "2026-11-30T17:19:38.736000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "f80ef75f-62d3-4a39-8ed0-051bb39a5f52",
+                    "createdAt": "2026-11-30T17:19:29.899000-06:00",
+                    "message": "(service worker) has stopped 1 running tasks: (task 49813d1f2a90436db55b4489708e4028)."
+                },
+                {
+                    "id": "498f9330-9b83-4f89-9cda-748f7a8fdbc7",
+                    "createdAt": "2026-11-30T16:39:44.595000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "d18d462b-a18b-4fbc-9b52-91c90114218b",
+                    "createdAt": "2026-11-30T16:39:17.545000-06:00",
+                    "message": "(service worker) has started 2 tasks: (task 0314e12499d2441bb1afa50a43e31aff) (task c4b4c38d74ba4304b94f8ee9c2fa0439)."
+                },
+                {
+                    "id": "b8418442-1262-4e5f-abfc-1f0117e0163e",
+                    "createdAt": "2026-11-30T16:38:19.244000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "57d9c3ee-f6da-4e27-84b4-c68ef6eea259",
+                    "createdAt": "2026-11-30T16:36:32.195000-06:00",
+                    "message": "(service worker) has started 1 tasks: (task 49813d1f2a90436db55b4489708e4028)."
+                },
+                {
+                    "id": "d0ef1588-b510-4cf9-ac69-b196607c3e72",
+                    "createdAt": "2026-11-30T16:35:41.889000-06:00",
+                    "message": "(service worker) has started 1 tasks: (task 39e737365dc841bfaf22277a1c95e2c8)."
+                },
+                {
+                    "id": "430e146e-80bf-42e4-8cae-e1c7ef33c5fd",
+                    "createdAt": "2026-11-30T16:28:50.298000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "2e26866c-0935-43cf-951a-0df894ddd85c",
+                    "createdAt": "2026-11-30T16:28:40.496000-06:00",
+                    "message": "(service worker) has stopped 4 running tasks: (task ff1546f93a22482a945b984b12d6f038) (task 4a7cbbc39fb54f7e9231708785b7e1a4) (task b1cf9884f8d04d5b91acb7cde3267862) (task e0e861717b5d4759ba4da46ccf314b29)."
+                },
+                {
+                    "id": "4bc667ec-7266-4735-9051-2a3622b47a10",
+                    "createdAt": "2026-11-30T15:58:39.716000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "a229be10-5e67-40f0-84f9-c6c3195b87b3",
+                    "createdAt": "2026-11-30T15:58:39.715000-06:00",
+                    "message": "(service worker) (deployment ecs-svc/9619454865373006699) deployment completed."
+                },
+                {
+                    "id": "15201515-841a-41fb-b2a1-23fc0965df40",
+                    "createdAt": "2026-11-30T15:54:56.885000-06:00",
+                    "message": "(service worker) has started 1 tasks: (task e0e861717b5d4759ba4da46ccf314b29)."
+                },
+                {
+                    "id": "b6bfae87-6458-45bc-8b43-beb8399e2640",
+                    "createdAt": "2026-11-30T15:54:47.784000-06:00",
+                    "message": "(service worker) has started 3 tasks: (task 4a7cbbc39fb54f7e9231708785b7e1a4) (task b1cf9884f8d04d5b91acb7cde3267862) (task ff1546f93a22482a945b984b12d6f038)."
+                },
+                {
+                    "id": "a11420f7-58af-410c-8f2b-edc8fd3fbee9",
+                    "createdAt": "2026-11-30T15:54:05.615000-06:00",
+                    "message": "(service worker) has stopped 4 running tasks: (task 4ec88fbdd6cc44338b99989daf84f7a8) (task c96ba78c0e604bfb961d8fff9a3c1767) (task b23ac50ac7854863a53c12d576a702be) (task 82594f6c67584f96a7edc487f5587a6d)."
+                },
+                {
+                    "id": "1077095b-db82-43eb-ac4a-8b2e75c31848",
+                    "createdAt": "2026-11-30T14:27:39.414000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "9ea4952f-9321-4df9-920e-3ddc34004c27",
+                    "createdAt": "2026-11-30T14:27:20.730000-06:00",
+                    "message": "(service worker) has started 2 tasks: (task 82594f6c67584f96a7edc487f5587a6d) (task c96ba78c0e604bfb961d8fff9a3c1767)."
+                },
+                {
+                    "id": "ce70b84f-345e-4ded-8638-e602f18a7e39",
+                    "createdAt": "2026-11-30T14:25:57.274000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "1d391fcc-386b-4024-b668-bfb3199470ba",
+                    "createdAt": "2026-11-30T14:24:36.759000-06:00",
+                    "message": "(service worker) has started 1 tasks: (task b23ac50ac7854863a53c12d576a702be)."
+                },
+                {
+                    "id": "7abe0e25-b42a-4178-9a42-d30590be42af",
+                    "createdAt": "2026-11-30T14:23:35.006000-06:00",
+                    "message": "(service worker) has started 1 tasks: (task 4ec88fbdd6cc44338b99989daf84f7a8)."
+                },
+                {
+                    "id": "9fca6d7c-e3b5-4164-a752-f3d7145d0310",
+                    "createdAt": "2026-11-30T14:19:37.459000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "9338f5c0-0606-485f-ab73-ae4072640e7e",
+                    "createdAt": "2026-11-30T14:19:28.097000-06:00",
+                    "message": "(service worker) has stopped 1 running tasks: (task 67e554bdb9db40b88afed5c6a7641915)."
+                },
+                {
+                    "id": "da1074ac-2ece-4bf1-aea7-c2b592e29ce9",
+                    "createdAt": "2026-11-30T14:06:59.048000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "6cf3c5f1-8c50-464a-bf5f-58839a598401",
+                    "createdAt": "2026-11-30T14:06:59.047000-06:00",
+                    "message": "(service worker) (deployment ecs-svc/2140308831053283642) deployment completed."
+                },
+                {
+                    "id": "12f90e0f-b21c-4055-9dc9-94b96cb62e48",
+                    "createdAt": "2026-11-30T14:03:01.053000-06:00",
+                    "message": "(service worker) has started 1 tasks: (task 67e554bdb9db40b88afed5c6a7641915)."
+                },
+                {
+                    "id": "6dfd626e-474f-474c-9188-e7ca68f3522d",
+                    "createdAt": "2026-11-30T14:02:20.928000-06:00",
+                    "message": "(service worker) stopped 1 pending tasks."
+                },
+                {
+                    "id": "6fd9fd91-98b6-451a-95fd-5611e50a7af1",
+                    "createdAt": "2026-11-30T14:02:12.178000-06:00",
+                    "message": "(service worker) has started 1 tasks: (task d4df6f10ec76495bb9644c50bc84e5f3)."
+                },
+                {
+                    "id": "c6f35107-08a0-459c-9f70-5673c7c3ec63",
+                    "createdAt": "2026-11-30T13:00:33.693000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "850bd2aa-a896-4cd9-87ce-ac54d36f83aa",
+                    "createdAt": "2026-11-30T13:00:23.835000-06:00",
+                    "message": "(service worker) has stopped 1 running tasks: (task 572155d611c74263aefd7d206c9f0ee8)."
+                },
+                {
+                    "id": "3069bc19-cb45-4b92-8ce2-ba360f223f4e",
+                    "createdAt": "2026-11-30T12:46:06.293000-06:00",
+                    "message": "(service worker) has reached a steady state."
+                },
+                {
+                    "id": "4ac76c63-7d6b-4508-b246-806fb7db4233",
+                    "createdAt": "2026-11-30T12:46:06.292000-06:00",
+                    "message": "(service worker) (deployment ecs-svc/5303677886579971889) deployment completed."
+                },
+                {
+                    "id": "6049338b-80cd-4eb7-8985-7ae97f9b37e3",
+                    "createdAt": "2026-11-30T12:43:48.109000-06:00",
+                    "message": "(service worker) has started 1 tasks: (task 572155d611c74263aefd7d206c9f0ee8)."
+                }
+            ],
+            "createdAt": "2026-11-30T12:43:31.701000-06:00",
+            "currentServiceRevisions": [
+                {
+                    "arn": "arn:aws:ecs:us-east-2:762197749394:service-revision/scholarchain-course-runtime/worker/9619454865373006699",
+                    "requestedTaskCount": 0,
+                    "runningTaskCount": 0,
+                    "pendingTaskCount": 0
+                }
+            ],
+            "placementConstraints": [],
+            "placementStrategy": [],
+            "networkConfiguration": {
+                "awsvpcConfiguration": {
+                    "subnets": [
+                        "subnet-0ba31056b71825514",
+                        "subnet-0ed8dc33f38d6d704"
+                    ],
+                    "securityGroups": [
+                        "sg-0612d9c0798da106d"
+                    ],
+                    "assignPublicIp": "DISABLED"
+                }
+            },
+            "healthCheckGracePeriodSeconds": 0,
+            "schedulingStrategy": "REPLICA",
+            "deploymentController": {
+                "type": "ECS"
+            },
+            "createdBy": "arn:aws:iam::762197749394:role/managed/AccountFullAccessRole",
+            "enableECSManagedTags": false,
+            "propagateTags": "SERVICE",
+            "enableExecuteCommand": false,
+            "availabilityZoneRebalancing": "DISABLED",
+            "resourceManagementType": "CUSTOMER"
+        }
+    ],
+    "failures": []
+}

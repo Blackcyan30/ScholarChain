@@ -1,0 +1,47 @@
+{
+  "account": "762197749394",
+  "approval": {
+    "approvedLimitUsd": "1.40",
+    "deploymentReceiptSha256": "fd6e625aee1cc9f6d04f6d1769ab85007845370f2ef95e96a168552d9cc084a2",
+    "estimatedCostUsd": "1.40",
+    "gate": "docs/agent-runs/phase-15/human-gate.md",
+    "planSha256": "4e9c92ad690fa4bf49513e12a01dfa11267076d792686a10f472758b3ff91f60",
+    "profile": "scholarchain-project"
+  },
+  "awsStatus": "SUCCEEDED",
+  "clusterReconciliation": {
+    "clusterName": "scholarchain-course-bounded-pipeline-p15-spark-100k-2",
+    "releaseLabel": "emr-spark-8.2.0",
+    "workflowTag": "scholarchain-course-bounded-pipeline"
+  },
+  "clusterTermination": {
+    "clusterId": "j-0024586DJ4W50SFQTJF",
+    "endedAt": "2026-11-30T17:06:45.207000+00:00",
+    "releaseLabel": "emr-spark-8.2.0",
+    "state": "TERMINATED"
+  },
+  "commit": "76b58b1b28c023c5977c839fc46875507b5d1e41",
+  "definitionSha256": "07297dce3bb5337211dc423711cc021b35639ad4d694b0af3159e1958965a8a0",
+  "environment": "course",
+  "executionArn": "arn:aws:states:us-east-2:762197749394:execution:scholarchain-course-bounded-pipeline:p15-spark-100k-2",
+  "output": {
+    "clusterId": "j-0024586DJ4W50SFQTJF",
+    "codeVersion": "76b58b1b28c023c5977c839fc46875507b5d1e41",
+    "datasetSnapshot": "2026-11-01",
+    "evidencePrefix": "s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/",
+    "logUri": "s3://scholarchain-course-762197749394-us-east-2-log/emr/j-0024586DJ4W50SFQTJF/",
+    "manifestS3Uri": "s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/_run-manifest.json",
+    "mode": "spark-j09",
+    "publicationSealS3Uri": "s3://scholarchain-course-762197749394-us-east-2-graph/pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026/_SUCCESS",
+    "releaseLabel": "emr-spark-8.2.0",
+    "runId": "p15-spark-100k-2"
+  },
+  "region": "us-east-2",
+  "runId": "p15-spark-100k-2",
+  "startedAt": "2026-11-30T10:32:50.236000-06:00",
+  "stateMachineArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline",
+  "stateMachineVersionArn": "arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline:9",
+  "status": "VALIDATION_FAILED",
+  "stoppedAt": "2026-11-30T11:07:33.622000-06:00",
+  "traceHeader": "Root=1-6b0da526-67cf343ec5a09a6867cf3331;Parent=fdaf5a46d29271fd;Sampled=0"
+}
