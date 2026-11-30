@@ -335,3 +335,20 @@ run "an_unknown_replay_scope_is_refused" {
 
   expect_failures = [var.runtime_graph_replay_scope]
 }
+
+# P15-T59: the service discovery services carry no deprecated health_check_custom_config, which
+# Cloud Map drops and which would force a replacement on every later plan.
+run "service_discovery_has_no_custom_health_check_block" {
+  command = plan
+
+  variables {
+    enable_public_ingress           = true
+    ingress_ipv4_cidrs              = ["198.51.100.7/32"]
+    runtime_ingress_certificate_arn = "arn:aws:acm:us-east-2:111122223333:certificate/11111111-1111-1111-1111-111111111111"
+  }
+
+  assert {
+    condition     = alltrue([for service in aws_service_discovery_service.runtime : length(service.health_check_custom_config) == 0])
+    error_message = "Cloud Map services must not declare the deprecated custom health check."
+  }
+}

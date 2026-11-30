@@ -295,7 +295,10 @@ resource "aws_service_discovery_service" "runtime" {
     }
   }
 
-  health_check_custom_config {}
+  # P15-T59: no health_check_custom_config. The block is deprecated and forces replacement, and
+  # Cloud Map no longer returns it (get-service shows HealthCheckCustomConfig null for the services
+  # created on 2026-11-30), so keeping it planned a replacement of every service on each plan,
+  # which plan.sh and the window retirement refuse. ECS still reports task health to Cloud Map.
 }
 
 resource "aws_ecs_task_definition" "runtime" {
