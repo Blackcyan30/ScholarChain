@@ -44,7 +44,7 @@ class BoundedWorkflowRenderTest(unittest.TestCase):
 
     def render(self, settings, *, accepts_runs=True, emr_policy=False, window=None,
                launch_policy=False, pointer=False, retired=False, timeout=False, binding=False,
-               cleanup=False, definition=False):
+               cleanup=False, definition=False, extra=None):
         # Resolve real workflow expressions against concrete fixture resource attributes.
         workflow_source = (COURSE / "workflow.tf").read_text()
         workflow = workflow_source.split('\nresource "aws_sfn_', 1)[0]
@@ -126,7 +126,7 @@ locals {
             "bounded_pipeline": settings, "pipeline_accepts_new_runs": accepts_runs,
             "course_window_admission": window, "course_retire_nat": retired,
             "course_retire_neptune": retired, "course_cleanup_enabled": cleanup,
-        })
+        } | (extra or {}))
 
     @staticmethod
     def settings():
@@ -776,6 +776,9 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
         argv = self.spark_command(spark)
         self.assertIn("spark.dynamicAllocation.enabled=false", argv)
         self.assertEqual(argv[argv.index("--num-executors") + 1], "2")
+        self.assertEqual(argv[argv.index("--executor-memory") + 1], "2g")
+        self.assertEqual(argv[argv.index("--deploy-mode") + 1], "cluster")
+        self.assertNotIn("--driver-memory", argv)
         self.assertEqual(argv[argv.index("--partitions") + 1], "2")
         self.assertEqual(spark["RunSpark"]["TimeoutSeconds"], 600)
         self.assertEqual(argv[argv.index("--max-input-bytes") + 1], "2147483648")
@@ -795,10 +798,29 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
     # Run window per size: (Hadoop execution, Hadoop step, Hadoop job, Spark execution, Spark step).
     WINDOWS = {
         "baseline": (6000, 3000, "2000", 4800, 1800),
-        "integrated": (7200, 4200, "3200", 7200, 4200),
+        # P15-T26: the integrated Spark step timed out at 4200 s, so it gets 6600 s (window 9600 s).
+        "integrated": (7200, 4200, "3200", 9600, 6600),
         "burst": (7200, 4200, "3200", 10800, 7800),
     }
-    TOTAL_WINDOW = {"baseline": 10800, "integrated": 14400, "burst": 18000}
+    TOTAL_WINDOW = {"baseline": 10800, "integrated": 16800, "burst": 18000}
+    # Fixed executors per size: (count, memory, deploy mode, driver memory, AM memory). The
+    # integrated core node is one m6g.xlarge (11712 MiB NodeManager): with the driver in client
+    # mode on the primary, the 512m + 384m ExecutorLauncher AM plus 4 x (2304 + 384) MiB is
+    # 11648 MiB, 64 MiB spare (P15-T26-R2; 2400m would need 12032 and start only 3).
+    EXECUTORS = {"sample": ("2", "2g", "cluster", None, None),
+                 "baseline": ("2", "2g", "cluster", None, None),
+                 "integrated": ("4", "2304m", "client", "3g", "512m")}
+    CORE_NODE_MIB = 11712
+    OVERHEAD_MIB = 384
+
+    def test_the_integrated_core_node_fits_the_am_and_every_executor(self):
+        count, memory, _, _, am = self.EXECUTORS["integrated"]
+        mib = {"512m": 512, "2304m": 2304}
+        total = (mib[am] + self.OVERHEAD_MIB) + int(count) * (mib[memory] + self.OVERHEAD_MIB)
+        self.assertEqual(total, 11648)
+        self.assertLessEqual(total, self.CORE_NODE_MIB)
+        self.assertGreater((mib[am] + self.OVERHEAD_MIB) + int(count) * (2400 + self.OVERHEAD_MIB),
+                           self.CORE_NODE_MIB)
     FLOOR = {"baseline": "100000", "integrated": "100000", "burst": "250000"}
 
     def settings_for(self, size, mode):
@@ -867,7 +889,23 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
                         self.assertEqual(argv[argv.index("--partitions") + 1], "16")
                         if size != "burst":
                             self.assertIn("spark.dynamicAllocation.enabled=false", argv)
-                            self.assertEqual(argv[argv.index("--num-executors") + 1], "2")
+                            count, memory, mode_flag, driver, am = self.EXECUTORS[size]
+                            self.assertEqual(argv[argv.index("--num-executors") + 1], count)
+                            self.assertEqual(argv[argv.index("--executor-memory") + 1], memory)
+                            self.assertEqual(argv[argv.index("--executor-cores") + 1], "1")
+                            self.assertEqual(argv[argv.index("--deploy-mode") + 1], mode_flag)
+                            am_conf = [value for value in argv if value.startswith("spark.yarn.am.memory=")]
+                            if driver is None:
+                                self.assertNotIn("--driver-memory", argv)
+                                self.assertEqual(am_conf, [])
+                            else:
+                                self.assertEqual(argv.count("--driver-memory"), 1)
+                                self.assertEqual(argv[argv.index("--driver-memory") + 1], driver)
+                                self.assertEqual(am_conf, [f"spark.yarn.am.memory={am}"])
+                        else:
+                            self.assertEqual(argv[argv.index("--executor-memory") + 1], "2g")
+                            self.assertEqual(argv[argv.index("--deploy-mode") + 1], "cluster")
+                            self.assertNotIn("--driver-memory", argv)
 
     def test_accepted_work_floors_match_the_dataset_manifest(self):
         text = (ROOT / "datasets" / "dataset-manifest.yaml").read_text()
@@ -897,12 +935,19 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
         worst = {size: self.worst_case_dollars(size) for size in self.WINDOWS}
         # STATUS.md assumed EMR plus NAT of 3 h (A), 4 h with 5 h NAT (integrated), and 5 h with
         # 4 Spot node-hours (B); the combined estimate was $15.62 against a $20 planning limit.
+        # P15-T26: the integrated Spark window grew by 40 min (step 4200 to 6600 s), so the
+        # integrated row now assumes 4 h 40 min of EMR, and the $15.62 base grows by the same
+        # amount, so the $20 guard still counts the longer window (review P15-T26 MINOR 1).
+        planned_integrated = 4 * self.PAIR_PER_HOUR + 5 * self.NAT_PER_HOUR
         assumed = {
             "baseline": 3 * (self.PAIR_PER_HOUR + self.NAT_PER_HOUR),
-            "integrated": 4 * self.PAIR_PER_HOUR + 5 * self.NAT_PER_HOUR,
+            "integrated": (4 + 2 / 3) * self.PAIR_PER_HOUR + 5 * self.NAT_PER_HOUR,
             "burst": 5 * self.PAIR_PER_HOUR + 4 * self.SPOT_NODE_PER_HOUR + 5 * self.NAT_PER_HOUR,
         }
-        combined = 15.62 + sum(max(0.0, worst[size] - assumed[size]) for size in worst)
+        base = 15.62 + (assumed["integrated"] - planned_integrated)
+        self.assertAlmostEqual(base, 15.62 + 2 / 3 * self.PAIR_PER_HOUR)
+        self.assertGreaterEqual(base - 15.62, worst["integrated"] - planned_integrated)
+        combined = base + sum(max(0.0, worst[size] - assumed[size]) for size in worst)
         self.assertLessEqual(combined, 20.0)
         # Each profile on its own stays close to what the budget table assumed.
         self.assertLessEqual(worst["integrated"], assumed["integrated"] + 1e-9)
@@ -1108,6 +1153,28 @@ evaluate().catch(error => { console.error(error); process.exitCode = 1 })
         graph = self.graph_settings()
         with self.assertRaisesRegex(AssertionError, "configure only approved Hadoop inputs"):
             self.render(graph | {"spark": capped(11000)["spark"]})
+
+    def test_the_vector_floor_is_a_reviewed_variable_with_the_spec_default(self):
+        # P15-T26: an instructor-approved smaller corpus lowers this Terraform floor by tfvars.
+        # The experiment drafts also pin minChunks 10000 (experiments/phase15-course
+        # validate_drafts.py and integrated.json, experiment-engineer), so they change too.
+        settings = self.spark_settings() | {"run_size": "integrated"}
+
+        def capped(value):
+            return settings | {"spark": settings["spark"] | {"max_vector_documents": value}}
+
+        lowered = {"pipeline_min_vector_documents": 9000}
+        self.assertEqual(self.spark_command(self.render(capped(9000), extra=lowered))[-1], "9000")
+        for bad, floor in ((8999, lowered), (9999, None)):
+            with self.subTest(bad=bad, floor=floor), self.assertRaisesRegex(
+                AssertionError, "vector document cap",
+            ):
+                self.render(capped(bad), extra=floor)
+        for floor in (0, 50001, 9000.5):
+            with self.subTest(floor=floor), self.assertRaisesRegex(
+                AssertionError, "reviewed vector document floor",
+            ):
+                self.render(capped(10000), extra={"pipeline_min_vector_documents": floor})
 
     def test_the_signed_binding_carries_the_vector_cap_only_when_set(self):
         # P15-T14: the independent readback compares the Spark manifest with this value.

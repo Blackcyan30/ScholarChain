@@ -158,12 +158,24 @@ variable "bounded_pipeline" {
     condition = try(var.bounded_pipeline.spark.max_vector_documents == null, true) || try(
       floor(var.bounded_pipeline.spark.max_vector_documents) == var.bounded_pipeline.spark.max_vector_documents &&
       var.bounded_pipeline.spark.max_vector_documents >= 1 && var.bounded_pipeline.spark.max_vector_documents <= 50000 &&
-      # A larger run must export the spec's minimum of 10,000 vectors, so a typo fails here,
-      # not in the ingestion check after the Spark spend.
-      (var.bounded_pipeline.run_size == "sample" || var.bounded_pipeline.spark.max_vector_documents >= 10000),
+      # A larger run must export at least the reviewed vector floor (the spec's 10,000 unless
+      # the instructor approved less), so a typo fails here, not after the Spark spend.
+      (var.bounded_pipeline.run_size == "sample" || var.bounded_pipeline.spark.max_vector_documents >= var.pipeline_min_vector_documents),
       false,
     )
-    error_message = "Set the Spark vector document cap to a whole number from 1 to 50000 (at least 10000 for a non-sample run), or leave it unset."
+    error_message = "Set the Spark vector document cap to a whole number from 1 to 50000 (at least pipeline_min_vector_documents for a non-sample run), or leave it unset."
+  }
+}
+
+variable "pipeline_min_vector_documents" {
+  description = "Reviewed floor for the Spark vector document cap of a non-sample run: the spec's 10,000 text chunks. Lower it only for a smaller corpus with written instructor approval (spec: a smaller final scale requires instructor approval and an explanation of the limiting factor)."
+  type        = number
+  default     = 10000
+  nullable    = false
+
+  validation {
+    condition     = floor(var.pipeline_min_vector_documents) == var.pipeline_min_vector_documents && var.pipeline_min_vector_documents >= 1 && var.pipeline_min_vector_documents <= 50000
+    error_message = "Set the reviewed vector document floor to a whole number from 1 to 50000."
   }
 }
 
@@ -230,8 +242,25 @@ locals {
 
   # Run size selects capacity, time limits and the accepted-works floor. The Hadoop and Spark
   # executions each run their own cluster, so each gets its own window and the two sum to the
-  # run window: baseline 3 h, integrated 4 h, burst 5 h. A window covers cluster start (24 polls),
-  # the step, the seal check and one 1440 s termination, so a step limit is its window minus 3000 s.
+  # run window: baseline 3 h, integrated 4 h 40 min, burst 5 h. A window covers cluster start
+  # (24 polls), the step, the seal check and one 1440 s termination, so a step limit is its window
+  # minus 3000 s. P15-T26: the integrated Spark stage timed out at its 4200 s step on 2026-11-30,
+  # so it gets 6600 s (window 9600 s), still under the 10800 s burst ceiling.
+  # Spark executors (fixed sizes only; burst uses dynamic allocation): the core node is one
+  # m6g.xlarge whose NodeManager offers 11712 MiB and 4 vCores (p15-spark-100k-1 node log); the
+  # primary runs no NodeManager. YARN uses the DefaultResourceCalculator (memory only, minimum
+  # allocation 1 MiB, RM log). A cluster-mode driver would take 2432 MiB (2048m + 384m) of the
+  # core node, so integrated runs the driver in client mode on the primary (the EMR step process).
+  # Client mode still places the ExecutorLauncher AM on the core node: spark.yarn.am.memory is
+  # pinned at 512m (its default) plus 384m overhead = 896 MiB. With 4 x 1 core x 2304m executors
+  # the core node holds 896 + 4 x (2304 + 384) = 11648 of 11712 MiB (64 spare); 2400m would need
+  # 12032 and start only 3 (review P15-T26-R1). vCores are not enforced, so AM + 4 executors run.
+  # The primary (15613 MiB) had about 7.1 GiB free at 14:15 on p15-spark-100k-1 (process RSS sum
+  # 8463 MiB, instance-state log; ResourceManager, proxy and JobHistoryServer at -Xmx2401m,
+  # NameNode -Xmx1766m), and the cluster-mode spark-submit client (558 MiB RSS) goes away. The
+  # driver gets 3g heap, about 3.75 GiB with native memory and its 64 S3 copy threads (spark
+  # P15-T24 publishes about 200,000 objects from the driver), which fits that headroom.
+  # The driver output moves from YARN container 000001 to the step's stdout and stderr.
   # Only the burst Spark stage adds Spot task nodes; every other size keeps the fixed On-Demand pair.
   # min_accepted_works is the J01 ACCEPTED_RECORDS floor. It mirrors dataset-manifest.yaml
   # bounded_producer.accepted_floors per bound (integrated-100k = 100,000, burst-250k = 250,000);
@@ -243,24 +272,33 @@ locals {
       hadoop_execution_timeout = 3420, spark_execution_timeout = 3420,
       hadoop_step_timeout      = 960, spark_step_timeout = 600,
       hadoop_run_timeout       = 360, publish_timeout = 150, spark_partitions = 2,
+      spark_executors          = 2, spark_executor_memory = "2g",
+      spark_deploy_mode        = "cluster", spark_driver_memory = null, spark_am_memory = null,
     }
     baseline = {
       larger                   = true, spot_tasks = false, min_accepted_works = 100000,
       hadoop_execution_timeout = 6000, spark_execution_timeout = 4800,
       hadoop_step_timeout      = 3000, spark_step_timeout = 1800,
       hadoop_run_timeout       = 2000, publish_timeout = 600, spark_partitions = 16,
+      spark_executors          = 2, spark_executor_memory = "2g",
+      spark_deploy_mode        = "cluster", spark_driver_memory = null, spark_am_memory = null,
     }
     integrated = {
       larger                   = true, spot_tasks = false, min_accepted_works = 100000,
-      hadoop_execution_timeout = 7200, spark_execution_timeout = 7200,
-      hadoop_step_timeout      = 4200, spark_step_timeout = 4200,
+      hadoop_execution_timeout = 7200, spark_execution_timeout = 9600,
+      hadoop_step_timeout      = 4200, spark_step_timeout = 6600,
       hadoop_run_timeout       = 3200, publish_timeout = 600, spark_partitions = 16,
+      spark_executors          = 4, spark_executor_memory = "2304m",
+      spark_deploy_mode        = "client", spark_driver_memory = "3g", spark_am_memory = "512m",
     }
     burst = {
       larger                   = true, spot_tasks = true, min_accepted_works = 250000,
       hadoop_execution_timeout = 7200, spark_execution_timeout = 10800,
       hadoop_step_timeout      = 4200, spark_step_timeout = 7800,
       hadoop_run_timeout       = 3200, publish_timeout = 600, spark_partitions = 16,
+      # Dynamic allocation sets the count; spark_executors stays only for one profile shape.
+      spark_executors   = 2, spark_executor_memory = "2g",
+      spark_deploy_mode = "cluster", spark_driver_memory = null, spark_am_memory = null,
     }
   }
   pipeline_profile = local.pipeline_profiles[local.pipeline_run_size]

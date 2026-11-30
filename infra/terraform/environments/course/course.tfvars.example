@@ -96,10 +96,16 @@ evidence_archive_operator_role_arn = "arn:aws:iam::111122223333:role/managed/Acc
 #     start_year               = 1989
 #     end_year                 = 2026
 #     # Optional: the signed S3 Vectors document cap (--max-vector-documents), 1 to 50000;
-#     # the Phase 15 integrated run signs 11000 to match the ingestion maxChunks.
-#     # max_vector_documents   = 11000
+#     # the Phase 15 integrated run signs 10500 to match the ingestion maxChunks. A non-sample
+#     # run needs at least pipeline_min_vector_documents.
+#     # max_vector_documents   = 10500
 #   }
 # }
+
+# The reviewed vector floor for a non-sample cap: the spec's 10,000 text chunks. Lower it only
+# for a smaller corpus with the instructor's written approval (P15-T26); the experiment
+# drafts' minChunks (experiments/phase15-course) must then change with it.
+# pipeline_min_vector_documents = 10000
 
 # Phase 15 (P15-T1), all opt-in. The bounded corpus fetch job. Once applied, keep it set in
 # every later plan: the deploy path refuses the deletes that dropping it would plan.

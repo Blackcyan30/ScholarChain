@@ -87,8 +87,13 @@ locals {
     "--reducers", "1", "--max-record-bytes", "1048576", "--max-split-bytes", "8388608",
   ] : []
   pipeline_spark_args = local.pipeline_spark_stage ? concat([
-    "spark-submit", "--master", "yarn", "--deploy-mode", "cluster",
+    "spark-submit", "--master", "yarn", "--deploy-mode", local.pipeline_profile.spark_deploy_mode,
     "--class", "scholarchain.spark.SparkExportMain",
+    ], local.pipeline_profile.spark_driver_memory == null ? [] : [
+    # Integrated only: the client-mode driver on the primary node and the core node's
+    # ExecutorLauncher AM, both sized explicitly (emr.tf).
+    "--driver-memory", local.pipeline_profile.spark_driver_memory,
+    "--conf", "spark.yarn.am.memory=${local.pipeline_profile.spark_am_memory}",
     ], local.pipeline_profile.spot_tasks ? [
     "--conf", "spark.dynamicAllocation.enabled=true",
     "--conf", "spark.dynamicAllocation.minExecutors=${local.pipeline_scaling.min_executors}",
@@ -96,10 +101,12 @@ locals {
     "--conf", "spark.dynamicAllocation.maxExecutors=${local.pipeline_scaling.max_executors}",
     "--conf", "spark.shuffle.service.enabled=true",
     "--conf", "spark.shuffle.service.removeShuffle=true",
-    "--executor-cores", "1", "--executor-memory", "2g",
+    "--executor-cores", "1", "--executor-memory", local.pipeline_profile.spark_executor_memory,
     ] : [
+    # Fixed sizes: the run size's executor count and memory, sized to the core node (emr.tf).
     "--conf", "spark.dynamicAllocation.enabled=false",
-    "--num-executors", "2", "--executor-cores", "1", "--executor-memory", "2g",
+    "--num-executors", tostring(local.pipeline_profile.spark_executors),
+    "--executor-cores", "1", "--executor-memory", local.pipeline_profile.spark_executor_memory,
     ], [
     "s3://${aws_s3_bucket.lake["artifact"].bucket}/${local.pipeline_spark_jar}",
     "--j09", "s3://${aws_s3_bucket.lake["curated"].bucket}/${local.pipeline_spark_input}j09/",

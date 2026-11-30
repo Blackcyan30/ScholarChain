@@ -5,6 +5,8 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.CreateFlag;
 import org.apache.hadoop.fs.FSDataInputStream;
@@ -20,7 +22,9 @@ import org.apache.hadoop.util.Progressable;
 public final class LocalCloudFileSystem extends FileSystem {
     private static final String HEADER = "fs.s3a.create.header";
     private static final String EXCLUSIVE = "fs.option.create.conditional.overwrite";
-    private final Map<Path, Map<String, byte[]>> attributes = new HashMap<>();
+    // P15-T30: the Spark publication creates objects from up to 64 threads at once; a plain
+    // HashMap can drop a put during a resize, which surfaced as a false metadata mismatch.
+    private final ConcurrentMap<Path, Map<String, byte[]>> attributes = new ConcurrentHashMap<>();
     private FileSystem files;
     private URI uri;
     private Path directory;
@@ -132,7 +136,8 @@ public final class LocalCloudFileSystem extends FileSystem {
                 }
             }
             FSDataOutputStream output = LocalCloudFileSystem.this.create(path, false);
-            attributes.put(local(path), headers);
+            // The create-only call above succeeded, so this path is new; publish an immutable copy.
+            attributes.put(local(path), Map.copyOf(headers));
             return output;
         }
     }
