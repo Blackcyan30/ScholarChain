@@ -15,7 +15,7 @@ python3 -B -m unittest discover -s load-tests/phase15-query-load/tests
 
 | Draft | Plan A workload | Timeout | Expected | Limit |
 | --- | --- | ---: | ---: | ---: |
-| [Integrated](integrated.json) | Up to 102,000 works (floor 100,000) and 10,000 distinct chunks | 6 h | $2.40 | $4.55 |
+| [Integrated](integrated.json) | Up to 102,000 works (floor 100,000) and 10,000 distinct chunks | 6 h | $2.40 | $4.59 |
 | [A](a-baseline.json) | Reuses the integrated Hadoop and Spark trace at fixed 1 + 1 capacity | 4 h (reused) | $0.00 | $0.00 |
 | [B](b-burst.json) | Up to 255,000 works (floor 250,000), target 1 million coauthor edges | 5 h | $1.80 | $3.75 |
 | [C](c-embedding-backlog.json) | The integrated 10,000 chunks as 16 shard messages, target 4 per task | 4 h (reused) | $0.00 | $0.00 |
@@ -23,14 +23,16 @@ python3 -B -m unittest discover -s load-tests/phase15-query-load/tests
 | [E](e-retrieval-modes.json) | 30 cases in three modes, 90 POSTs, <=900 evidence reads | 30 min | $0.30 | $0.30 |
 | [F](f-recovery.json) | One failed message and <=2 valid publishes | 30 min | $0.30 | $0.30 |
 
-The manifests total $5.20 expected and $9.65 at their limits.
-The integrated limit is the cut list's $3.69 plus one hour at the $0.86/h everything-up
-rate, because its timeout is 6 h: EMR 1.5 h and the loader 0.4 h, then up to 4 h of
+The manifests total $5.20 expected and $9.69 at their limits.
+The integrated timeout is 6 h: EMR 1.5 h and the loader 0.4 h, then up to 4 h of
 ingestion.
+Its limit is the cut list's $3.69 worst case plus 2 more NAT hours at $0.050 and 2 more
+hours of Neptune (2 NCU), ALB and ECS at $0.40: $3.69 + $0.10 + $0.80 = $4.59.
+`validate_drafts.py` recomputes that figure from `cost_limit_basis` in `integrated.json`.
 D, E and F run back to back in one shared 1.5 h window after the integrated ingestion
 drains; the window adds $0.55 expected and $1.36 at its limit.
 Plan A's other rows (corpus fetch $0.05 to $0.15, retained resources $1.20 to $2.70) have
-no manifest here; with them Plan A is $7.00 expected and $13.86 worst case.
+no manifest here; with them Plan A is $7.00 expected and $13.90 worst case.
 All figures are estimates before prior spend, taxes, and credits.
 A and C add no run: A is derived from the integrated trace when every baseline control
 holds (otherwise its $1.50 fallback needs its own sign-off), and C is observed during the

@@ -26,7 +26,7 @@ COST_BASIS = ("docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0
               "#3-three-plans")
 # name: (operation, expected USD, cost limit USD, timeout seconds, spec lines served)
 EXPECTED = {
-    "integrated": ("integrated_pipeline", "2.40", "4.55", 21600, [461, 463]),
+    "integrated": ("integrated_pipeline", "2.40", "4.59", 21600, [461, 463]),
     "a-baseline": ("baseline_from_integrated_trace", "0.00", "0.00", 14400, [2016, 2017]),
     "b-burst": ("hadoop_spark_burst", "1.80", "3.75", 18000, [2020, 2021, 2022, 462]),
     "c-embedding-backlog": ("embedding_backlog_from_integrated_ingestion", "0.00", "0.00",
@@ -36,9 +36,30 @@ EXPECTED = {
     "f-recovery": ("embedding_recovery", "0.30", "0.30", 1800, [2037, 2038]),
 }
 PLAN_A_EXPECTED = Decimal("5.20")
-PLAN_A_LIMIT = Decimal("9.65")
-# A limit above the cut list's worst case states why (the integrated 6 h timeout).
-COST_LIMIT_BASIS = {"integrated": str}
+PLAN_A_LIMIT = Decimal("9.69")
+# A limit above the cut list's worst case states why (the integrated 6 h timeout), and the
+# validator recomputes it from the cut-list prices so it cannot drift.
+INTEGRATED_PRICES = {
+    "cut_list_worst_usd": "3.69", "cut_list_nat_seconds": 14400,
+    "cut_list_neptune_alb_ecs_seconds": 10800, "nat_usd_per_hour": "0.050",
+    "neptune_2ncu_usd_per_hour": "0.3216", "alb_usd_per_hour": "0.0405",
+    "ecs_usd_per_hour": "0.0379",
+}
+COST_LIMIT_BASIS = {"integrated": dict(INTEGRATED_PRICES, sources=str, arithmetic=str)}
+
+
+def integrated_cost_limit(draft):
+    """Cut-list worst case plus the extra NAT and Neptune, ALB and ECS hours, in cents up."""
+    basis, limits = draft["cost_limit_basis"], draft["limits"]
+    hour = Decimal(3600)
+    window_rate = sum(Decimal(basis[key]) for key in (
+        "neptune_2ncu_usd_per_hour", "alb_usd_per_hour", "ecs_usd_per_hour"))
+    extra_nat = (Decimal(limits["nat_seconds"]) - basis["cut_list_nat_seconds"]) / hour
+    extra_window = (Decimal(limits["priced_neptune_alb_seconds"])
+                    - basis["cut_list_neptune_alb_ecs_seconds"]) / hour
+    total = Decimal(basis["cut_list_worst_usd"]) + extra_nat * Decimal(
+        basis["nat_usd_per_hour"]) + extra_window * window_rate
+    return total.quantize(Decimal("0.01"), rounding="ROUND_CEILING")
 # Expected serial integrated path before ingestion (cut list): EMR 1.5 h plus loader 0.4 h.
 PRE_INGESTION_SECONDS = 6840
 # Neptune and the ALB are up from the loader (0.4 h) through ingestion, with 30 min margin.
@@ -409,6 +430,12 @@ def validate_draft(name, draft, expected):
     verify_serves(draft["serves"])
     require(Decimal(draft["estimated_cost_usd"]) <= Decimal(draft["cost_limit_usd"]),
             f"{name} estimate exceeds its cost limit")
+    if name == "integrated":
+        limit_usd = integrated_cost_limit(draft)
+        require(Decimal(draft["cost_limit_usd"]) == limit_usd,
+                f"integrated cost limit must be the recomputed worst case ${limit_usd}")
+        require(draft["cost_limit_basis"]["arithmetic"].endswith(f"= {limit_usd}"),
+                "integrated cost_limit_basis arithmetic must end with the recomputed limit")
 
 
 def validate_suite(drafts):

@@ -150,6 +150,22 @@ class DraftValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "arithmetic"):
             validator.validate_suite(drafts)
 
+    def test_integrated_cost_limit_is_recomputed_from_cut_list_prices(self):
+        draft = self.read("integrated")
+        self.assertEqual(validator.integrated_cost_limit(draft), Decimal("4.59"))
+        self.validate("integrated", draft)
+        for change in (
+            lambda d: d.update(cost_limit_usd="4.55"),
+            lambda d: d["limits"].update(nat_seconds=25200),
+            lambda d: d["limits"].update(priced_neptune_alb_seconds=19800),
+            lambda d: d["cost_limit_basis"].update(ecs_usd_per_hour="0.0100"),
+            lambda d: d["cost_limit_basis"].update(arithmetic="3.69 + 0.10 = 3.79"),
+        ):
+            draft = self.read("integrated")
+            change(draft)
+            with self.assertRaises(ValueError):
+                self.validate("integrated", draft)
+
     def test_integrated_window_covers_the_backlog_with_margin(self):
         drafts = self.drafts()
         integrated = drafts["integrated"]["limits"]
@@ -285,7 +301,7 @@ class PinAndMainTest(unittest.TestCase):
     def test_current_drafts_pass_main_and_pins(self):
         output = self.run_main(validator.HERE)
         self.assertIn("Validated 7 DRAFT manifests", output)
-        self.assertIn("Plan A manifests: expected $5.20, limit $9.65", output)
+        self.assertIn("Plan A manifests: expected $5.20, limit $9.69", output)
         pin = validator.read_json(validator.HERE / "a-baseline.json")["input_registry"]
         validator.verify_pin(pin, validator.REGISTRY)
 

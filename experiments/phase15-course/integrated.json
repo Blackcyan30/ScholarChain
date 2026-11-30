@@ -6,9 +6,19 @@
   "operation": "integrated_pipeline",
   "plan": "A",
   "estimated_cost_usd": "2.40",
-  "cost_limit_usd": "4.55",
+  "cost_limit_usd": "4.59",
   "cost_basis": "docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md#3-three-plans",
-  "cost_limit_basis": "cut-list worst case $3.69 plus one more hour at the $0.86/h everything-up rate (offline-handoff line 392) for the 6 h timeout; this covers Neptune and the ALB for 5 h (loader 0.4 h, ingestion up to 4 h, 30 min margin), 2 h more than the cut list at $0.362/h worst ($0.72), and 1 h more NAT ($0.05): $4.46",
+  "cost_limit_basis": {
+    "cut_list_worst_usd": "3.69",
+    "cut_list_nat_seconds": 14400,
+    "cut_list_neptune_alb_ecs_seconds": 10800,
+    "nat_usd_per_hour": "0.050",
+    "neptune_2ncu_usd_per_hour": "0.3216",
+    "alb_usd_per_hour": "0.0405",
+    "ecs_usd_per_hour": "0.0379",
+    "sources": "cut list section 0: NAT $0.050/h, Neptune $0.3216/h at 2 NCU, ALB $0.0405/h; its $3.69 worst case prices EMR plus NAT for 4 h ($1.828 at $0.457/h) and the service window for 3 h; ECS is the $0.45/h 2 NCU window rate (offline-handoff lines 320-323) less Neptune, ALB and NAT",
+    "arithmetic": "3.69 + (21600 - 14400) / 3600 x 0.050 + (18000 - 10800) / 3600 x (0.3216 + 0.0405 + 0.0379) = 3.69 + 0.10 + 0.80 = 4.59"
+  },
   "timeout_seconds": 21600,
   "serves": [
     {

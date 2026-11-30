@@ -34,6 +34,9 @@ def rows(path):
 
 class Scratch(unittest.TestCase):
     def setUp(self):
+        # SIGTERM tests set the module stop flag; no test may inherit it.
+        loadgen.STOP.clear()
+        self.addCleanup(loadgen.STOP.clear)
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(self.unlock_and_remove)
         (self.root / "load-tests/phase15-query-load").mkdir(parents=True)
@@ -676,6 +679,52 @@ class RunnerPlanTest(Scratch):
         self.assertTrue(stopped)
         self.assertTrue(all(row["error_detail"] == "stopped by SIGTERM" for row in stopped))
         self.assertEqual(len(server.posts), 9 - len(stopped))
+
+    def test_sigterm_during_the_level_pause_ends_within_seconds(self):
+        with FakeQueryServer() as server:
+            path = self.plan(server, "query-load", seconds=120)
+            env = {"SCHOLARCHAIN_SMOKE_BEARER_TOKEN": TOKEN, "SCHOLARCHAIN_RUN_ID": "run-test-1"}
+            from contextlib import redirect_stdout
+            from io import StringIO
+            with mock.patch.object(loadgen, "DEFAULT_PAUSE_SECONDS", 30), \
+                    mock.patch.dict(os.environ, env), redirect_stdout(StringIO()):
+                self.sigterm_after(0.5)
+                started = time.monotonic()
+                code = loadgen.main(["--plan", str(path), "--out", str(self.raw),
+                                     "--rehearsal"])
+                elapsed = time.monotonic() - started
+        self.assertEqual(code, 3)
+        self.assertLess(elapsed, 3)
+        levels = rows(self.raw / "levels.jsonl")
+        self.assertEqual([lv["stopped_reason"] for lv in levels], ["completed", "sigterm"])
+
+    def test_the_sigterm_handler_takes_no_lock(self):
+        # A handler runs in the main thread between bytecodes; if it needs a lock the main
+        # thread already holds (Event.set inside Event.wait), the generator hangs for good.
+        held = getattr(loadgen.STOP, "_cond", None)
+        done = threading.Event()
+
+        def deliver():
+            loadgen.on_sigterm(15, None)
+            done.set()
+
+        if held is not None:
+            held.acquire()
+        try:
+            worker = threading.Thread(target=deliver, daemon=True)
+            worker.start()
+            self.assertTrue(done.wait(1), "the SIGTERM handler blocked on a lock")
+        finally:
+            if held is not None:
+                held.release()
+        self.assertTrue(loadgen.STOP.is_set())
+
+    def test_stop_flag_is_reset_when_main_returns(self):
+        with FakeQueryServer(lambda body: (200, 0.2, None)) as server:
+            path = self.plan(server, "retrieval-modes", seconds=120)
+            self.sigterm_after(0.3)
+            self.assertEqual(self.run_plan(server, path), 3)
+        self.assertFalse(loadgen.STOP.is_set())
 
     def test_query_load_plan_writes_the_contract_files(self):
         with FakeQueryServer() as server:

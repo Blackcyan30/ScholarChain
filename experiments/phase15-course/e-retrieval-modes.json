@@ -62,7 +62,7 @@
     "optional_opensearch_is_outside_this_bound": true,
     "load_generator": {
       "path": "load-tests/phase15-query-load/loadgen.py",
-      "sha256": "2e85316ec30500dede7b3ddd295d5c12c8670aa7b9491d4a279ac231fffe7580"
+      "sha256": "cf3ed12120fba2a5d48ecb74ad3e1c56ec49ff48d2b28976f9fc9936d05da84d"
     },
     "derivation": {
       "path": "load-tests/phase15-query-load/derive.py",

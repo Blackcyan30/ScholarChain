@@ -60,8 +60,41 @@ DEFAULT_PAUSE_SECONDS = 30
 SEAL_MARGIN_SECONDS = 10
 # A reply nested deeper than this is not a query answer; it is recorded as invalid.
 MAX_JSON_DEPTH = 64
+class StopFlag:
+    """A lock-free flag a signal handler may set; waiters poll it with short sleeps.
+
+    threading.Event is unsafe here: its set() takes a lock that Event.wait() in the main
+    thread may hold when the handler runs, so one SIGTERM could hang the generator.
+    """
+
+    POLL_SECONDS = 0.05
+
+    def __init__(self):
+        self.flag = False
+
+    def set(self):
+        self.flag = True
+
+    def clear(self):
+        self.flag = False
+
+    def is_set(self):
+        return self.flag
+
+    def wait(self, seconds):
+        end = time.monotonic() + seconds
+        while not self.flag and time.monotonic() < end:
+            time.sleep(min(self.POLL_SECONDS, max(0.0, end - time.monotonic())))
+        return self.flag
+
+
 # Set by SIGTERM (the runner's deadline): no new request starts; the files are sealed.
-STOP = threading.Event()
+STOP = StopFlag()
+
+
+def on_sigterm(signum, frame):
+    """Only sets a plain attribute: never blocks, whatever the main thread holds."""
+    STOP.set()
 
 
 def require(condition, reason):
@@ -975,7 +1008,7 @@ def main(argv=None):
         return 2
     # SIGTERM (the runner's deadline) stops new requests; the run then seals and exits 3.
     STOP.clear()
-    previous = signal.signal(signal.SIGTERM, lambda signum, frame: STOP.set())
+    previous = signal.signal(signal.SIGTERM, on_sigterm)
     try:
         document = run(plan, target, token, run_id, raw_dir, manifest_bytes, progress)
     except Exception as error:  # noqa: BLE001
@@ -987,6 +1020,7 @@ def main(argv=None):
         return 3
     finally:
         signal.signal(signal.SIGTERM, previous)
+        STOP.clear()
     summary = json.loads((Path(raw_dir) / "summary.json").read_text(encoding="utf-8"))
     print(json.dumps({"run_id": document["run_id"], "terminal_outcome":
                       document["terminal_outcome"], "status": summary["status"],
