@@ -1,0 +1,27 @@
+{
+  "data_class": "offline replay fixture",
+  "files": {
+    "edges.jsonl": {
+      "lines": 5,
+      "sha256": "b4bcd7eb127445a3597dcc524829e038fbc392ae8877665eb005d2825120cc73"
+    },
+    "known-results.jsonl": {
+      "lines": 23,
+      "sha256": "ad060b16da47ad4eb8c8005761d9f17771a6c18c494fb1c75a5753c20b1614cd"
+    },
+    "provenance-audit.jsonl": {
+      "lines": 10,
+      "sha256": "cd77afc1443d67301e2d9dd4bbd21ec667ded8312442965ea14a425ad26fc9ea"
+    },
+    "researchers.jsonl": {
+      "lines": 7,
+      "sha256": "8ca2fd0ba86540ca53bd80d5b901cb4fb83278ef1fab83c5216884a22d053c99"
+    },
+    "works.jsonl": {
+      "lines": 3,
+      "sha256": "c6946052fedf37883b1367aab61cb8eb8d8d7c19fb85f6c85f6c5688c4cf7e3c"
+    }
+  },
+  "rehearsal": true,
+  "run_id": "replay"
+}

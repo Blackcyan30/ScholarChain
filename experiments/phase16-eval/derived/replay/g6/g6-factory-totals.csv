@@ -1,0 +1,15 @@
+Measure,Count
+Reports (OWNER header),8
+BLOCKED-ON reports,1
+FAILED reports,1
+Denials (BLOCKED-ON reports naming a denial),1
+Reports mentioning an ownership violation or guard-ownership,1
+Reports naming a hook or guard that stopped an action,1
+Reviewer findings: BLOCKER or CRITICAL,0
+Reviewer findings: MAJOR,1
+Reviewer findings: MINOR,2
+Reviewer findings: NIT,1
+Repair rounds (sum over tasks of the highest -R number),3
+Manual interventions (MANUAL ACTION REQUIRED not none),1
+Artifacts needing substantial human rewrite,not derivable from reports
+BLOCKED-ON owner: deploy-engineer,1

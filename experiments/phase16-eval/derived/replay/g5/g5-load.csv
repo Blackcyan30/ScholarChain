@@ -1,0 +1,3 @@
+Clients,Runs,Sent,OK,Errors,Error rate,Throughput OK/s (mean over runs),Throughput 95% t CI,"p50 ms (OK, mean over runs)","p95 ms (OK, mean over runs)","p99 ms (OK, mean over runs)",All levels complete
+1,2,20,20,0,0.0000,4.5833,"[-0.7106, 9.8773]",118.5000,157.0000,157.0000,true
+10,2,40,39,1,0.0250,8.9583,"[-4.2769, 22.1936]",205.5000,274.5000,278.0000,true

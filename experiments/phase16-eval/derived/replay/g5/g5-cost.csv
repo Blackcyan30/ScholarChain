@@ -1,0 +1,4 @@
+Item,USD,Basis
+replay compute,0.40,synthetic
+replay NAT,0.15,synthetic
+total,0.55,estimate

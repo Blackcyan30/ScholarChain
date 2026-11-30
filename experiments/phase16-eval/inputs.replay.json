@@ -1,0 +1,18 @@
+{
+  "name": "offline replay fixtures",
+  "data_class": "offline replay fixture",
+  "out": "experiments/phase16-eval/derived/replay",
+  "groups": {
+    "g3": {"raw": "experiments/phase16-eval/fixtures/replay/e-run",
+           "reviewed": "experiments/phase16-eval/fixtures/replay/reviewed"},
+    "g4": {"raw": "experiments/phase16-eval/fixtures/replay/e-run",
+           "reviewed": "experiments/phase16-eval/fixtures/replay/reviewed"},
+    "g1": {"raw": "experiments/phase16-eval/fixtures/replay/er"},
+    "g2": {"raw": "experiments/phase16-eval/fixtures/replay/graph"},
+    "g5": {"raw": ["experiments/phase16-eval/fixtures/replay/d-run-1",
+                   "experiments/phase16-eval/fixtures/replay/d-run-2"],
+           "ops": "experiments/phase16-eval/fixtures/replay/ops"},
+    "g6": {"runs": "experiments/phase16-eval/fixtures/replay/agent-runs",
+           "seal": "experiments/phase16-eval/fixtures/replay/agent-runs-seal.json"}
+  }
+}

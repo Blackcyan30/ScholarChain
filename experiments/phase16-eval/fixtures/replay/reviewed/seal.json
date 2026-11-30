@@ -1,0 +1,19 @@
+{
+  "data_class": "offline replay fixture",
+  "files": {
+    "claim-judgments.jsonl": {
+      "lines": 192,
+      "sha256": "c4419e4aa70fa7232a24d3a205fdd32fe90a6f9a2615217d0ec48b62b6e7b5ae"
+    },
+    "ratings.jsonl": {
+      "lines": 89,
+      "sha256": "1732cd34b20f1be49728df96a5c78057c8d1213f1400047f2058bbeebfbef404"
+    },
+    "selectors.jsonl": {
+      "lines": 74,
+      "sha256": "c039464042b41da3c20a1039065505fd5f3bd468aed7369889d1539a902bb5ee"
+    }
+  },
+  "rehearsal": true,
+  "run_id": "replay"
+}

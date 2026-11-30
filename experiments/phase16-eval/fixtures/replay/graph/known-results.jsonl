@@ -1,0 +1,23 @@
+{"actual": {"distinctCoauthors": 3, "researcher": "Cai"}, "case_id": "SCB-01"}
+{"actual": {"distinctCoauthorsEach": 2, "tie": true}, "case_id": "SCB-02"}
+{"actual": {"publicationCount": 2, "totalCoauthorOccurrences": 4}, "case_id": "SCB-03"}
+{"actual": {"averageCoauthorsPerPaper": {"denominator": 3, "numerator": 5}}, "case_id": "SCB-04"}
+{"actual": {"maximumCoauthorsOnOnePaper": 2, "maximumTeamWorkIds": ["work:dblp:conf/fixture/triangle-first", "work:dblp:conf/fixture/triangle-second"], "teamSizeIncludingAda": 3}, "case_id": "SCB-05"}
+{"actual": {"firstCollaborationYear": 2000, "jointPublicationCount": 2, "lastCollaborationYear": 2001}, "case_id": "SCB-07"}
+{"actual": {"jointPublicationCount": 2, "representativeWorkIds": ["work:dblp:conf/fixture/tail"]}, "case_id": "SCB-08"}
+{"actual": {"distinctCoauthors": 1, "researchers": ["Cai"]}, "case_id": "SCB-09"}
+{"actual": {"hopCount": 2, "maxDepth": 2, "researchers": ["Ada", "Cai", "Dina"]}, "case_id": "SCB-10"}
+{"actual": {"maxDepth": 1, "reason": "NO_PATH_WITHIN_DEPTH", "researchers": ["Ada", "Dina"]}, "case_id": "SCB-11"}
+{"actual": {"maxDepth": 6, "reason": "NO_PATH_WITHIN_DEPTH", "researchers": ["Ada", "Flo"]}, "case_id": "SCB-12"}
+{"actual": {"componentSize": 4, "representative": "Ada"}, "case_id": "SCB-13"}
+{"actual": {"componentSizes": {"Flo": 2, "Gia": 1}, "difference": 1}, "case_id": "SCB-14"}
+{"actual": {"representative": "Ada", "sameCommunity": true}, "case_id": "SCB-15"}
+{"actual": {"communitySize": 1, "representative": "Cai"}, "case_id": "SCB-16"}
+{"actual": {"differentCommunities": true, "representativeWorkIds": ["work:dblp:conf/fixture/tail"]}, "case_id": "SCB-17"}
+{"actual": {"externalCommunityCount": 2, "fractionalCrossCommunityDegree": 3, "researcher": "Cai"}, "case_id": "SCB-18"}
+{"actual": {"coreness": {"Cai": 2, "Dina": 1}}, "case_id": "SCB-19"}
+{"actual": {"baselineDistinctCoauthors": 1, "comparisonDistinctCoauthors": 2, "difference": 1}, "case_id": "SCB-20"}
+{"actual": {"baselineComponentSize": 2, "comparisonComponentSize": 6, "difference": 4}, "case_id": "SCB-21"}
+{"actual": {"baselinePublicationCount": 1, "comparisonPresence": false, "comparisonPublicationCount": null}, "case_id": "SCB-22"}
+{"actual": {"reason": "MISSING_TOPIC_METADATA", "topicClaimCount": 0}, "case_id": "SCB-28"}
+{"actual": {"institutionClaimCount": 0, "reason": "MISSING_INSTITUTION_METADATA"}, "case_id": "SCB-30"}

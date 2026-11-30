@@ -1,0 +1,17 @@
+{
+  "name": "Phase 16 live raw inputs (paths filled at the freeze; placeholders are refused)",
+  "data_class": "LIVE",
+  "out": "experiments/phase16-eval/derived/live",
+  "groups": {
+    "g3": {"raw": "experiments/<E_RUN_DIR>/raw/<E_RUN_ID>",
+           "reviewed": "experiments/phase16-eval/reviewed/<E_RUN_ID>"},
+    "g4": {"raw": "experiments/<E_RUN_DIR>/raw/<E_RUN_ID>",
+           "reviewed": "experiments/phase16-eval/reviewed/<E_RUN_ID>"},
+    "g1": {"raw": "experiments/<INTEGRATED_RUN_DIR>/raw/<RUN_ID>/er-eval"},
+    "g2": {"raw": "experiments/<INTEGRATED_RUN_DIR>/raw/<RUN_ID>/graph-export"},
+    "g5": {"raw": ["experiments/<D_RUN_DIR>/raw/<D_RUN_ID>"],
+           "ops": "experiments/<D_RUN_DIR>/raw/<D_RUN_ID>/ops"},
+    "g6": {"runs": "docs/agent-runs",
+           "seal": "experiments/phase16-eval/seals/g6-agent-runs.json"}
+  }
+}

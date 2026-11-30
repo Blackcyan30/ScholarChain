@@ -1,0 +1,23 @@
+{
+  "data_class": "offline replay fixture",
+  "derivation_sha256": null,
+  "experiment": "d-query-load",
+  "files": {
+    "levels.jsonl": {
+      "lines": 2,
+      "sha256": "5b1a400671d25b339c2d899604bf191c9af27f692c5439e8c7b6d1a63aec5b15"
+    },
+    "requests.jsonl": {
+      "lines": 30,
+      "sha256": "c60805149ce141dbea95295ed63ad0d2bd2220a66d2f63dc16473f5ebcaea0ba"
+    }
+  },
+  "generator_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "manifest_experiment_id": "replay",
+  "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "manifest_state": "DRAFT",
+  "origin": "http://127.0.0.1:9",
+  "rehearsal": true,
+  "run_id": "d-run-1",
+  "terminal_outcome": "completed"
+}
