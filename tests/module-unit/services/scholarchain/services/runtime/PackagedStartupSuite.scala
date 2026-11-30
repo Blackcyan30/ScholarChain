@@ -140,6 +140,42 @@ class PackagedStartupSuite extends FunSuite:
     )
     assert(ServiceConfig.read(worker).isRight)
     assert(ServiceConfig.read(worker - "SCHOLARCHAIN_EMBEDDING_QUEUE").isLeft)
+    def workerRpm(value: Option[String]) =
+      ServiceConfig.read(value.fold(worker)(v => worker.updated("SCHOLARCHAIN_EMBEDDING_RPM", v)))
+    def rpmOf(value: Option[String]) = workerRpm(value).map(_.binding match
+      case w: ServiceBinding.Worker => w.embeddingRpm
+      case _                        => -1)
+    assertEquals(rpmOf(None), Right(50))
+    assertEquals(rpmOf(Some("25")), Right(25))
+    assertEquals(rpmOf(Some("4")), Right(4))
+    assert(60000L / 4 < ProductionRuntime.WorkerEmbedDeadlineMs, "smallest rpm gap fits deadline")
+    assert(
+      60000L / 3 >= ProductionRuntime.WorkerEmbedDeadlineMs,
+      "floor is the smallest fitting rpm"
+    )
+    assertEquals(rpmOf(Some("60")), Right(60))
+    for bad <- Seq("0", "1", "2", "3", "-5", "61", "abc", "", "5.5", "99999999999") do
+      assertEquals(workerRpm(Some(bad)), Left(StartupIssue.InvalidWorkerConfig), bad)
+    val vectorsConfig = VectorConfig("b", "r", "amazon.titan-embed-text-v2:0", 256)
+    val workerEmbed = ProductionRuntime.embeddingConfig(vectorsConfig, Some(25))
+    assertEquals(workerEmbed.maxAttempts, 5)
+    assertEquals(workerEmbed.initialBackoffMillis, 500L)
+    assertEquals(workerEmbed.maxBackoffMillis, 8000L)
+    assertEquals(workerEmbed.totalDeadlineMillis, 17000L)
+    assertEquals(workerEmbed.callTimeoutMillis, 8000L)
+    assert(workerEmbed.callTimeoutMillis <= ProductionRuntime.WorkerEmbeddingTimeoutMs)
+    val sliceMillis = EmbeddingWorker.SliceNanos / 1000000
+    assert(
+      workerEmbed.totalDeadlineMillis * EmbeddingWorker.JobsPerSlice <= sliceMillis,
+      "worker embed deadline times slice size must fit the slice budget"
+    )
+    assertEquals(workerEmbed.maxRequestsPerMinute, 25)
+    val queryEmbed = ProductionRuntime.embeddingConfig(vectorsConfig, None)
+    assertEquals(queryEmbed.maxAttempts, 1)
+    assertEquals(queryEmbed.callTimeoutMillis, ProductionRuntime.QueryEmbeddingTimeoutMs)
+    assertEquals(queryEmbed.callTimeoutMillis, 2500L)
+    assertEquals(queryEmbed.maxRequestsPerMinute, 0)
+    assert(ProductionRuntime.WorkerEmbeddingTimeoutMs > ProductionRuntime.QueryEmbeddingTimeoutMs)
     assertEquals(
       ServiceConfig.read(
         common ++ Map(

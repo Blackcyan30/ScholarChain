@@ -95,7 +95,12 @@ private[runtime] enum ServiceBinding:
       provider: AnswerProvider = AnswerProvider.Default,
       mantle: MantleSettings = MantleSettings.Default
   )
-  case Worker(queue: String, dynamoTables: Map[Table, String], vectors: VectorConfig)
+  case Worker(
+      queue: String,
+      dynamoTables: Map[Table, String],
+      vectors: VectorConfig,
+      embeddingRpm: Int = 50
+  )
 
 private[runtime] final case class ServiceConfig(
     region: Region,
@@ -220,7 +225,8 @@ private[runtime] object ServiceConfig:
               .toRight(InvalidWorkerConfig)
               .flatMap(parse(_, InvalidWorkerConfig))
               .flatMap(document => validated(InvalidWorkerConfig)(decodeTables(document)))
-          yield ServiceBinding.Worker(queue, tables, vectors)
+            rpm <- embeddingRpm(environment)
+          yield ServiceBinding.Worker(queue, tables, vectors, rpm)
         case _ => Left(InvalidComponent)
     yield ServiceConfig(
       region,
@@ -230,6 +236,14 @@ private[runtime] object ServiceConfig:
         .getOrElse("local"),
       binding
     )
+
+  /** Per-worker share of the 60 rpm Titan quota; 1 to 60, default 50 for one worker. */
+  private def embeddingRpm(environment: Map[String, String]): Either[StartupIssue, Int] =
+    environment.get("SCHOLARCHAIN_EMBEDDING_RPM") match
+      case None       => Right(50)
+      case Some(text) =>
+        // Floor 4: the pacing gap 60/rpm must stay under the 17 s worker embed deadline.
+        text.toIntOption.filter(n => n >= 4 && n <= 60).toRight(InvalidWorkerConfig)
 
   private def mantleSettings(
       environment: Map[String, String]

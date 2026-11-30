@@ -105,7 +105,7 @@ private[runtime] object ProductionRuntime:
     val graph = neptune(config, binding.graph, resources)
     val reader = new S3BoundedTextReader(s3)
     val vectors = vectorStore(region, binding.vectors, config.environmentName, resources)
-    val embedder = embedding(region, binding.vectors, resources)
+    val embedder = embedding(region, binding.vectors, resources, None)
     val model = AnswerModels.create(
       config.region,
       binding,
@@ -186,7 +186,7 @@ private[runtime] object ProductionRuntime:
       S3Client.builder().region(region).overrideConfiguration(sdkSettings(3000)).build()
     )
     val vectors = vectorStore(region, binding.vectors, config.environmentName, resources)
-    val embedder = embedding(region, binding.vectors, resources)
+    val embedder = embedding(region, binding.vectors, resources, Some(binding.embeddingRpm))
     val sqs = resources.add(
       SqsClient.builder().region(region).overrideConfiguration(sdkSettings(15000)).build()
     )
@@ -260,19 +260,49 @@ private[runtime] object ProductionRuntime:
     true
   )
 
-  private def embedding(
-      region: Region,
+  /** Query path: one attempt, no pacing. Worker path: five paced attempts under a 60 s deadline. */
+  private[runtime] def embeddingConfig(
       config: VectorConfig,
-      resources: Resources
-  ): BedrockTitanEmbedder =
-    resources.add(
-      BedrockTitanEmbedder.create(
-        BedrockRuntimeClient.builder().region(region).overrideConfiguration(sdkSettings(2500)),
+      workerRpm: Option[Int]
+  ): BedrockEmbeddingConfig =
+    workerRpm match
+      case None =>
         BedrockEmbeddingConfig(
           modelId = config.model,
           dimensions = config.dimension,
-          maxAttempts = 1
+          maxAttempts = 1,
+          callTimeoutMillis = QueryEmbeddingTimeoutMs,
+          maxRequestsPerMinute = 0
         )
+      case Some(rpm) =>
+        BedrockEmbeddingConfig(
+          modelId = config.model,
+          dimensions = config.dimension,
+          maxAttempts = 5,
+          initialBackoffMillis = 500,
+          maxBackoffMillis = 8000,
+          totalDeadlineMillis = WorkerEmbedDeadlineMs,
+          callTimeoutMillis = 8000,
+          maxRequestsPerMinute = rpm
+        )
+
+  /** 8 jobs per slice times this must stay within the 150 s slice budget. */
+  private[runtime] val WorkerEmbedDeadlineMs = 17000L
+
+  private[runtime] val QueryEmbeddingTimeoutMs = 2500L
+  private[runtime] val WorkerEmbeddingTimeoutMs = 10000L
+
+  private def embedding(
+      region: Region,
+      config: VectorConfig,
+      resources: Resources,
+      workerRpm: Option[Int]
+  ): BedrockTitanEmbedder =
+    val timeout = if workerRpm.isDefined then WorkerEmbeddingTimeoutMs else QueryEmbeddingTimeoutMs
+    resources.add(
+      BedrockTitanEmbedder.create(
+        BedrockRuntimeClient.builder().region(region).overrideConfiguration(sdkSettings(timeout)),
+        embeddingConfig(config, workerRpm)
       )
     )
 
