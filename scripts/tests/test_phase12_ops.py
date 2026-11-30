@@ -1612,5 +1612,51 @@ class SparkIndexBoundTests(unittest.TestCase):
                 ops.verify_spark_publication(read, "s3://fixture-graph/p/", SPARK_BINDING)
 
 
+
+class HealthWaitTests(unittest.TestCase):
+    """P15-T53: the deploy readiness wait covers the query service's startup graph replay."""
+
+    def test_the_readiness_wait_is_900_seconds_by_default(self):
+        self.assertEqual(ops.HEALTH_WAIT_SECONDS, 900)
+        self.assertEqual(ops.wait_healthy.__defaults__, (900,))
+
+    def test_it_keeps_retrying_inside_the_bound_and_stops_after_it(self):
+        clock = {"now": 0.0}
+
+        def monotonic():
+            return clock["now"]
+
+        def sleep(seconds):
+            clock["now"] += seconds
+
+        attempts = []
+
+        def not_ready(base, cacert):
+            attempts.append(clock["now"])
+            raise ops.OperationError("not ready")
+
+        with patch.object(ops.time, "monotonic", monotonic), patch.object(ops.time, "sleep", sleep), \
+                patch.object(ops, "smoke_health", not_ready), patch.object(ops, "step", lambda *a: None):
+            with self.assertRaisesRegex(ops.OperationError, "runtime not healthy within 900s"):
+                ops.wait_healthy("https://fixture", None)
+        # A replay of 5 to 11 min (300 to 660 s) is inside the window; the old 240 s was not.
+        self.assertGreaterEqual(max(attempts), 660)
+        self.assertLess(max(attempts), 900 + 10)
+
+        clock["now"] = 0.0
+        calls = []
+
+        def ready_after_600(base, cacert):
+            calls.append(clock["now"])
+            if clock["now"] < 600:
+                raise ops.OperationError("not ready")
+            return {"status": "ready"}
+
+        with patch.object(ops.time, "monotonic", monotonic), patch.object(ops.time, "sleep", sleep), \
+                patch.object(ops, "smoke_health", ready_after_600), patch.object(ops, "step", lambda *a: None):
+            self.assertEqual(ops.wait_healthy("https://fixture", None), {"status": "ready"})
+        self.assertGreaterEqual(calls[-1], 600)
+
+
 if __name__ == "__main__":
     unittest.main()

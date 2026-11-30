@@ -783,7 +783,10 @@ def smoke_origin(args, commit=None, digest=None):
 # The imported course certificate covers exactly one label under this name, which is the
 # shape of every internet-facing ALB DNS name in the Region.
 ALB_HOST = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.us-east-2\.elb\.amazonaws\.com"
-HEALTH_WAIT_SECONDS = 240
+# P15-T53: after ECS reports the tasks running, the query service still replays the full Spark
+# export (about 2.5 GB, several minutes) before /readyz answers, so the deploy waits up to 900 s
+# (the 1/3 headroom rule over a replay of up to about 11 min).
+HEALTH_WAIT_SECONDS = 900
 
 
 CA_BUNDLE_LIMIT = 64 * 1024
