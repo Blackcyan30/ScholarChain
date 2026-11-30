@@ -177,7 +177,8 @@ def inspect_plan(document, approval):
         seen.add(address)
         if item.get("mode") == "data" and actions in (["no-op"], ["read"]):
             continue
-        ops.require(item.get("mode") == "managed" and item.get("provider_name") == core.AWS_PROVIDER
+        # The EMR intent record (builtin provider) may only stay as it is: the no-op check below.
+        ops.require(item.get("mode") == "managed" and item.get("provider_name") == core.resource_provider(address)
                     and item.get("type") == address.split(".", 1)[0], "unknown window resource identity")
         before[address] = change.get("before")
         if actions == ["delete"]:

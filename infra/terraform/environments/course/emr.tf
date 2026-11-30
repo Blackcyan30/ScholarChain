@@ -379,11 +379,8 @@ resource "aws_iam_role_policy" "emr_storage_key" {
   })
 }
 
-resource "aws_emr_security_configuration" "bounded" {
-  count = local.pipeline_ebs_key_live ? 1 : 0
-
-  name = local.pipeline_security_configuration
-  configuration = jsonencode({
+locals {
+  pipeline_security_configuration_json = jsonencode({
     EncryptionConfiguration = {
       EnableAtRestEncryption    = true
       EnableInTransitEncryption = true
@@ -411,6 +408,31 @@ resource "aws_emr_security_configuration" "bounded" {
       HttpPutResponseHopLimit               = 1
     }
   })
+}
+
+# P14-T16: EMR stores the configuration with CACertificateSecretARN (the secret it created from
+# SecretTags) in place of SecretTags, so the stored value never equals the sent one, and
+# configuration forces replacement. The configuration ignores that rewrite; this record carries
+# the intended JSON's hash, and any change to that JSON updates it, which replaces the
+# configuration. The trigger names the whole instance, not an attribute: only an update or
+# replace of the instance triggers, so the plan that first creates the record does not.
+# https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle
+resource "terraform_data" "emr_security_configuration_intent" {
+  count = local.pipeline_ebs_key_live ? 1 : 0
+
+  input = sha256(local.pipeline_security_configuration_json)
+}
+
+resource "aws_emr_security_configuration" "bounded" {
+  count = local.pipeline_ebs_key_live ? 1 : 0
+
+  name          = local.pipeline_security_configuration
+  configuration = local.pipeline_security_configuration_json
+
+  lifecycle {
+    ignore_changes       = [configuration]
+    replace_triggered_by = [terraform_data.emr_security_configuration_intent[count.index]]
+  }
 }
 
 # EC2 launches Spot task nodes through the account's AWSServiceRoleForEC2Spot role. With the

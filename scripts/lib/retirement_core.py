@@ -13,8 +13,18 @@ PLAN_FORMAT_VERSION = "1.2"
 COURSE_NAME = "scholarchain-course"
 RUNTIME_ROLES = r'\["(query|graph|evidence|worker)"\]'
 PURPOSES = r"service-health|pipeline|elasticity"
-RESOURCE_ADDRESS = r'aws_[a-z0-9_]+\.[a-z0-9_]+(?:\[(?:[0-9]+|"[A-Za-z0-9_-]+")\])?'
+BUILTIN_PROVIDER = "terraform.io/builtin/terraform"
+# P14-T16: emr.tf's intent record for the EMR security configuration, a Terraform-only value
+# (no AWS object). It is the one managed resource of the builtin provider; the window keeps it.
+INTENT_ADDRESS = "terraform_data.emr_security_configuration_intent[0]"
+RESOURCE_ADDRESS = (r'(?:aws_[a-z0-9_]+\.[a-z0-9_]+(?:\[(?:[0-9]+|"[A-Za-z0-9_-]+")\])?|'
+                    + re.escape(INTENT_ADDRESS) + ")")
 BUCKET = r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
+
+
+def resource_provider(address):
+    """The only provider a managed resource at this address may belong to."""
+    return BUILTIN_PROVIDER if address == INTENT_ADDRESS else AWS_PROVIDER
 
 
 class RetirementError(ValueError):

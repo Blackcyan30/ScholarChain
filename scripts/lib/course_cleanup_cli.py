@@ -780,9 +780,9 @@ class AwsCleanupProvider:
             row = _reply(row)
             if row.get("mode") == "data":
                 continue
-            ops.require(row.get("mode") == "managed" and row.get("provider_name") == core.AWS_PROVIDER,
-                        "managed state inventory contains an unsupported resource")
             address, values = row.get("address"), row.get("values")
+            ops.require(row.get("mode") == "managed" and row.get("provider_name") == core.resource_provider(address),
+                        "managed state inventory contains an unsupported resource")
             if isinstance(address, str) and address.startswith("aws_s3vectors_"):
                 identities.append(self._protected_vector(address, _reply(values)))
             else:
@@ -939,6 +939,7 @@ class AwsCleanupProvider:
             "aws_kms_alias": self._verify_emr_alias_absent,
             "aws_emr_security_configuration": self._verify_security_configuration_absent,
             "aws_iam_role_policy": self._verify_role_policy_absent,
+            "terraform_data": self._verify_intent_record_absent,
         }.get(kind)
         ops.require(check is not None, f"no provider readback for {kind}")
         check(identity, before)
@@ -1032,6 +1033,12 @@ class AwsCleanupProvider:
                 return
             raise
         raise ops.OperationError(f"EMR security configuration {identity} is still present")
+
+    @staticmethod
+    def _verify_intent_record_absent(_identity, _before):
+        # The intent record (P14-T16) is Terraform state only, with no AWS object to read back;
+        # verify_after already proved it left state before this readback runs.
+        return None
 
     def _verify_role_policy_absent(self, identity, _before):
         role, name = identity.split(":", 1)

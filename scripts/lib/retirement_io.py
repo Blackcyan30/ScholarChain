@@ -461,9 +461,9 @@ class AwsRetirementReadback:
             row = _reply(row)
             if row.get("mode") == "data":
                 continue
-            ops.require(row.get("mode") == "managed" and row.get("provider_name") == core.AWS_PROVIDER,
-                        "managed state inventory contains an unsupported resource")
             address, values = row.get("address"), row.get("values")
+            ops.require(row.get("mode") == "managed" and row.get("provider_name") == core.resource_provider(address),
+                        "managed state inventory contains an unsupported resource")
             if isinstance(address, str) and address.startswith("aws_s3vectors_"):
                 identities.append(self._protected_vector(address, _reply(values)))
             else:

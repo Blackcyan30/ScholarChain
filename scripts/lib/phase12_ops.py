@@ -32,6 +32,10 @@ RUN_ID = r"[a-z0-9][a-z0-9-]{0,47}"
 IMAGE_DIGEST = rf"sha256:{HEX_SHA}"
 PLAN_OPERATIONS = ("foundation", "release", "rollback", "nat-off")
 NAT_DELETIONS = {"aws_nat_gateway.private_egress[0]", "aws_eip.nat[0]"}
+# P14-T16: emr.tf's Terraform-only intent record for the EMR security configuration. Creating it
+# never replaces the configuration (an instance trigger fires only on an update or replace), so
+# a NAT-off plan may create it; any other action on it, or on the configuration, stays refused.
+EMR_INTENT_ADDRESS = "terraform_data.emr_security_configuration_intent[0]"
 HADOOP_SOURCE = "datasets/samples/dblp/dblp-sample.xml"
 HADOOP_SOURCE_KEY = "bounded/dblp/sample/dblp-sample.xml"
 HADOOP_SOURCE_SHA = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
@@ -369,9 +373,11 @@ def change_summary(document, operation):
                 r'aws_vpc_security_group_egress_rule\.private_https\["[a-z0-9_-]+"\]',
                 address,
             )
-            require(actions == ["delete"] and allowed,
+            intent_record = address == EMR_INTENT_ADDRESS and actions == ["create"]
+            require((actions == ["delete"] and allowed) or intent_record,
                     f"NAT-off plan includes a non-egress change: {address}")
-            nat_deleted.add(address)
+            if not intent_record:
+                nat_deleted.add(address)
         require(set(actions) <= counts.keys(), "unrecognized planned resource action")
         for action in actions:
             counts[action] += 1
