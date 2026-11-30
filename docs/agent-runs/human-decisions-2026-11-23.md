@@ -755,3 +755,73 @@ What it changes (documentation-engineer's reading):
 - P15-B1: the CA bundle path stays an optional setting that no code names.
   Every Phase 15 run sheet for D and E passes `--cacert <CA bundle path>` (runner mode:
   `CURL_CA_BUNDLE`), and the demo's live calls do the same.
+
+### 11. C14 overrides, S2, the certificate, and demo items 11 and 16, verbatim
+
+Typed by the human in chat, 2026-11-29, recorded by documentation-engineer under work
+order P17-T-DEMO-2.
+
+```text
+C14 override: for the P15-T1-R1 runner tests only, the test may create a temporary CA
+bundle file at runtime in a temp folder, with a neutral name like ca-bundle.txt (no
+[cert extension]), plain fake text content with no BEGIN lines, never committed to the repo. the
+hook stays as it is.
+
+S2: go with A, fix and re-plan, keep the NAT up.
+
+demo item 11: /v1/graph is enough, no raw Neptune path. but in the script also show the
+openCypher query template that route runs and the Neptune load status, so it's clear it's
+a real Neptune query.
+
+demo item 16: the spec says "one unsupported claim test", and the instructor also checks
+that unsupported claims are removed or labeled and that the audit keeps the derivation.
+so in part B: first a live query and its /v1/explain output showing the claim
+verification statuses, then run the claim verification test live on camera (like the
+GroundedAnswerSuite "forged claim ... is dropped by verification" test), put the exact
+testOnly command in the script and check it runs in under a minute. and check if the
+DynamoDB audit record or a metric shows dropped or unsupported claim counts; if one
+exists, show it live too, if not just tell me, don't build anything new.
+```
+
+The certificate extension is written as [cert extension] by the human's C14 override
+(P17-B1); the original text is otherwise unchanged.
+
+The earlier certificate message, typed by the human in chat before this one, verbatim:
+
+```text
+about the cert worry: the cert is the wildcard *.us-east-2.elb.amazonaws.com, so it covers any new ALB address in us-east-2, and phase12_ops.py already checks the applied ALB name against it. so no change needed, S6 will confirm.
+```
+
+The earlier P15-B3 override, typed by the human in chat, verbatim with the same masking
+(it is also the first paragraph of the message above):
+
+```text
+C14 override: for the P15-T1-R1 runner tests only, the test may create a temporary CA bundle file at runtime in a temp folder, with a neutral name like ca-bundle.txt (no [cert extension]), plain fake text content with no BEGIN lines, never committed to the repo. the hook stays as it is.
+```
+
+Two override lines typed by the human in chat after that, verbatim with the same masking:
+
+```text
+C14 override: infra-engineer may use the Edit tool on scripts/tests/test_course_window.py for P15-T1-R1, only to replace the old fake path "/fixture/ca[cert extension]" with the runtime ca-bundle.txt tempfile from my earlier override.
+C14 override: documentation-engineer may record my message with the certificate extension written as [cert extension].
+```
+
+What it changes (documentation-engineer's reading):
+
+- P15-B3, P15-T1-R1 runner tests only: a test may write a temporary CA bundle file at
+  runtime in a temp folder, with a neutral name and no certificate extension.
+  Its content is plain fake text with no BEGIN lines, and it is never committed.
+  The hook is unchanged.
+- P15-T1-R1: infra-engineer may use the Edit tool on
+  `scripts/tests/test_course_window.py`, only to swap the old fake CA path for that
+  runtime tempfile.
+- P17-B1 is resolved: this record masks the certificate extension, as the human allowed.
+- S2: option A, fix and re-plan, with the NAT kept up.
+- Certificate: no change; the wildcard certificate covers any new ALB address in
+  us-east-2, `phase12_ops.py` checks the applied ALB name, and S6 confirms it.
+- Demo item 11 stays on `/v1/graph` with no raw Neptune path.
+  [docs/demo-script.md](../demo-script.md) B11 quotes the openCypher templates and reads
+  the Neptune load status from the S7 loader receipt; gap G3 is closed.
+- Demo item 16: B16 shows a live query with its `/v1/explain` statuses, runs the forged
+  claim test live, and reads the audit `claimStatuses`.
+  No CloudWatch metric counts dropped claims, and none is built (gap G4).
