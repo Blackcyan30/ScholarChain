@@ -174,7 +174,7 @@ resource "aws_sqs_queue" "embedding" {
 
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.embedding_dead_letter.arn
-    maxReceiveCount     = 3
+    maxReceiveCount     = local.embedding_max_receive_count
   })
 }
 

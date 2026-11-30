@@ -837,6 +837,52 @@ class QueryRoutesSuite extends FunSuite:
     }
   }
 
+  test("a synchronous failure written after the client got 202 still counts once") {
+    val publishing = new CountDownLatch(1)
+    val releaseWrite = new CountDownLatch(1)
+    val committed = new CountDownLatch(1)
+    val sink = new CountingSink
+    val port = new MemoryDynamo:
+      override def get(key: TableKey): Option[StoredItem] =
+        if publishing.getCount == 0 then await(committed)
+        super.get(key)
+
+      override def putIfRevision(item: StoredItem, expected: Long): Boolean =
+        if read[QuerySession](item.payload).state == JobState.FAILED then
+          publishing.countDown()
+          while releaseWrite.getCount > 0 do
+            try await(releaseWrite)
+            catch case _: InterruptedException => ()
+          val written = super.putIfRevision(item, expected)
+          committed.countDown()
+          written
+        else super.putIfRevision(item, expected)
+
+    Using.resource(
+      new Fixture(
+        settings = QuerySettings(synchronousDeadlineMs = 500),
+        execute = _ => Left(ApiError.DownstreamFailure),
+        port = port,
+        metrics = sink
+      )
+    ) { fixture =>
+      val running = CompletableFuture.supplyAsync(() => fixture.post())
+      try
+        await(publishing)
+        val pending = running.get(2L, TimeUnit.SECONDS)
+        assertEquals(pending.status, 202)
+        val statusUrl = json(pending)("statusUrl").str
+        releaseWrite.countDown()
+        await(committed)
+        assertError(fixture.get(s"$statusUrl/result"), ApiError.DownstreamFailure)
+        assertError(fixture.get(s"$statusUrl/result"), ApiError.DownstreamFailure)
+        assertEquals(sink.count("ApiErrors"), 1)
+      finally
+        releaseWrite.countDown()
+        committed.countDown()
+    }
+  }
+
   test("researcher metrics need supported claim references even when the summary is cited") {
     Using.resource(
       new Fixture(execute =

@@ -3,8 +3,22 @@
   "state": "DRAFT",
   "region": "us-east-2",
   "experiment_id": "a-baseline",
-  "operation": "hadoop_spark_baseline",
-  "estimated_cost_usd": "1.50",
+  "operation": "baseline_from_integrated_trace",
+  "plan": "A",
+  "estimated_cost_usd": "0.00",
+  "cost_limit_usd": "0.00",
+  "cost_basis": "docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md#3-three-plans",
+  "timeout_seconds": 14400,
+  "serves": [
+    {
+      "line": 2016,
+      "text": "Run the bounded corpus at minimum EMR capacity."
+    },
+    {
+      "line": 2017,
+      "text": "Record input records, output records, task counts, duration, shuffle, failures, and estimated cost."
+    }
+  ],
   "execution": {
     "commit_sha": null,
     "run_id": null,
@@ -30,31 +44,48 @@
     "maximum_dblp_works": 102000
   },
   "configuration": {
+    "reuse_trace_of": "integrated",
+    "source_run_ids": {
+      "integrated_run_id": null,
+      "hadoop_stage_run_id": null,
+      "spark_stage_run_id": null,
+      "emr_cluster_id": null
+    },
     "emr_release": "emr-spark-8.2.0",
     "fixed_minimum_capacity": true,
     "stages": [
       "Hadoop",
       "Spark"
     ],
-    "identical_partitions_per_replayed_configuration": true
+    "identical_partitions_per_replayed_configuration": true,
+    "baseline_controls": [
+      "same immutable subset and input digest as the integrated run",
+      "one On-Demand primary and one On-Demand core node for the whole stage",
+      "zero Spot task nodes and no managed scaling policy attached",
+      "same EMR release and job JARs as the integrated release commit",
+      "no configuration change between the Hadoop and Spark stages",
+      "stage counters, Spark events and capacity samples present for both stages"
+    ],
+    "fallback": {
+      "when": "any baseline control fails on the integrated trace",
+      "action": "separate fixed-capacity A run",
+      "estimated_cost_usd": "1.50",
+      "requires": "its own manifest and human cost sign-off"
+    }
   },
   "limits": {
-    "elapsed_seconds": 10800,
-    "emr_seconds": 10800,
-    "preferred_instance_type": "m6g.xlarge",
-    "fallback_instance_type": "m5.xlarge",
+    "elapsed_seconds": 14400,
+    "added_emr_seconds": 0,
+    "added_cost_usd": "0.00",
     "on_demand_primary_nodes": 1,
     "on_demand_core_nodes": 1,
-    "simultaneous_clusters": 1,
     "spot_task_nodes": 0,
     "spot_task_node_hours": 0
   },
   "prerequisites": [
-    "approved ordered cloud subset with work count, bytes, versions and SHA-256",
-    "reviewed larger Hadoop producer and Spark J09 staging bounds",
-    "release-specific EMR instance orderability and measured storage and compute limits",
-    "sequential Hadoop and Spark, retaining all stage IDs and failed attempt receipts",
-    "same measured input, configuration and outcome when reusing an integrated trace"
+    "integrated run terminal with its stage IDs, cluster ID and failed attempt receipts",
+    "every baseline control checked against the integrated raw files before A is reported",
+    "a failed control is reported and the fallback needs its own sign-off"
   ],
   "evidence": {
     "raw_path_template": "experiments/phase15-course/raw/<run-id>/",
@@ -93,8 +124,14 @@
         "observed charges when available",
         "shared and retained allocation",
         "outstanding resources"
+      ],
+      "reuse.json": [
+        "integrated run ID",
+        "baseline control checks and outcomes",
+        "digests of the reused integrated raw files"
       ]
-    }
+    },
+    "source_raw_path_template": "experiments/phase15-course/raw/<integrated-run-id>/"
   },
   "results": null
 }

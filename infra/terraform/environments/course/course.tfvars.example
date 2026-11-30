@@ -11,6 +11,10 @@ enable_private_egress = false
 enable_public_ingress = false
 ingress_ipv4_cidrs    = []
 
+# The operator role (aws iam get-role Arn, with its path, not the assumed-role session ARN) that
+# writes and reads the evidence archive; only it may use the archive key (evidence_archive_key.tf).
+evidence_archive_operator_role_arn = "arn:aws:iam::111122223333:role/managed/AccountFullAccessRole"
+
 # First create and approve a foundation plan with bounded_pipeline unset.
 # Stage the approved sample and revision-keyed assets in the deployed buckets.
 # Then enable private egress and select hadoop-j09 in a new saved enable plan.
@@ -23,7 +27,7 @@ ingress_ipv4_cidrs    = []
 #   source_etag     = "<ETag of the approved sample object, without quotes>"
 #   snapshot_label  = "sample"
 #   hadoop_jar      = "<Hadoop assembly basename>"
-#   ebs_kms_key_arn = "<approved Ohio KMS key ARN>"
+#   # ebs_kms_key_arn: leave unset; Terraform creates the EMR EBS key (emr_storage_key.tf)
 #   hadoop_graph = {
 #     source_sha256    = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
 #     jar_checksum_sha256       = "<Base64 SHA-256 of the Hadoop assembly>"
@@ -80,7 +84,7 @@ ingress_ipv4_cidrs    = []
 #   mode            = "spark-j09"
 #   revision        = "<40 lowercase hexadecimal Spark release revision>"
 #   snapshot_label  = "sample"
-#   ebs_kms_key_arn = "<approved Ohio KMS key ARN>"
+#   # ebs_kms_key_arn: leave unset; Terraform creates the EMR EBS key (emr_storage_key.tf)
 #   spark = {
 #     jar                      = "sparkAnalytics-0.1.0-SNAPSHOT.jar"
 #     jar_checksum_sha256      = "<base64 SHA-256 of the Spark assembly>"
@@ -93,3 +97,21 @@ ingress_ipv4_cidrs    = []
 #     end_year                 = 2026
 #   }
 # }
+
+# Phase 15 (P15-T1), all opt-in. The bounded corpus fetch job. Once applied, keep it set in
+# every later plan: the deploy path refuses the deletes that dropping it would plan.
+# course_corpus_fetch = {
+#   revision   = "<full release Git SHA>"
+#   bounds     = ["integrated-100k", "burst-250k"]
+#   expires_at = "<UTC end of the fetch sitting, e.g. 2026-12-01T05:00:00Z>"
+# }
+# The ingestion window: ~16 shards of ~625 chunks scale the worker 0 to 1 to 2 and back.
+# runtime_worker_backlog_target           = 4
+# runtime_worker_backlog_counts_in_flight = true
+# The Phase 15 release keeps query and graph up for D, E and the demo's /v1/graph (G6).
+# The worker needs a nonzero count to get its 0 to 2 range; with an empty queue it scales
+# in to 0 within about 15 minutes, and the ingestion runner refuses until it is idle.
+# runtime_desired_counts = { query = 1, graph = 1, evidence = 1, worker = 1 }
+# runtime_stop_at must leave the last experiment, the 45-minute recording window and
+# 15 minutes of margin (phase-15/recording-window.md); the window runner refuses any run
+# that would end less than 50 minutes before it.

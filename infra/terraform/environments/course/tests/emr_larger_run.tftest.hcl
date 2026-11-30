@@ -13,11 +13,12 @@ mock_provider "aws" {
 }
 
 variables {
-  aws_account_id        = "111122223333"
-  owner                 = "offline-fixture"
-  expiration_date       = "2027-01-01"
-  enable_private_egress = true
-  enable_neptune        = true
+  aws_account_id                     = "111122223333"
+  evidence_archive_operator_role_arn = "arn:aws:iam::111122223333:role/managed/OperatorFixture"
+  owner                              = "offline-fixture"
+  expiration_date                    = "2027-01-01"
+  enable_private_egress              = true
+  enable_neptune                     = true
   bounded_pipeline = {
     mode            = "spark-j09"
     run_size        = "burst"

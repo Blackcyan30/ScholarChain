@@ -537,7 +537,10 @@ LOAD_ID = "11111111-2222-3333-4444-555555555555"
 
 
 EXPORT = f"s3://scholarchain-course-{ACCOUNT}-us-east-2-lake/exports/{RUN}/"
-DESCRIBED = {"runId": RUN, "exportUri": EXPORT, "clusterResourceId": NEPTUNE_ID,
+# The loader document names the Spark publication run (runtime_graph_views[...].run_id), never the
+# window run ID; P14-T2 found the two were conflated because this fixture used RUN for both.
+PUBLICATION_RUN = "run:" + "9" * 32
+DESCRIBED = {"runId": PUBLICATION_RUN, "exportUri": EXPORT, "clusterResourceId": NEPTUNE_ID,
              "publicationIndexHash": "a" * 64, "loadManifestsHash": "b" * 64}
 LOADED = {**DESCRIBED, "loadId": LOAD_ID}
 COUNTERS = {"totalRecords": 120, "totalDuplicates": 0, "parsingErrors": 0, "datatypeMismatchErrors": 0,
@@ -683,7 +686,7 @@ class WindowDispatcherTest(unittest.TestCase):
                                        watch_seconds=60, allowed_outcomes=frozenset(window.OUTCOMES), capture_end=None,
                                        reconcile=False, extra_evidence=(), capture_digest=None,
                                        loader=window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID,
-                                                            self.root / "loader.json"))
+                                                            self.root / "loader.json", PUBLICATION_RUN))
         self.release = patch.object(window.release_tools, "clean_commit", return_value=COMMIT)
         self.release.start()
         self.addCleanup(self.release.stop)
@@ -1078,7 +1081,7 @@ class WatcherRetryTest(unittest.TestCase):
             approval=approval(), watch_seconds=60, archive_dir=self.root / "archive", capture_end=None,
             allowed_outcomes=frozenset(window.OUTCOMES),
             extra_evidence=(), loader=window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID,
-                                                    self.root / "loader.json"))
+                                                    self.root / "loader.json", PUBLICATION_RUN))
 
     def provider(self, cloud):
         provider = Mock()
@@ -1254,7 +1257,7 @@ class LoaderReconciliationTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.path = self.root / "loader.json"
-        self.pins = window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, self.path)
+        self.pins = window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, self.path, PUBLICATION_RUN)
 
     def verify(self, cloud, document=None, kind="verified"):
         document = loader_document(kind) if document is None else document
@@ -1276,6 +1279,12 @@ class LoaderReconciliationTest(unittest.TestCase):
             "neptuneClusterResourceId": NEPTUNE_ID, "taskArn": LOADER_TASK, "exitCode": 0, "loadId": LOAD_ID,
             "loadStatus": "LOAD_COMPLETED", "loaderOutcome": "verified", "reason": "load-verified",
             "counters": COUNTERS, "evidenceSha256": ops.sha256(self.path)})
+
+    def test_a_loader_document_naming_the_window_run_instead_of_the_publication_run_is_held(self):
+        document = loader_document("verified")
+        document["attempts"][0]["loader"]["runId"] = RUN
+        with self.assertRaisesRegex(window.WindowHeld, "another run"):
+            self.verify(LoaderCloud("verified"), document)
 
     def test_rejected_terminal_load_is_a_recorded_failure_that_allows_retirement(self):
         summary = self.settle("rejected")
@@ -1603,7 +1612,7 @@ class LaunchProofTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.path = self.root / "loader.json"
-        self.pins = window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, self.path)
+        self.pins = window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, self.path, PUBLICATION_RUN)
 
     def verify(self, cloud=None, now=NOW):
         return window.verify_loader(cloud or LoaderCloud("not-launched"), approval(), self.pins, now=lambda: now)
@@ -1673,7 +1682,8 @@ class LaunchProofTest(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_unwritable_evidence_directory_holds(self):
-        self.pins = window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, self.root / "gone" / "loader.json")
+        self.pins = window.Loader(SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, self.root / "gone" / "loader.json",
+                                  PUBLICATION_RUN)
         with self.assertRaises(window.WindowHeld):
             self.verify()
 
@@ -1759,7 +1769,8 @@ class SignedWindowTest(unittest.TestCase):
                   "DASHBOARD-HASHES-SHA256": ops.sha256(self.args.dashboard_hashes),
                   "WRITER-ARN": f"arn:aws:sts::{ACCOUNT}:assumed-role/Project/cli-session",
                   "LOADER-SAMPLE": SAMPLE, "LOADER-TASK-DEFINITION-ARN": TASK_DEFINITION,
-                  "LOADER-CLUSTER-ARN": ECS_CLUSTER, "LOADER-NEPTUNE-RESOURCE-ID": NEPTUNE_ID}
+                  "LOADER-CLUSTER-ARN": ECS_CLUSTER, "LOADER-NEPTUNE-RESOURCE-ID": NEPTUNE_ID,
+                  "LOADER-PUBLICATION-RUN-ID": PUBLICATION_RUN}
         self.gate = {"APPROVED-COMMIT": COMMIT, "APPROVED-ENVIRONMENT": "course", "BUDGET-REMAINING-USD": "0.30",
                      "APPROVED-DASHBOARD-CAPTURE-SHA256": "2" * 64}
         self.gate.update({f"APPROVED-WINDOW-{name}": value for name, value in fields.items()})
@@ -1783,13 +1794,15 @@ class SignedWindowTest(unittest.TestCase):
     def test_signed_gate_pins_the_loader_task_cluster_sample_and_neptune_resource(self):
         request = self.read()
         self.assertEqual((request.loader.sample, request.loader.task_definition, request.loader.cluster_arn,
-                          request.loader.neptune_cluster_id), (SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID))
+                          request.loader.neptune_cluster_id, request.loader.publication_run_id),
+                         (SAMPLE, TASK_DEFINITION, ECS_CLUSTER, NEPTUNE_ID, PUBLICATION_RUN))
         self.assertEqual(request.loader.evidence, self.args.loader_evidence.resolve())
 
     def test_malformed_loader_pins_are_refused(self):
         for name, value in (("SAMPLE", "bad sample"), ("TASK-DEFINITION-ARN", TASK_DEFINITION.replace(ACCOUNT, "1")),
                             ("CLUSTER-ARN", ECS_CLUSTER.replace("runtime", "other")),
-                            ("NEPTUNE-RESOURCE-ID", "cluster-lower")):
+                            ("NEPTUNE-RESOURCE-ID", "cluster-lower"), ("PUBLICATION-RUN-ID", RUN),
+                            ("PUBLICATION-RUN-ID", "run:" + "A" * 32)):
             with self.subTest(name=name):
                 gate = dict(self.gate)
                 self.gate[f"APPROVED-WINDOW-LOADER-{name}"] = value
@@ -1820,7 +1833,13 @@ class SignedWindowTest(unittest.TestCase):
         self.args.extra_evidence_spec = path
         self.gate["APPROVED-WINDOW-EXTRA-EVIDENCE-SHA256"] = ops.sha256(path)
         self.assertEqual(self.read().extra_evidence, tuple(selected))
-        path.write_text(path.read_text().replace("grading/smoke.json", "unapproved/smoke.json"))
+        signed = self.gate["APPROVED-WINDOW-EXTRA-EVIDENCE-SHA256"]
+        path.write_text(path.read_text().replace("grading/smoke.json", "grading/companion-status.json"))
+        self.gate["APPROVED-WINDOW-EXTRA-EVIDENCE-SHA256"] = ops.sha256(path)
+        with self.assertRaisesRegex(ops.OperationError, "invalid or duplicate companion"):
+            self.read()  # the watcher's own status file name is reserved
+        self.gate["APPROVED-WINDOW-EXTRA-EVIDENCE-SHA256"] = signed
+        path.write_text(path.read_text().replace("grading/companion-status.json", "unapproved/smoke.json"))
         with self.assertRaisesRegex(ops.OperationError, "selection differs"):
             self.read()
         self.gate["APPROVED-WINDOW-EXTRA-EVIDENCE-SHA256"] = ops.sha256(path)
@@ -1840,24 +1859,54 @@ class GradingCompanionTest(unittest.TestCase):
                     "imageDigest": self.digest},)
         self.request = SimpleNamespace(approval=approval(), extra_evidence=entries)
 
-    def test_success_requires_actual_ready_deployment_receipt(self):
-        with self.assertRaises(window.release_tools.ReleaseError):
-            window._companion_evidence(self.request, "succeeded", self.root)
-        report = {"account": ACCOUNT, "environment": "course", "region": "us-east-2", "status": "READY",
-                  "commit": COMMIT, "runtimeRevision": COMMIT, "planSha256": PLAN_SHA,
-                  "imageDigest": self.digest, "operation": "release", "evidenceId": "evidence:" + "3" * 32}
-        self.path.write_text(json.dumps(report))
-        with self.assertRaisesRegex(ops.OperationError, "no verified collaboration"):
-            window._companion_evidence(self.request, "succeeded", self.root)
-        report["smoke"] = {"evidenceId": "evidence:" + "3" * 32, "origin": "https://course.example.edu",
-                           "queryId": "query-example", "expectedErrorTrace": "trace-example"}
-        self.path.write_text(json.dumps(report))
-        self.assertEqual(window._companion_evidence(self.request, "succeeded", self.root),
-                         [{"kind": "release-metadata", "path": "grading/smoke.json"}])
-        report["account"] = "999900001111"
-        self.path.write_text(json.dumps(report))
-        with self.assertRaisesRegex(ops.OperationError, "READY approved deployment"):
-            window._companion_evidence(self.request, "succeeded", self.root)
+    def check(self, report):
+        """The companions accepted for a success, and the status of every signed entry."""
+        if report is not None:
+            self.path.write_text(json.dumps(report))
+        statuses = []
+        return window._companion_evidence(self.request, "succeeded", self.root, statuses), statuses
+
+    def base(self, **changes):
+        report = {"account": ACCOUNT, "environment": "course", "region": "us-east-2", "commit": COMMIT,
+                  "planSha256": PLAN_SHA, "imageDigest": self.digest}
+        report.update(changes)
+        return report
+
+    def test_the_query_smoke_receipt_and_the_health_only_release_receipt_both_reach_the_archive(self):
+        # P14-T2-R1 finding 1: the reviewer's two shapes, both refused before this repair.
+        accepted = [{"kind": "release-metadata", "path": "grading/smoke.json"}]
+        query = self.base(operation="query-smoke", status="VERIFIED", origin="https://alb.us-east-2.elb.amazonaws.com",
+                          smoke={"evidenceId": "evidence:" + "3" * 32, "origin": "https://alb.us-east-2.elb.amazonaws.com",
+                                 "queryId": "query-example", "expectedErrorTrace": "trace-example"})
+        self.assertEqual(self.check(query), (accepted, [{"path": "grading/smoke.json", "status": "accepted"}]))
+        release = self.base(operation="release", status="READY", runtimeRevision=COMMIT,
+                            origin="https://alb.us-east-2.elb.amazonaws.com",
+                            smoke={"origin": "https://alb.us-east-2.elb.amazonaws.com", "liveness": "ok",
+                                   "readiness": "ready"})
+        self.assertEqual(self.check(release)[0], accepted)
+        legacy = self.base(operation="release", status="READY", runtimeRevision=COMMIT,
+                           smoke={"evidenceId": "evidence:" + "3" * 32, "origin": "https://course.example.edu",
+                                  "queryId": "query-example", "expectedErrorTrace": "trace-example"})
+        self.assertEqual(self.check(legacy)[0], accepted)
+
+    def test_a_missing_or_wrong_companion_is_reported_and_never_raises(self):
+        self.assertEqual(self.check(None), ([], [{"path": "grading/smoke.json", "status": "missing"}]))
+        wrong = (self.base(operation="query-smoke", status="FAILED", smoke={}),
+                 self.base(operation="release", status="READY", runtimeRevision=COMMIT, account="999900001111",
+                           smoke={"origin": "https://alb.us-east-2.elb.amazonaws.com", "liveness": "ok",
+                                  "readiness": "ready"}),
+                 self.base(operation="release", status="READY", runtimeRevision=COMMIT, smoke={"liveness": "ok"}),
+                 self.base(operation="query-smoke", status="VERIFIED", imageDigest="sha256:" + "5" * 64,
+                           smoke={"evidenceId": "evidence:" + "3" * 32, "origin": "https://a.example",
+                                  "queryId": "q", "expectedErrorTrace": "t"}))
+        for report in wrong:
+            with self.subTest(report=report):
+                accepted, statuses = self.check(report)
+                self.assertEqual(accepted, [])
+                self.assertEqual((statuses[0]["path"], statuses[0]["status"]), ("grading/smoke.json", "rejected"))
+                self.assertTrue(statuses[0]["reason"])
+        self.path.write_text("not json")
+        self.assertEqual(self.check(None)[1][0]["status"], "rejected")
 
     def test_failed_or_never_started_needs_no_fabricated_success_receipt(self):
         for outcome in ("failed", "not-started"):
@@ -1867,6 +1916,31 @@ class GradingCompanionTest(unittest.TestCase):
         data = {"schemaVersion": 1, "artifacts": [{"kind": "experiment-result", "path": "grading/run.json"}]}
         with self.assertRaisesRegex(ops.OperationError, "approved deployed smoke producer"):
             window._extra_spec(json.dumps(data).encode())
+
+
+class CompanionNeverBlocksTest(unittest.TestCase):
+    """P14-T2-R1 finding 1: signed extra evidence that never arrives must not hold NAT and Neptune."""
+
+    def test_capture_proceeds_after_the_capture_end_without_the_companion_file(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        entries = ({"kind": "release-smoke", "path": "grading/query-smoke.json", "deploymentPlanSha256": PLAN_SHA,
+                    "imageDigest": "sha256:" + "4" * 64},)
+        request = SimpleNamespace(approval=approval(), watch_seconds=60, archive_dir=root / "archive",
+                                  capture_start="2026-11-24T21:00:00Z", capture_end="2026-11-24T22:00:00Z",
+                                  allowed_outcomes=frozenset(window.OUTCOMES), extra_evidence=entries, loader=None)
+        provider = Mock()
+        provider.discover_outcome.return_value = "succeeded"
+        provider.observe_run.return_value = {}
+        provider.verify_loader.return_value = loader_summary("succeeded")
+        clock = Clock()
+        with patch.object(window, "_staging_directory", return_value=root / "staging"), \
+                patch.object(window, "_now", return_value=NOW):
+            outcome, _, staged, _ = window._await_archive(request, provider, monotonic=clock.monotonic,
+                                                          sleep=clock.sleep)
+        self.assertEqual((outcome, staged, clock.sleeps), ("succeeded", False, []))
+        provider.capture_archive.assert_called_once()
 
 
 class CameraProvenanceTest(unittest.TestCase):
@@ -2062,6 +2136,37 @@ class PhysicalVerificationTest(unittest.TestCase):
         provider.target.aws.side_effect = [cluster, inventory, service, limits]
         with self.assertRaisesRegex(ops.OperationError, "limits are not both zero"):
             provider.verify_capacity({"graph"})
+
+    def test_companion_status_refuses_a_symlink_planted_in_staging(self):
+        # P14-SWEEP-INFRA item 4: the status write must never follow a planted link out of staging.
+        for planted in ("file", "directory"):
+            with self.subTest(planted=planted), TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                request = SimpleNamespace(approval=approval(), archive_dir=root / "scripts/target/evidence" / COMMIT / RUN)
+                source = root / "scripts/target/staging" / COMMIT / RUN
+                source.mkdir(parents=True)
+                outside = root / "outside"
+                outside.mkdir()
+                victim = outside / "companion-status.json"
+                victim.write_text("keep")
+                if planted == "file":
+                    (source / "grading").mkdir()
+                    (source / window.COMPANION_STATUS).symlink_to(victim)
+                else:
+                    (source / "grading").symlink_to(outside, target_is_directory=True)
+
+                def companions(_request, _outcome, _source, statuses=None):
+                    statuses.append({"path": "grading/smoke.json", "status": "missing"})
+                    return []
+
+                provider = window.AwsWindowProvider.__new__(window.AwsWindowProvider)
+                with patch.object(window.ops, "ROOT", root), patch.object(window.release_tools, "ROOT", root), \
+                        patch.object(window, "_companion_evidence", side_effect=companions), \
+                        patch.object(window.subprocess, "run") as camera:
+                    with self.assertRaisesRegex(ops.OperationError, "symbolic link"):
+                        provider.capture_archive(request, "succeeded", {})
+                camera.assert_not_called()
+                self.assertEqual(victim.read_text(), "keep")
 
     def test_camera_wrapper_builds_fixed_argv_and_proof_before_sealing(self):
         with TemporaryDirectory() as temporary:

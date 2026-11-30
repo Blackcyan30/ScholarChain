@@ -9,15 +9,16 @@ mock_provider "aws" {
 }
 
 variables {
-  aws_account_id             = "111122223333"
-  owner                      = "offline-fixture"
-  expiration_date            = "2027-01-01"
-  enable_private_egress      = true
-  enable_neptune             = true
-  runtime_components         = ["query", "graph", "evidence", "worker"]
-  runtime_image_git_sha      = "cccccccccccccccccccccccccccccccccccccccc"
-  runtime_image_digest       = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-  runtime_embedding_model_id = "amazon.titan-embed-text-v2:0"
+  aws_account_id                     = "111122223333"
+  evidence_archive_operator_role_arn = "arn:aws:iam::111122223333:role/managed/OperatorFixture"
+  owner                              = "offline-fixture"
+  expiration_date                    = "2027-01-01"
+  enable_private_egress              = true
+  enable_neptune                     = true
+  runtime_components                 = ["query", "graph", "evidence", "worker"]
+  runtime_image_git_sha              = "cccccccccccccccccccccccccccccccccccccccc"
+  runtime_image_digest               = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  runtime_embedding_model_id         = "amazon.titan-embed-text-v2:0"
 }
 
 # Nova over bedrock:InvokeModel is the default and gets no bedrock-mantle permission.
@@ -129,4 +130,39 @@ run "mantle_without_a_model_id_fails_at_plan" {
   }
 
   expect_failures = [var.runtime_answer_model_id]
+}
+
+# R2 (P14-T2): the task role grants only arn:aws:bedrock:<region>::foundation-model/<id>, so a
+# cross-Region inference profile ID (us., global. and the other geography prefixes) would pass
+# the regex and then be denied at the first answer. Nova Lite is ON_DEMAND in us-east-2.
+run "a_cross_region_inference_profile_id_is_refused_for_converse" {
+  command = plan
+
+  variables {
+    runtime_answer_model_id      = "us.amazon.nova-lite-v1:0"
+    runtime_answer_model_version = "course-v1"
+  }
+
+  expect_failures = [var.runtime_answer_model_id]
+}
+
+run "a_global_inference_profile_id_is_refused_for_converse" {
+  command = plan
+
+  variables {
+    runtime_answer_model_id      = "global.amazon.nova-lite-v1:0"
+    runtime_answer_model_version = "course-v1"
+  }
+
+  expect_failures = [var.runtime_answer_model_id]
+}
+
+run "an_inference_profile_id_cannot_join_the_approval_list" {
+  command = plan
+
+  variables {
+    runtime_bedrock_model_ids = ["us.amazon.nova-lite-v1:0"]
+  }
+
+  expect_failures = [var.runtime_bedrock_model_ids]
 }

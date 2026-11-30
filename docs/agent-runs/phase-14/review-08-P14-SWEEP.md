@@ -1,0 +1,9 @@
+Saved by the orchestrator from the code-reviewer final message (Phase 14 deferred sweep review), findings unchanged.
+
+VALIDATION RESULTS: APPROVE. There is no blocker or major, but D8 is only partly fixed and must stay open.
+1. minor, NEW. QueryService.scala:259,361-366 and QueryWorkers.scala:122-141. When the deadline passes mid-write, `control.call` interrupts the storage thread. On a real DynamoDB call, the SDK checks for that interrupt after the response arrives (`AfterTransmissionExecutionInterceptorsStage`) and throws AbortedException even though PutItem committed. `replace` then returns Left, so `failureStored` never runs: 0 counts after the 202, the original D8 case. The test's fake (QueryRoutesSuite.scala:851-855) swallows the interrupt, which hides this. The deadline watch in the same process (`expire` at QueryService.scala:111-118) can also win the revision, which also gives 0 counts. Reproduction: in that fake, re-check the interrupt after `super.putIfRevision` and throw. The count is 0, expected 1. Owner: service-engineer.
+2. minor, NEW. neptune_loader_launch.py:11-12,403-407. The docstring says any AWS fault after a recorded RunTask is held. But `verify_launch` (describe-task-definition, terraform output) runs outside the new handler. Reproduction: an exit-255 CLI on a resume run gives exit 1, "refused". No second RunTask is ever sent. Owner: infra-engineer.
+3. minor, NEW. The aged-out stop writes no receipt, so window_teardown.py:520-522 keeps returning DRAIN_RETRY until the watch ends. Retirement is then held while Neptune and NAT bill. This predates the sweep, but no runbook step covers "settle by hand". Owner: infra-engineer.
+4. nit. ProductionWiringSuite tests only the settings builders, not `start()`.
+TEST RESULTS: test_neptune_loader_launch.py Ran 20 OK; test_course_cleanup.py OK.
+NEXT GATE: record D8 as still deferred, then the phase 14 deploy gate.

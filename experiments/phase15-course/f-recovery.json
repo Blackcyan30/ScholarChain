@@ -4,7 +4,21 @@
   "region": "us-east-2",
   "experiment_id": "f-recovery",
   "operation": "embedding_recovery",
+  "plan": "A",
   "estimated_cost_usd": "0.30",
+  "cost_limit_usd": "0.30",
+  "cost_basis": "docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md#3-three-plans",
+  "timeout_seconds": 1800,
+  "serves": [
+    {
+      "line": 2037,
+      "text": "Trigger one safe failure such as a worker termination, transient downstream failure, or poison message."
+    },
+    {
+      "line": 2038,
+      "text": "Show retry, dead-letter, idempotency, and recovery behavior."
+    }
+  ],
   "execution": {
     "commit_sha": null,
     "run_id": null,
@@ -40,6 +54,18 @@
       "run_id": null,
       "require_distinct_from_source_run": true,
       "require_empty_initial_output": true
+    },
+    "shared_window": {
+      "id": "phase15-def-window",
+      "order": [
+        "d-query-load",
+        "e-retrieval-modes",
+        "f-recovery"
+      ],
+      "starts_after": "integrated vector ingestion drained: visible and in-flight depth 0",
+      "seconds": 5400,
+      "estimated_cost_usd": "0.55",
+      "cost_limit_usd": "1.36"
     }
   },
   "limits": {

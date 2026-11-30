@@ -510,3 +510,318 @@ stop at the Phase 14 boundary.
   and `phase-13/review-07-C14-FACTORY-HOOKS-R3-minimal.md`.
 - Edit-tool writes after a blocked shell write (rule 9 events) and the one correct stop
   are listed in `phase-13/rule-9-events.md`.
+
+## C14 decisions of 2026-11-29, Phase 14 Claude Code session
+
+Source: `target/brief/c14-overrides-phase14-2026-11-29.md`, sections 1 to 4, copied
+unchanged.
+Typed by the human in this chat, 2026-11-29 12:23 CST.
+
+### 1. Kickoff message (verbatim)
+
+```text
+Read AGENTS.md, STATUS.md, docs/agent-runs/human-decisions-2026-11-23.md and docs/agent-runs/phase-14/plan-c14-2026-11-29.md, then run Phase 14 as the orchestrator. C14, typed by me: EMR <allowed | blocked, asked the admin and emailed the instructor>. Tier: <A | B>.
+```
+
+### 2. Answers to the orchestrator's one clarifying question (C14: ask once)
+
+The kickoff placeholders were unfilled, so the orchestrator asked once.
+The human picked these answers in the chat dialog (verbatim):
+
+```text
+EMR: "Allowed"
+Tier: "Tier A (Recommended)"
+Other C14 (apply the Obsidian kickoff "ScholarChain - Phase 14 Start 2026-11-29"
+section "Kickoff for the Phase 14 session" as typed in chat): "Yes, apply all"
+```
+
+### 3. Kickoff text the human adopted as typed (from the Obsidian note, verbatim)
+
+```text
+C14 decisions, typed by me:
+- EMR: allowed for reads since the Paid upgrade (list-clusters and
+  list-supported-instance-types work with both profiles). The IAM policy simulator still
+  reports an explicit deny for RunJobFlow, so the first real cluster launch is the proof;
+  if it is denied, stop, park and tell me.
+- Tier: A. Use the role tiers in .agents/models.json from now on: Opus for every
+  high-tier role, Sonnet for standard roles; code-reviewer always Opus.
+- At most two builders at a time.
+- Rule 9: last session had six "blocked, then the same result with another tool" events.
+  From now on a denied action is a stop and a park line, with no other tool, unless I
+  type an override for that exact file and task.
+
+Account facts (checked Nov 29):
+- The account was upgraded from the AWS Free plan to the Paid plan. $120 credits apply
+  first. Spend so far: $0.00. Budget scholar_chain_budget is $25 with verified email
+  alerts at 85%, 100% and forecast 100%. A $50 project spend limit is an emergency brake
+  only, and it pauses the whole project if reached; the $25 course cap governs every
+  plan.
+- Bedrock works (tested by the advisor at 06:45 CST): Nova Lite answered with both
+  amazon.nova-lite-v1:0 and us.amazon.nova-lite-v1:0, and Titan V2 returned a
+  256-dimension vector. Quotas now: Nova Lite 200 requests and 8,000,000 tokens per
+  minute; Titan V2 60 requests and 300,000 tokens per minute. Keep Nova Lite as the
+  answer model; the Luna fallback stays off. Titan's 60 requests per minute caps
+  embedding throughput (10,000 chunks take about 2.8 hours at full rate), so size the
+  Phase 15 ingestion and backlog experiment to it and report it as a limit; I asked
+  AWS for 600. Official Ohio prices per 1M tokens: Nova Lite $0.06 in, $0.24 out;
+  Titan V2 $0.02.
+- scholarchain-readonly cannot read Service Quotas, pricing or bucket settings; give me
+  those reads to run with scholarchain-project.
+- Docker Desktop is capped at 2 GB; ask me to open it only for the image build, then I
+  quit it.
+- Remind me to recheck my IP right before the apply.
+
+No live AWS action without my separate approval of the exact saved plan, its SHA-256 and
+its cost. Briefs follow C21 and its amendment, with a copy saved to Obsidian. At the end
+of Phase 14, after the milestone update, give me the kickoff for the Phase 15 session.
+```
+
+### 4. What it changes and for how long (orchestrator's reading)
+
+- EMR: treated as allowed; the first real cluster launch is the proof, a denial is
+  parked and reported. Lasts until the human says otherwise.
+- Tier A: restores the project tiers from `.agents/models.json` (Opus for high-tier
+  roles, Sonnet for standard roles, code-reviewer always Opus). This ends the Sonnet-only
+  kickoff of the previous session (P14-D1, P15-D2 waiver question). Lasts to project end.
+- Rule 9 strict: a denial is a stop plus a park line, no other tool. Lasts to project end.
+- Two-builder cap stays. Nova Lite stays the answer model, Luna stays off.
+- Spend so far $0.00 against the $25 cap, as stated by the human.
+
+### 5. Reply typed in chat, 2026-11-29 evening (CST), verbatim
+
+```text
+logged in, I just did aws login for scholarchain-project.
+Phase 14 limit: $3.00.
+Sittings: all tonight.
+C14 override: service-engineer may write its P14-SWEEP-SVC report in docs/agent-runs/inbox with the Write tool.
+
+okay so from now on you run the read-only checks yourself instead of giving them to me,
+like the aws output opens in a pager and it's really hard to copy. use
+scholarchain-project with --no-cli-pager for read-only calls only: sts
+get-caller-identity, the three bucket reads (versioning, encryption, public access
+block), and the IP check. also switch ~/dev/ScholarChain-release to 0f32377 and check its
+status is clean. if a hook or permission blocks any of these, don't work around it, just
+give me the one blocked command and I'll run it. this is only for read-only stuff, every
+plan signature and apply still needs me.
+
+I'm awake now so let's do S1 to S7 tonight back to back. while the runs are going, get
+the phase 15 cut list ready now, not at the gate, so we can start phase 15 right after
+phase 14 is done. I want full marks so tell me what each cut costs.
+```
+
+### 6. What it changes (orchestrator's reading)
+
+- Phase 14 limit is $3.00 (replaces $2.00).
+- All seven sittings S1 to S7 run tonight, back to back.
+- P14-B2 override: service-engineer writes its P14-SWEEP-SVC report in
+  `docs/agent-runs/inbox/` with the Write tool, that one report only.
+- The orchestrator now runs the named read-only checks itself, with
+  `scholarchain-project` and `--no-cli-pager`: sts get-caller-identity, the three
+  bucket reads and the IP check.
+  Read-only only; every plan signature and apply stays the human's.
+- The Phase 15 cut list is prepared during the Phase 14 runs, with the cost of each cut.
+
+### 7. Outcome of the orchestrator's checks at this time
+
+- Account: 762197749394.
+- IP: 71.57.88.27 (unchanged).
+- State bucket: versioning Enabled, SSE AES256, all four public access block values true.
+- `git switch` in `~/dev/ScholarChain-release` was denied by guard-ownership: "git
+  switch runs only in the worktree the session started in ... not in
+  /Users/talha/dev/ScholarChain-release".
+- A read showed REL already at 0f32377 with a clean status, so no human command was
+  needed.
+- P14-B1 (expired login) is resolved.
+
+### 8. Replies typed in chat, 2026-11-29 evening (CST), verbatim
+
+Typed by the human in chat, 2026-11-29 evening (CST).
+
+```text
+S1 signed
+```
+
+```text
+Phase 15: Plan A
+```
+
+What it changes (orchestrator's reading):
+
+- The S1 gate is signed and committed on main as ac8469d.
+- APPROVED-PLAN-SHA256 acdf777d47fb39bfa3d0cd1f2e638e66fac0ba63ce449ef40c382a8620fc36d2.
+- ARCHIVE-KEY-RETIREMENT-DATE is 2026-12-28.
+- The plan includes the idle state machine aws_sfn_state_machine.bounded.
+- The orchestrator's brief disclosed that state machine before the human signed.
+- Phase 15 runs Plan A of the cut list.
+- Path: `docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md`.
+- Plan A runs 250k burst overlapped with ingestion.
+- Plan A has an expected estimate of $7.00 and a worst case of $13.00.
+- Plan A takes about 8.2 h in 11 sittings.
+- The fallback is Plan C if the integrated Spark stage is not done by Mon 15:00 CST.
+- The fallback is Plan B if the work is still not done by Mon 17:00 CST.
+
+### 9. Autograder V1 results and the Phase 17 plan, typed in chat, verbatim
+
+Typed by the human in chat, 2026-11-29 evening (CST), after running autograder V1
+(version 1.0.8, run date 2026-11-30) on track-1.
+Durable copy of the results: `target/brief/autograder-v1/selfcheck-results.json`
+(git-ignored, names the student, never committed in full).
+
+```text
+okay so I ran the autograder V1 on track-1, 31 pass, 6 fail, 12 warn. phase 14 and 15
+come first, but put all of this in the phase 17 plan, and the evidence items at each
+gate:
+1. E03, the big one: 195 report-claim mismatches, up to 2 points and academic integrity.
+   they're filing artifacts, not false claims: 36 inbox paths that were moved into phase
+   folders, 7 shortened ".../" paths, LocalMapReduceSmokeSuite and stubtest output left
+   untracked on purpose, and two-track commits mixing phases. documentation-engineer writes
+   one note, docs/agent-runs/claims-index.md, mapping every flagged path to its real
+   committed path and explaining the two-track ranges. the full V1 list is in
+   /private/tmp/claude-501/-Users-talha-dev-ScholarChain/c71c8ab1-1f3d-4634-b9e4-fda1c8d3c751/scratchpad/v1/selfcheck-results.json
+2. W01: write docs/architecture.md, docs/data-lineage.md, docs/threat-model.md,
+   docs/service-limits.md, docs/runbook.md, docs/evaluation.md, docs/demo-script.md and
+   reports/final-report.md at exactly those paths.
+3. P01: phase 14 needs commit.txt plus its human-gate on main; phase 15 needs prompt.md,
+   human-gate.md and commit.txt; phases 16 and 17 need all four. don't skip any.
+4. README "Reproducing the agentic workflow": the spec's 11 steps for our project, version
+   record (Claude Code, models, JDK, sbt, Scala, Terraform, AWS CLI), one bounded exercise
+   without AWS, every tool, MCP server, permission and env var with how to check it; drop
+   the "use codex from C24" line. plus an agent catalog table, one row per agent: purpose,
+   owned paths, tool fence, prerequisites, example instruction, check command, report
+   fields. this is up to 2 points.
+5. one factory-engineer change I ratify, as the very last change before the tag:
+   CLAUDE.md gets "ScholarChain" and "@docs/agents.md" (R06); "one fresh orchestrator
+   session per phase" written in CLAUDE.md or docs/agents.md; guard-dangerous.sh gets
+   explicit "aws ... delete/terminate" and "neptune ... delete" pattern lines (R03); and
+   code-reviewer's role says Bash is read-only (F03).
+6. V01: a short configuration rationale note for the fixed ARNs and model IDs V1 lists.
+7. K01: rename the TOKEN in tests/module-unit/services/packaged_smoke.py so it
+   contains TEST.
+8. commit the EMR counters and logs from S3 and the phase 15 runs as evidence, and keep
+   docs(phase-NN): style commit subjects.
+9. after the tag, run V1 again and show me the result.
+I'll add the accepted commit ea40129 line to the phase 01 human gate myself.
+optional if phase 15 is on time: a real distributed community method before the phase 15
+spark run.
+```
+
+What it changes (documentation-engineer's reading, plan P17-T0-PLAN):
+
+- Phases 14 and 15 keep priority; nothing here preempts their sittings.
+- Every item becomes a Phase 17 task in `docs/agent-runs/phase-17/plan-v1-2026-11-29.md`,
+  with the factory-engineer change last before the tag and the V1 rerun after it.
+- The gate evidence for phases 14 to 17 is listed per phase in that plan.
+- The human adds the accepted commit ea40129 to the phase 01 human gate (E06) personally.
+- The other V1 FAIL and WARN items stay open for the human to decide at the Phase 17
+  gate; the plan lists them without deciding them.
+
+### 10. Demo video setup and the P15-B1 certificate ruling, typed in chat, verbatim
+
+Typed by the human in chat, 2026-11-29, recorded by documentation-engineer under work
+order P17-T-DEMO.
+
+```text
+okay so for the demo video, I don't know what to record or how, so I need you to set it
+up for me. the spec says items 11 to 16 (Neptune query, DynamoDB record, S3 Vectors query,
+full API query, evidence and explain endpoints, claim verification with one unsupported
+claim) have to be live, not screenshots, so we record while the phase 15 resources are
+still up. so:
+1. have documentation-engineer write docs/demo-script.md now, offline: all 22 spec demo
+   items in order, for each one the exact command or file to open, what I should see, and
+   one or two lines for me to say. mark which ones need AWS up.
+2. schedule a 45 minute recording window right after the last phase 15 experiment and
+   before teardown, and protect it with the 15:00 and 17:00 fallbacks so a late experiment
+   can't eat it. teardown waits until I say the recording is done.
+3. the items that don't need AWS I can record anytime, so put those in a separate part I
+   can do whenever.
+I'll record with Cmd+Shift+5 on the Mac.
+```
+
+The earlier P15-B1 ruling, typed by the human in chat before this request, verbatim:
+
+```text
+P15-B1: fine, keep the cert path as an optional setting and don't name the file in code. but the ALB cert is self-signed so the system trust store won't accept it, so make sure experiments D and E actually get the cert path when they run, put it in the phase 15 run sheet so the load test doesn't fail on TLS.
+```
+
+What it changes (documentation-engineer's reading):
+
+- [docs/demo-script.md](../demo-script.md) is the demo script: all 22 items, Part A any
+  time without AWS, Part B the live 45 minute window, Part C how to record.
+- [phase-15/recording-window.md](phase-15/recording-window.md) puts a 45 minute recording
+  window after the last Phase 15 experiment and before the signed teardown.
+- The signed teardown waits for the human's explicit "recording done".
+- The Plan A fallbacks (Plan C at Mon 15:00 CST, Plan B at Mon 17:00 CST) protect the
+  window.
+- P15-B1: the CA bundle path stays an optional setting that no code names.
+  Every Phase 15 run sheet for D and E passes `--cacert <CA bundle path>` (runner mode:
+  `CURL_CA_BUNDLE`), and the demo's live calls do the same.
+
+### 11. C14 overrides, S2, the certificate, and demo items 11 and 16, verbatim
+
+Typed by the human in chat, 2026-11-29, recorded by documentation-engineer under work
+order P17-T-DEMO-2.
+
+```text
+C14 override: for the P15-T1-R1 runner tests only, the test may create a temporary CA
+bundle file at runtime in a temp folder, with a neutral name like ca-bundle.txt (no
+[cert extension]), plain fake text content with no BEGIN lines, never committed to the repo. the
+hook stays as it is.
+
+S2: go with A, fix and re-plan, keep the NAT up.
+
+demo item 11: /v1/graph is enough, no raw Neptune path. but in the script also show the
+openCypher query template that route runs and the Neptune load status, so it's clear it's
+a real Neptune query.
+
+demo item 16: the spec says "one unsupported claim test", and the instructor also checks
+that unsupported claims are removed or labeled and that the audit keeps the derivation.
+so in part B: first a live query and its /v1/explain output showing the claim
+verification statuses, then run the claim verification test live on camera (like the
+GroundedAnswerSuite "forged claim ... is dropped by verification" test), put the exact
+testOnly command in the script and check it runs in under a minute. and check if the
+DynamoDB audit record or a metric shows dropped or unsupported claim counts; if one
+exists, show it live too, if not just tell me, don't build anything new.
+```
+
+The certificate extension is written as [cert extension] by the human's C14 override
+(P17-B1); the original text is otherwise unchanged.
+
+The earlier certificate message, typed by the human in chat before this one, verbatim:
+
+```text
+about the cert worry: the cert is the wildcard *.us-east-2.elb.amazonaws.com, so it covers any new ALB address in us-east-2, and phase12_ops.py already checks the applied ALB name against it. so no change needed, S6 will confirm.
+```
+
+The earlier P15-B3 override, typed by the human in chat, verbatim with the same masking
+(it is also the first paragraph of the message above):
+
+```text
+C14 override: for the P15-T1-R1 runner tests only, the test may create a temporary CA bundle file at runtime in a temp folder, with a neutral name like ca-bundle.txt (no [cert extension]), plain fake text content with no BEGIN lines, never committed to the repo. the hook stays as it is.
+```
+
+Two override lines typed by the human in chat after that, verbatim with the same masking:
+
+```text
+C14 override: infra-engineer may use the Edit tool on scripts/tests/test_course_window.py for P15-T1-R1, only to replace the old fake path "/fixture/ca[cert extension]" with the runtime ca-bundle.txt tempfile from my earlier override.
+C14 override: documentation-engineer may record my message with the certificate extension written as [cert extension].
+```
+
+What it changes (documentation-engineer's reading):
+
+- P15-B3, P15-T1-R1 runner tests only: a test may write a temporary CA bundle file at
+  runtime in a temp folder, with a neutral name and no certificate extension.
+  Its content is plain fake text with no BEGIN lines, and it is never committed.
+  The hook is unchanged.
+- P15-T1-R1: infra-engineer may use the Edit tool on
+  `scripts/tests/test_course_window.py`, only to swap the old fake CA path for that
+  runtime tempfile.
+- P17-B1 is resolved: this record masks the certificate extension, as the human allowed.
+- S2: option A, fix and re-plan, with the NAT kept up.
+- Certificate: no change; the wildcard certificate covers any new ALB address in
+  us-east-2, `phase12_ops.py` checks the applied ALB name, and S6 confirms it.
+- Demo item 11 stays on `/v1/graph` with no raw Neptune path.
+  [docs/demo-script.md](../demo-script.md) B11 quotes the openCypher templates and reads
+  the Neptune load status from the S7 loader receipt; gap G3 is closed.
+- Demo item 16: B16 shows a live query with its `/v1/explain` statuses, runs the forged
+  claim test live, and reads the audit `claimStatuses`.
+  No CloudWatch metric counts dropped claims, and none is built (gap G4).

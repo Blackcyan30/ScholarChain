@@ -36,18 +36,20 @@ import software.amazon.awssdk.services.sqs.SqsClient
   * config.
   */
 private[runtime] object ProductionRuntime:
-  private def evidenceSettings(config: ServiceConfig) = ServiceRuntimeSettings(
+  private[runtime] def evidenceSettings(environmentName: String) = ServiceRuntimeSettings(
     components = Set(ServiceComponent.EvidenceAndExplain),
-    metrics = new EmfMetricSink(config.environmentName)
+    metrics = new EmfMetricSink(environmentName)
   )
-  private def graphSettings(config: ServiceConfig) = ServiceRuntimeSettings(
+  private[runtime] def graphSettings(environmentName: String) = ServiceRuntimeSettings(
     components = Set(ServiceComponent.Graph),
-    metrics = new EmfMetricSink(config.environmentName)
+    metrics = new EmfMetricSink(environmentName)
   )
-  private val querySettings = ServiceRuntimeSettings(
-    components = Set(ServiceComponent.Queries, ServiceComponent.EvidenceAndExplain),
-    query = QuerySettings(workerCount = 1)
-  )
+  private[runtime] def querySettings(environmentName: String, workerCount: Int) =
+    ServiceRuntimeSettings(
+      components = Set(ServiceComponent.Queries, ServiceComponent.EvidenceAndExplain),
+      query = QuerySettings(workerCount = workerCount),
+      metrics = new EmfMetricSink(environmentName)
+    )
 
   def start(config: ServiceConfig): Either[StartupIssue, Unit] =
     val resources = new Resources
@@ -59,7 +61,7 @@ private[runtime] object ProductionRuntime:
           val browser = graphBrowser(neptune(config, graph, resources), graph)
           val reader = new ProductionGraph(browser)
           val readiness = Operations(() => reader.ready(graph.tenants.keysIterator))
-          val settings = graphSettings(config)
+          val settings = graphSettings(config.environmentName)
           bind(
             http,
             ServiceRuntime
@@ -69,7 +71,7 @@ private[runtime] object ProductionRuntime:
           )
         case ServiceBinding.Evidence(http) =>
           val store = dynamo(region, http.dynamoTables, resources)
-          val settings = evidenceSettings(config)
+          val settings = evidenceSettings(config.environmentName)
           val app = ServiceRuntime.evidenceApplication(
             store,
             http.authorization,
@@ -163,10 +165,7 @@ private[runtime] object ProductionRuntime:
       QueryTenant(scope, workflow(None), workflow(Some(semantic)))
     }.toMap
     val query = new ProductionQuery(tenants)
-    val settings = querySettings.copy(
-      query = querySettings.query.copy(workerCount = binding.maxInFlight),
-      metrics = new EmfMetricSink(config.environmentName)
-    )
+    val settings = querySettings(config.environmentName, binding.maxInFlight)
     val app = ServiceRuntime.queryApplication(
       query,
       store,

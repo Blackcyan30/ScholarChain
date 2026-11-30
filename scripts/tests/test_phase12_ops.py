@@ -610,9 +610,10 @@ class Phase12OpsTests(unittest.TestCase):
         target.output.return_value = REGISTRY
         target.aws.return_value = {"imageDetails": [{"imageDigest": DIGEST}]}
         args = SimpleNamespace(rollback=False, receipt=self.root / "release.json",
-                               base_url="https://runtime.invalid", question="Who worked with Ada?")
+                               base_url=None, question=None)
         with (patch.object(ops, "candidate", return_value=(path, backend, receipt)),
-              patch.object(ops, "smoke_preflight"), patch.object(ops, "datetime", wraps=datetime) as clock):
+              patch.object(ops, "ca_bundle", return_value="/fixture/ca-bundle"),
+              patch.object(ops, "datetime", wraps=datetime) as clock):
             clock.now.side_effect = [now, now + timedelta(minutes=2)]
             with self.assertRaisesRegex(ops.OperationError, "runtime_stop_at"):
                 ops.deploy(args, target)
@@ -714,19 +715,6 @@ class Phase12OpsTests(unittest.TestCase):
             ]), 0)
         self.assertEqual(command.call_count, 2)
         self.assertTrue(all(call.kwargs["stdin"] is None for call in command.call_args_list))
-
-    def test_release_smoke_rejects_missing_or_mismatched_plan_binding(self):
-        args = SimpleNamespace(
-            base_url="https://runtime.invalid", question="Who worked with Ada?",
-            environment="course", human_gate=GATE,
-        )
-        with (patch.object(ops, "git", return_value=smoke_gate("https://runtime.invalid")),
-              patch.object(ops, "command") as command):
-            for digest in (None, "4" * 64):
-                with self.subTest(digest=digest):
-                    with self.assertRaisesRegex(ops.OperationError, "plan SHA-256"):
-                        ops.release_smoke(args, COMMIT, digest)
-        command.assert_not_called()
 
     def test_plan_records_hash_summary_and_visible_output(self):
         target = operator()
@@ -851,10 +839,9 @@ class Phase12OpsTests(unittest.TestCase):
         self.assertEqual(ops.load_receipt(evidence)["status"], "APPLIED")
 
     def test_release_smoke_uses_claim_evidence_stable_key_and_typed_error(self):
-        args = SimpleNamespace(
-            base_url="https://RUNTIME.INVALID:443/", question="Who worked with Ada?",
-            environment="course", human_gate=GATE,
-        )
+        # P14-T2: the checks live in query_checks, run after the load by smoke-test.sh --query
+        # (test_release_window_smoke covers its gate, receipts and origin).
+        identity = f"{COMMIT}:{'3' * 64}:https://runtime.invalid"
         evidence = "evidence:" + "5" * 32
         cited = {"queryId": "query:fixture", "claims": [
             {"verificationStatus": "VERIFIED", "evidenceIds": [evidence]},
@@ -867,14 +854,16 @@ class Phase12OpsTests(unittest.TestCase):
             (cited, 200),
             ({"error": "INVALID_JSON", "traceId": "trace:fixture"}, 400),
         ]
-        with (patch.object(ops, "clean_commit", return_value=COMMIT),
-              patch.object(ops, "git", return_value=smoke_gate("https://runtime.invalid")),
-              patch.dict(os.environ, {"SCHOLARCHAIN_SMOKE_BEARER_TOKEN": "test-token"}),
-              patch.object(ops, "command", side_effect=[
-                  json.dumps(body) + f"\n{status}" for body, status in responses * 2
-              ]) as command):
-            result = ops.release_smoke(args, COMMIT, "3" * 64)
-            self.assertEqual(ops.release_smoke(args, COMMIT, "3" * 64), result)
+        with patch.object(ops, "command", side_effect=[
+            json.dumps(body) + f"\n{status}" for body, status in responses * 2
+        ]) as command:
+            results = []
+            for _ in range(2):
+                ops.smoke_health("https://runtime.invalid")
+                results.append(ops.query_checks("https://runtime.invalid", "test-token", "Who worked with Ada?",
+                                                identity))
+            result = results[0]
+            self.assertEqual(results[1], result)
         self.assertEqual(result["evidenceId"], evidence)
         self.assertEqual(result["origin"], "https://runtime.invalid")
         calls = command.call_args_list

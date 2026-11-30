@@ -189,6 +189,20 @@ class CourseCleanupTest(unittest.TestCase):
                     self.authorize(plan=plan, reviewed_deletions=reviewed, before=before,
                                    approval=self.approval(before=before, reviewed=reviewed))
 
+    def test_a_kms_deletion_by_uuid_of_a_protected_key_arn_is_refused(self):
+        # P14-SWEEP-INFRA item 3: a KMS key's physical ID is its UUID, the protected identity an ARN.
+        for key_arn in (KEY_ARN, STATE_KEY_ARN):
+            with self.subTest(key_arn=key_arn):
+                address = "aws_kms_key.emr_ebs[0]"
+                target = cleanup.ResourceIdentity(address, key_arn.rsplit("/", 1)[1])
+                reviewed = (target,)
+                before = replace(self.before, resources=(target,))
+                plan = self.plan | {"resource_changes": [
+                    change(address, target.physical_id, deletion_window_in_days=7, multi_region=False)]}
+                with self.assertRaisesRegex(cleanup.CleanupError, "protected identity"):
+                    self.authorize(plan=plan, reviewed_deletions=reviewed, before=before,
+                                   approval=self.approval(before=before, reviewed=reviewed))
+
     def test_unlisted_or_wrong_physical_identity_refused(self):
         for reviewed in ((self.nat,), (replace(self.nat, physical_id="nat-0aaaaaaaaaaaaaaaa"),
                                        self.dashboard, self.neptune)):
@@ -293,7 +307,9 @@ class CourseCleanupTest(unittest.TestCase):
                         'aws_appautoscaling_policy.other["worker"]',
                         'aws_cloudwatch_metric_alarm.course["worker-dlq"]',
                         'aws_cloudwatch_metric_alarm.runtime_wake["query"]',
-                        "aws_kms_grant.emr_spot[0]", "aws_kms_key.evidence", "aws_kms_alias.evidence"):
+                        "aws_kms_grant.emr_spot[0]", "aws_kms_key.evidence", "aws_kms_alias.evidence",
+                        # G10 (P14-T4): the Terraform addresses of the evidence archive key.
+                        "aws_kms_key.evidence_archive", "aws_kms_alias.evidence_archive"):
             with self.subTest(address=address):
                 plan = self.plan | {"resource_changes": [change(address, "scholarchain-course-worker-wake-from-zero")]}
                 with self.assertRaisesRegex(cleanup.CleanupError, "protected or unsupported"):

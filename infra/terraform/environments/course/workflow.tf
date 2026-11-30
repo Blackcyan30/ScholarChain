@@ -208,7 +208,7 @@ locals {
         LogUri                = local.pipeline_log_uri
         ServiceRole           = aws_iam_role.emr_service[0].name
         JobFlowRole           = aws_iam_instance_profile.emr_ec2[0].name
-        SecurityConfiguration = aws_emr_security_configuration.bounded[0].name
+        SecurityConfiguration = local.pipeline_security_configuration
         StepConcurrencyLevel  = 1
         VisibleToAllUsers     = true
         Tags                  = [for tag, value in local.pipeline_launch_labels : { Key = tag, Value = value }]
@@ -396,10 +396,12 @@ locals {
       })), jsondecode(local.pipeline_four_stage || local.pipeline_spark_stage ? jsonencode({
       CheckReleaseArtifacts = {
         Type = "Parallel"
-        Branches = [for asset in local.pipeline_verified_assets : {
-          StartAt = "HeadAsset"
+        # Step Functions needs state names unique across the whole machine, Parallel branches
+        # included, so each branch suffixes its four names with its asset index.
+        Branches = [for index, asset in local.pipeline_verified_assets : {
+          StartAt = "HeadAsset${index}"
           States = {
-            HeadAsset = {
+            "HeadAsset${index}" = {
               Type     = "Task"
               Resource = "arn:aws:states:::aws-sdk:s3:headObject"
               Arguments = {
@@ -409,9 +411,9 @@ locals {
                 ChecksumMode        = "ENABLED"
               }
               TimeoutSeconds = 20
-              Next           = "VerifyAsset"
+              Next           = "VerifyAsset${index}"
             }
-            VerifyAsset = {
+            "VerifyAsset${index}" = {
               Type = "Choice"
               Choices = [{
                 Condition = join(" ", [
@@ -419,12 +421,12 @@ locals {
                   "and $states.input.ChecksumType = 'FULL_OBJECT'",
                   "and $states.input.ChecksumSHA256 = '${asset.checksum}' %}",
                 ])
-                Next = "VerifiedAsset"
+                Next = "VerifiedAsset${index}"
               }]
-              Default = "InvalidAsset"
+              Default = "InvalidAsset${index}"
             }
-            VerifiedAsset = { Type = "Succeed" }
-            InvalidAsset  = { Type = "Fail", Error = "PinnedReleaseAssetUnavailable" }
+            "VerifiedAsset${index}" = { Type = "Succeed" }
+            "InvalidAsset${index}"  = { Type = "Fail", Error = "PinnedReleaseAssetUnavailable" }
           }
         }]
         Catch = [{ ErrorEquals = ["States.ALL"], Next = "InvalidInput" }]
@@ -633,6 +635,9 @@ resource "aws_sfn_state_machine" "bounded" {
     aws_iam_role_policy.emr_bootstrap,
     aws_iam_role_policy.emr_ec2_pass,
     aws_iam_role_policy.emr_storage_key,
+    # CreateCluster names it through a local (so key retirement leaves the definition unchanged),
+    # which carries no implicit dependency.
+    aws_emr_security_configuration.bounded,
     aws_iam_role_policy_attachment.emr_service,
     aws_iam_role_policy_attachment.emr_ec2,
     aws_s3_bucket_policy.lake_tls["raw"],

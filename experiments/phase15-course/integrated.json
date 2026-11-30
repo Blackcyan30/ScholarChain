@@ -4,7 +4,32 @@
   "region": "us-east-2",
   "experiment_id": "integrated",
   "operation": "integrated_pipeline",
-  "estimated_cost_usd": "3.69",
+  "plan": "A",
+  "estimated_cost_usd": "2.40",
+  "cost_limit_usd": "4.59",
+  "cost_basis": "docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md#3-three-plans",
+  "cost_limit_basis": {
+    "cut_list_worst_usd": "3.69",
+    "cut_list_nat_seconds": 14400,
+    "cut_list_neptune_alb_ecs_seconds": 10800,
+    "nat_usd_per_hour": "0.050",
+    "neptune_2ncu_usd_per_hour": "0.3216",
+    "alb_usd_per_hour": "0.0405",
+    "ecs_usd_per_hour": "0.0379",
+    "sources": "cut list section 0: NAT $0.050/h, Neptune $0.3216/h at 2 NCU, ALB $0.0405/h; its $3.69 worst case prices EMR plus NAT for 4 h ($1.828 at $0.457/h) and the service window for 3 h; ECS is the $0.45/h 2 NCU window rate (offline-handoff lines 320-323) less Neptune, ALB and NAT",
+    "arithmetic": "3.69 + (21600 - 14400) / 3600 x 0.050 + (18000 - 10800) / 3600 x (0.3216 + 0.0405 + 0.0379) = 3.69 + 0.10 + 0.80 = 4.59"
+  },
+  "timeout_seconds": 21600,
+  "serves": [
+    {
+      "line": 461,
+      "text": "At least 100,000 DBLP works in the integrated functional run."
+    },
+    {
+      "line": 463,
+      "text": "At least 10,000 text chunks embedded in S3 Vectors."
+    }
+  ],
   "execution": {
     "commit_sha": null,
     "run_id": null,
@@ -50,13 +75,17 @@
       "NAT",
       "ECS",
       "public ALB"
+    ],
+    "folded_experiments": [
+      "a-baseline",
+      "c-embedding-backlog"
     ]
   },
   "limits": {
-    "elapsed_seconds": 18000,
+    "elapsed_seconds": 21600,
     "emr_seconds": 14400,
-    "nat_seconds": 18000,
-    "priced_neptune_alb_seconds": 10800,
+    "nat_seconds": 21600,
+    "priced_neptune_alb_seconds": 18000,
     "embedding_seconds": 14400,
     "preferred_instance_type": "m6g.xlarge",
     "fallback_instance_type": "m5.xlarge",
@@ -76,7 +105,9 @@
     "synchronized UTC timestamps and recorded metric sampling interval",
     "exact linked enrichment input counts, bytes and immutable object inventories",
     "large-corpus serving capacity or a separately scoped deployed query view",
-    "meaningful chunks and measured per-worker throughput within the priced window"
+    "meaningful chunks and measured per-worker throughput within the priced window",
+    "C collectors (queue, workers, embeddings) sample the whole ingestion window",
+    "expected serial path EMR 1.5 h, loader 0.4 h, ingestion up to 4 h fits the 6 h timeout"
   ],
   "evidence": {
     "raw_path_template": "experiments/phase15-course/raw/<run-id>/",

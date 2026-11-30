@@ -21,7 +21,15 @@ PURPOSES = r"service-health|pipeline|elasticity"
 # A quoted for_each key may hold any printable ASCII except the quote and backslash
 # (for example a CIDR such as "203.0.113.4/32"). This only names retained state; the
 # deletion allowlist below stays an exact list.
-RESOURCE_ADDRESS = r'aws_[a-z0-9_]+\.[a-z0-9_]+(?:\[(?:[0-9]+|"[ !#-\[\]-~]{1,256}")\])?'
+BUILTIN_PROVIDER = "terraform.io/builtin/terraform"
+# P14-T16: emr.tf's intent record for the EMR security configuration, a Terraform-only value
+# (no AWS object) whose change replaces the configuration. It is the one managed resource of
+# the builtin provider, and it is deleted only together with the configuration.
+INTENT_ADDRESS = "terraform_data.emr_security_configuration_intent[0]"
+CONFIGURATION_ADDRESS = "aws_emr_security_configuration.bounded[0]"
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+RESOURCE_ADDRESS = (r'(?:aws_[a-z0-9_]+\.[a-z0-9_]+(?:\[(?:[0-9]+|"[ !#-\[\]-~]{1,256}")\])?|'
+                    + re.escape(INTENT_ADDRESS) + ")")
 BUCKET = r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
 # Name of each scaling policy after its role, exactly as runtime.tf names it.
 POLICY_SUFFIXES = {"runtime_cpu": "cpu-target", "runtime_backlog": "backlog-target",
@@ -29,7 +37,11 @@ POLICY_SUFFIXES = {"runtime_cpu": "cpu-target", "runtime_backlog": "backlog-targ
 
 
 # These root addresses are the short-lived parts of the course stack. All storage,
-# its controls, keys, workflow/IAM roles and foundation resources are retained.
+# its controls, the archive and backend keys, workflow/IAM roles and foundation resources
+# are retained. The Terraform-owned EMR EBS key encrypts only terminated EMR volumes; with
+# course_retire_emr_ebs_key its key, alias, security configuration and the two role
+# policies that grant it are deleted (P14-T2-R1), with the configuration's intent record
+# (P14-T16); the Spot grant is not allowlisted.
 DELETABLE_ADDRESSES = re.compile("|".join((
     r"aws_eip\.nat\[0\]",
     r"aws_nat_gateway\.private_egress\[0\]",
@@ -47,7 +59,18 @@ DELETABLE_ADDRESSES = re.compile("|".join((
     r"aws_neptune_(?:cluster|cluster_instance|subnet_group|cluster_parameter_group)\.graph\[0\]",
     rf'aws_cloudwatch_dashboard\.course(?:\["(?:{PURPOSES})"\])?',
     r"aws_cloudwatch_dashboard\.(?:service_health|pipeline|elasticity)",
+    r"aws_kms_key\.emr_ebs\[0\]",
+    r"aws_kms_alias\.emr_ebs\[0\]",
+    r"aws_emr_security_configuration\.bounded\[0\]",
+    r'aws_iam_role_policy\.emr_storage_key\["(?:service|ec2)"\]',
+    re.escape(INTENT_ADDRESS),
 )))
+EMR_KEY_WINDOW_DAYS = 7
+
+
+def resource_provider(address):
+    """The only provider a managed resource at this address may belong to."""
+    return BUILTIN_PROVIDER if address == INTENT_ADDRESS else AWS_PROVIDER
 
 
 class CleanupError(ValueError):
@@ -258,7 +281,7 @@ def _deletion(item, target):
              "cleanup permits only direct deletions")
     address = item.get("address")
     _require(isinstance(address, str) and DELETABLE_ADDRESSES.fullmatch(address)
-             and item.get("provider_name") == AWS_PROVIDER
+             and item.get("provider_name") == resource_provider(address)
              and item.get("type") == address.split(".", 1)[0],
              "cleanup would delete a protected or unsupported resource")
     resource = managed_identity(address, before)
@@ -297,10 +320,24 @@ def _validate_deletion_identity(resource, before, target):
         "aws_neptune_cluster_instance": rf"{COURSE_NAME}-graph-writer",
         "aws_neptune_subnet_group": rf"{COURSE_NAME}-graph",
         "aws_neptune_cluster_parameter_group": rf"{COURSE_NAME}-graph",
+        "aws_kms_key": r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+        "aws_kms_alias": rf"alias/{COURSE_NAME}-emr-ebs",
+        "aws_emr_security_configuration": rf"{COURSE_NAME}-bounded-v1",
+        "aws_iam_role_policy": rf"{COURSE_NAME}-emr-(?:service|ec2):use-approved-ebs-key",
+        "terraform_data": UUID,
     }
     valid = (_dashboard_name(resource.physical_id) if kind == "aws_cloudwatch_dashboard"
              else _matches(identity_patterns[kind], resource.physical_id))
     _require(valid, "saved plan contains a non-course physical deletion identity")
+    if kind == "aws_iam_role_policy":
+        role = re.search(r'\["(service|ec2)"\]$', resource.address)[1]
+        _require(resource.physical_id == f"{COURSE_NAME}-emr-{role}:use-approved-ebs-key",
+                 "saved plan contains a non-course physical deletion identity")
+    if kind == "terraform_data":
+        _require(_sha(before.get("input")), "the intent record must hold the configuration SHA-256")
+    if kind == "aws_kms_key":
+        _require(before.get("deletion_window_in_days") == EMR_KEY_WINDOW_DAYS and before.get("multi_region") is False,
+                 "the EMR EBS key must keep its reviewed 7-day single-Region deletion")
     if kind == "aws_neptune_cluster":
         _require(before.get("deletion_protection") is False,
                  "Neptune deletion protection remains enabled")
@@ -318,6 +355,9 @@ def planned_deletions(plan, target):
     candidates = [_deletion(item, target) for item in changes]
     resources = _resource_list([item for item in candidates if item is not None])
     _require(resources, "saved plan has no cleanup deletions")
+    addresses = {item.address for item in resources}
+    _require(INTENT_ADDRESS not in addresses or CONFIGURATION_ADDRESS in addresses,
+             "the intent record is deleted only with the EMR security configuration")
     return resources
 
 
@@ -333,6 +373,9 @@ def authorize_cleanup(plan, *, target, plan_sha256, approval, reviewed_deletions
     _validate_protected(target.account, protected)
     _require(before.protected == protected, "before inventory differs from protected identities")
     protected_ids = set(asdict(protected).values())
+    # A KMS key's physical deletion ID is its key ID (UUID), the protected identity its ARN: match both.
+    protected_ids |= {value.rsplit("/", 1)[1] for value in protected_ids
+                      if isinstance(value, str) and value.startswith("arn:aws:kms:")}
     _require(not any(item.physical_id in protected_ids for item in deletions),
              "cleanup would delete a protected identity")
 

@@ -32,6 +32,10 @@ RUN_ID = r"[a-z0-9][a-z0-9-]{0,47}"
 IMAGE_DIGEST = rf"sha256:{HEX_SHA}"
 PLAN_OPERATIONS = ("foundation", "release", "rollback", "nat-off")
 NAT_DELETIONS = {"aws_nat_gateway.private_egress[0]", "aws_eip.nat[0]"}
+# P14-T16: emr.tf's Terraform-only intent record for the EMR security configuration. Creating it
+# never replaces the configuration (an instance trigger fires only on an update or replace), so
+# a NAT-off plan may create it; any other action on it, or on the configuration, stays refused.
+EMR_INTENT_ADDRESS = "terraform_data.emr_security_configuration_intent[0]"
 HADOOP_SOURCE = "datasets/samples/dblp/dblp-sample.xml"
 HADOOP_SOURCE_KEY = "bounded/dblp/sample/dblp-sample.xml"
 HADOOP_SOURCE_SHA = "60070d172bf81e6afc44d8d1678e8a2ccb330a1713764cac1c21dca37c06a30f"
@@ -45,7 +49,11 @@ PIPELINE_MAX_EXECUTION = 18000
 PIPELINE_READBACK_SECONDS = 480
 HADOOP_STAGE = "hadoop-j09-stage"
 HADOOP_STAGE_JAR = "hadoop-0.1.0-SNAPSHOT.jar"
-HADOOP_STAGE_OBJECTS = ("sample", "hadoopJar", "publisher", "ops")
+# G3 (P14-T2): the Spark assembly is staged in the same signed, create-only release manifest at
+# releases/<commit>/jobs/<jar>, the key the spark-j09 workflow reads with this checksum.
+SPARK_STAGE_JAR = "sparkAnalytics-0.1.0-SNAPSHOT.jar"
+HADOOP_STAGE_OBJECTS = ("sample", "hadoopJar", "publisher", "ops", "sparkJar")
+STAGE_JAR_LIMIT = 134217728
 TERMINAL_EXECUTION_EVENTS = {
     "SUCCEEDED": "ExecutionSucceeded", "FAILED": "ExecutionFailed",
     "ABORTED": "ExecutionAborted", "TIMED_OUT": "ExecutionTimedOut",
@@ -55,7 +63,7 @@ ECS_TYPES = {"aws_ecs_task_definition", "aws_ecs_service"}
 STATEFUL = {
     "aws_s3_bucket", "aws_s3vectors_vector_bucket", "aws_s3vectors_index",
     "aws_dynamodb_table", "aws_neptune_cluster", "aws_neptune_cluster_instance",
-    "aws_sqs_queue", "aws_ecr_repository",
+    "aws_sqs_queue", "aws_ecr_repository", "aws_kms_key",
 }
 
 
@@ -365,9 +373,11 @@ def change_summary(document, operation):
                 r'aws_vpc_security_group_egress_rule\.private_https\["[a-z0-9_-]+"\]',
                 address,
             )
-            require(actions == ["delete"] and allowed,
+            intent_record = address == EMR_INTENT_ADDRESS and actions == ["create"]
+            require((actions == ["delete"] and allowed) or intent_record,
                     f"NAT-off plan includes a non-egress change: {address}")
-            nat_deleted.add(address)
+            if not intent_record:
+                nat_deleted.add(address)
         require(set(actions) <= counts.keys(), "unrecognized planned resource action")
         for action in actions:
             counts[action] += 1
@@ -422,16 +432,19 @@ def images_match(containers, image):
     )
 
 
-def runtime_stop_time(value):
+def runtime_stop_at(value):
     require(
         isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value),
         "active runtime requires a known UTC runtime_stop_at",
     )
     try:
-        stop_at = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
         raise OperationError("invalid runtime_stop_at calendar timestamp") from None
-    remaining = stop_at - datetime.now(timezone.utc)
+
+
+def runtime_stop_time(value):
+    remaining = runtime_stop_at(value) - datetime.now(timezone.utc)
     require(
         timedelta(minutes=10) <= remaining <= timedelta(hours=8),
         "runtime_stop_at must be at least 10 minutes and no more than 8 hours in the future",
@@ -661,8 +674,15 @@ def deploy(args, target):
     output = new_receipt(args.receipt)
     runtime = receipt["operation"] in {"release", "rollback"}
     if runtime:
-        require(args.base_url and args.question, "release and rollback require a smoke URL and question")
-        smoke_preflight(args, receipt["commit"], receipt["planSha256"])
+        # G5: the ALB name exists only after this apply, so the origin is derived from the
+        # applied state below and no human signs it in advance. The CA bundle check is real.
+        cacert = ca_bundle()
+        if args.rollback:
+            require(args.question, "rollback requires a smoke question")
+            question, token = query_preflight(args.question)
+        else:
+            require(not args.question, "the release smoke checks health only; run the evidence query "
+                    "after the Neptune load with smoke-test.sh --query")
         require(re.fullmatch(HEX_COMMIT, receipt.get("runtimeRevision") or "") and
                 re.fullmatch(IMAGE_DIGEST, receipt.get("imageDigest") or ""), "invalid image receipt")
         require((receipt["runtimeRevision"] == receipt["commit"]) == (not args.rollback),
@@ -712,7 +732,13 @@ def deploy(args, target):
         if runtime:
             evidence["taskDefinitions"] = verify_services(target, active, image, receipt["imageDigest"])
             evidence["status"] = "REVISION_VERIFIED"
-            evidence["smoke"] = release_smoke(args, receipt["commit"], receipt["planSha256"])
+            origin = applied_origin(target, args.base_url)
+            evidence["origin"] = origin
+            wait_healthy(origin, cacert)
+            evidence["smoke"] = {"origin": origin, "liveness": "ok", "readiness": "ready"}
+            if args.rollback:
+                identity = f"{receipt['commit']}:{receipt['planSha256']}:{origin}"
+                evidence["smoke"] = query_checks(origin, token, question, identity, cacert)
             evidence["status"] = "READY"
     finally:
         write_receipt(output, evidence)
@@ -749,23 +775,61 @@ def smoke_origin(args, commit=None, digest=None):
     return base
 
 
-def smoke_preflight(args, commit, digest):
-    require(re.fullmatch(HEX_COMMIT, commit or "") and re.fullmatch(HEX_SHA, digest or ""),
-            "release smoke requires a bound commit and saved plan SHA-256")
-    base = smoke_origin(args, commit, digest)
-    require(args.question.strip() and len(args.question) <= 320, "expected a bounded smoke question")
+# The imported course certificate covers exactly one label under this name, which is the
+# shape of every internet-facing ALB DNS name in the Region.
+ALB_HOST = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.us-east-2\.elb\.amazonaws\.com"
+HEALTH_WAIT_SECONDS = 240
+
+
+CA_BUNDLE_LIMIT = 64 * 1024
+
+
+def ca_bundle():
+    """Before apply this proves only a bounded PEM certificate file with no private key in it.
+
+    curl then verifies the ALB chain and host name against it on every request (`--cacert`, no
+    skip); a wrong certificate fails closed at the first smoke request."""
+    value = os.environ.get("CURL_CA_BUNDLE", "")
+    require(value and Path(value).is_file(),
+            "set CURL_CA_BUNDLE to the PEM certificate file of the course ALB certificate; "
+            "TLS verification is never skipped")
+    path = Path(value).resolve()
+    with path.open("rb") as source:
+        data = source.read(CA_BUNDLE_LIMIT + 1)
+    require(len(data) <= CA_BUNDLE_LIMIT and b"-----BEGIN CERTIFICATE-----" in data
+            and b"-----END CERTIFICATE-----" in data and b"PRIVATE KEY" not in data,
+            "CURL_CA_BUNDLE must be a PEM certificate file of at most 64 KiB with no private key")
+    return str(path)
+
+
+def applied_origin(target, requested=None):
+    host = target.output("runtime_ingress_dns_name").strip().rstrip(".").lower()
+    require(re.fullmatch(ALB_HOST, host),
+            "the applied load balancer name is not covered by the signed *.us-east-2.elb.amazonaws.com certificate")
+    origin = f"https://{host}"
+    require(requested is None or https_origin(requested) == origin,
+            "smoke origin differs from the applied load balancer")
+    step(f"smoke origin from applied state {origin}")
+    return origin
+
+
+def query_preflight(question):
+    require(isinstance(question, str) and question.strip() and len(question) <= 320,
+            "expected a bounded smoke question")
     token = os.environ.get("SCHOLARCHAIN_SMOKE_BEARER_TOKEN", "")
     require(re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", token),
             "inject SCHOLARCHAIN_SMOKE_BEARER_TOKEN from the approved Secrets Manager secret")
-    return base, token
+    return question, token
 
 
-def smoke_request(base, path, status, *, token=None, body=None, key=None):
+def smoke_request(base, path, status, *, token=None, body=None, key=None, cacert=None):
     flags = [
         "curl", "--disable", "--silent", "--show-error", "--proto", "=https",
         "--connect-timeout", "5", "--max-time", "25", "--max-filesize", "131072",
         "--write-out", "\n%{http_code}",
     ]
+    if cacert:
+        flags += ["--cacert", cacert]
     header = f"Authorization: Bearer {token}\n" if token else None
     if header:
         flags += ["--header", "@-"]
@@ -782,10 +846,24 @@ def smoke_request(base, path, status, *, token=None, body=None, key=None):
     return result
 
 
-def smoke_health(base):
+def smoke_health(base, cacert=None):
     step("smoke liveness and readiness")
-    require(smoke_request(base, "/healthz", 200).get("status") == "ok", "liveness status mismatch")
-    require(smoke_request(base, "/readyz", 200).get("status") == "ready", "readiness status mismatch")
+    require(smoke_request(base, "/healthz", 200, cacert=cacert).get("status") == "ok",
+            "liveness status mismatch")
+    require(smoke_request(base, "/readyz", 200, cacert=cacert).get("status") == "ready",
+            "readiness status mismatch")
+
+
+def wait_healthy(base, cacert, seconds=HEALTH_WAIT_SECONDS):
+    """ALB targets turn healthy some time after ECS reports the tasks running; wait a bounded time."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return smoke_health(base, cacert)
+        except OperationError as error:
+            require(time.monotonic() < deadline, f"runtime not healthy within {seconds}s: {error}")
+            step(f"runtime not healthy yet ({error}); retry in 10s")
+            time.sleep(10)
 
 
 def smoke(args):
@@ -794,34 +872,130 @@ def smoke(args):
     return {"origin": base, "liveness": "ok", "readiness": "ready"}
 
 
-def release_smoke(args, commit, digest):
-    base, token = smoke_preflight(args, commit, digest)
-    smoke_health(base)
+def query_checks(base, token, question, identity, cacert=None):
+    """The release smoke's evidence checks: verified citation, its evidence, replay, typed error."""
     body = json.dumps({
-        "schemaVersion": 1, "question": args.question, "mode": "synchronous",
+        "schemaVersion": 1, "question": question, "mode": "synchronous",
         "retrieval": {"mode": "graph-only", "graphLimit": 8, "vectorLimit": 2, "maxPathDepth": 2},
     })
-    identity = f"{commit}:{digest}:{base}".encode("utf-8")
-    key = "smoke-" + hashlib.sha256(identity).hexdigest()[:32]
+    key = "smoke-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
     step("smoke bounded query, citation and idempotency")
-    result = smoke_request(base, "/v1/query", 200, token=token, body=body, key=key)
+    result = smoke_request(base, "/v1/query", 200, token=token, body=body, key=key, cacert=cacert)
     evidence = next((
         citation for claim in result.get("claims", []) if claim.get("verificationStatus") == "VERIFIED"
         for citation in claim.get("evidenceIds", []) if re.fullmatch(r"evidence:[0-9a-f]{32}", citation)
     ), None)
     require(evidence and result.get("queryId"), "query did not return a verified citation")
-    record = smoke_request(base, f"/v1/evidence/{evidence}", 200, token=token)
+    record = smoke_request(base, f"/v1/evidence/{evidence}", 200, token=token, cacert=cacert)
     require(record.get("evidenceId") == evidence and record.get("sourceUri") and record.get("sourceRecordId"),
             "evidence does not match the returned citation and provenance")
-    repeated = smoke_request(base, "/v1/query", 200, token=token, body=body, key=key)
+    repeated = smoke_request(base, "/v1/query", 200, token=token, body=body, key=key, cacert=cacert)
     require(result["queryId"] == repeated.get("queryId") and result["claims"] == repeated.get("claims"),
             "idempotent replay changed the result")
-    failure = smoke_request(base, "/v1/query", 400, token=token, body="{")
+    failure = smoke_request(base, "/v1/query", 400, token=token, body="{", cacert=cacert)
     require(failure.get("error") and failure.get("traceId"), "expected a typed, correlated error")
     return {
         "origin": base, "queryId": result["queryId"], "evidenceId": evidence,
         "expectedErrorTrace": failure["traceId"],
     }
+
+
+LOADER_PINS = ("RUN-ID", "LOADER-SAMPLE", "LOADER-TASK-DEFINITION-ARN", "LOADER-CLUSTER-ARN",
+               "LOADER-NEPTUNE-RESOURCE-ID", "LOADER-PUBLICATION-RUN-ID")
+LOAD_ID = r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
+
+
+def verified_load(loader, deployed, pins):
+    """The launcher receipt (G1) must be the signed window's and end in the loader's own verified load."""
+    require(all(loader.get(key) == deployed.get(key) for key in ("account", "commit", "environment", "region")),
+            "loader receipt belongs to another account, commit or environment")
+    signed = {"runId": pins["RUN-ID"], "sample": pins["LOADER-SAMPLE"],
+              "taskDefinitionArn": pins["LOADER-TASK-DEFINITION-ARN"], "clusterArn": pins["LOADER-CLUSTER-ARN"],
+              "neptuneClusterResourceId": pins["LOADER-NEPTUNE-RESOURCE-ID"]}
+    require(all(loader.get(key) == value for key, value in signed.items()),
+            "loader receipt differs from the signed window run, sample, task, cluster or Neptune resource")
+    attempts = loader.get("attempts")
+    last = attempts[-1] if isinstance(attempts, list) and attempts else {}
+    task = last.get("task") if isinstance(last, dict) else None
+    output = last.get("loader") if isinstance(last, dict) else None
+    launch = last.get("launch") if isinstance(last, dict) else None
+    require(isinstance(task, dict) and task.get("exitCode") == 0 and isinstance(output, dict) and
+            output.get("outcome") == "verified" and output.get("loadStatus") == "LOAD_COMPLETED",
+            "the evidence query smoke needs a verified Neptune load; run launch-neptune-loader.sh first")
+    cluster = pins["LOADER-CLUSTER-ARN"].rsplit("/", 1)[1]
+    task_arn = launch.get("taskArn") if isinstance(launch, dict) else None
+    require(output.get("runId") == pins["LOADER-PUBLICATION-RUN-ID"]
+            and output.get("clusterResourceId") == pins["LOADER-NEPTUNE-RESOURCE-ID"]
+            and isinstance(output.get("loadId"), str) and re.fullmatch(LOAD_ID, output["loadId"])
+            and isinstance(task_arn, str) and re.fullmatch(
+                rf"arn:aws:ecs:{REGION}:{deployed.get('account')}:task/{re.escape(cluster)}/[0-9a-f]{{32}}", task_arn),
+            "loader receipt does not name the signed publication run, Neptune resource, a load and a task")
+    return {"windowRunId": pins["RUN-ID"], "publicationRunId": output["runId"],
+            "neptuneClusterResourceId": output["clusterResourceId"], "taskArn": task_arn, "loadId": output["loadId"]}
+
+
+def alarm_states(target):
+    """Every course alarm and its state; a critical one is any alarm that is not a scaling trigger."""
+    reply = target.aws("cloudwatch", "describe-alarms", "--alarm-name-prefix", f"scholarchain-{target.environment}-",
+                       "--alarm-types", "MetricAlarm", "CompositeAlarm", "--max-items", "100")
+    metric, composite = reply.get("MetricAlarms"), reply.get("CompositeAlarms", [])
+    require(isinstance(metric, list) and isinstance(composite, list) and not reply.get("NextToken"),
+            "course alarm listing is incomplete")
+    rows = []
+    for item in [*metric, *composite]:
+        actions = item.get("AlarmActions") or []
+        scaling = bool(actions) and all(isinstance(a, str) and a.startswith("arn:aws:autoscaling:") for a in actions)
+        rows.append({"name": item.get("AlarmName"), "state": item.get("StateValue"), "critical": not scaling})
+    require(any(row["critical"] for row in rows),
+            "no course alarm is deployed; the release plan needs enable_course_alarms = true")
+    return sorted(rows, key=lambda row: str(row["name"]))
+
+
+def query_smoke(args, target):
+    """G4: after the Neptune load, query the deployed release once through its applied origin, then
+    record every course alarm; an active critical alarm fails the smoke (P14-T2-R1)."""
+    commit = clean_commit()
+    output = new_receipt(args.receipt)
+    fields = gate_fields(args.human_gate, "APPROVED-COMMIT", "APPROVED-ENVIRONMENT", "APPROVED-PLAN-SHA256",
+                         *(f"APPROVED-WINDOW-{name}" for name in LOADER_PINS))
+    require(fields["APPROVED-COMMIT"] == commit and fields["APPROVED-ENVIRONMENT"] == args.environment,
+            "query smoke gate commit or environment mismatch")
+    plan_sha = fields["APPROVED-PLAN-SHA256"]
+    deployed = load_receipt(args.deployment_receipt, label="release deployment receipt")
+    expected = {"account": target.account, "environment": args.environment, "region": REGION, "commit": commit,
+                "operation": "release",
+                "status": "READY", "planSha256": plan_sha, "runtimeRevision": commit}
+    require(all(deployed.get(key) == value for key, value in expected.items()),
+            "release deployment receipt does not identify the signed, ready release")
+    origin = deployed.get("origin")
+    require(isinstance(origin, str) and re.fullmatch("https://" + ALB_HOST, origin),
+            "release deployment receipt has no applied origin covered by the signed certificate")
+    stop_at = runtime_stop_at(deployed.get("runtimeStopAt"))
+    require(datetime.now(timezone.utc) + timedelta(minutes=2) < stop_at,
+            "the runtime stops within two minutes; the query smoke would race the scale-in")
+    pins = {name: fields[f"APPROVED-WINDOW-{name}"] for name in LOADER_PINS}
+    load = verified_load(load_receipt(args.loader_evidence, label="loader receipt"), deployed, pins)
+    question, token = query_preflight(args.question)
+    cacert = ca_bundle()
+    loader_sha = sha256(args.loader_evidence)
+    evidence = {"schemaVersion": 1, "operation": "query-smoke", "account": target.account,
+                "environment": args.environment, "region": REGION, "commit": commit, "planSha256": plan_sha,
+                "imageDigest": deployed.get("imageDigest"), "deploymentReceiptSha256": sha256(args.deployment_receipt),
+                "loaderEvidenceSha256": loader_sha, "load": load, "origin": origin, "status": "FAILED"}
+    try:
+        smoke_health(origin, cacert)
+        # A fresh key: a deploy-time answer from the empty graph is never replayed.
+        evidence["smoke"] = query_checks(origin, token, question, f"{commit}:{plan_sha}:{origin}:{loader_sha}",
+                                         cacert)
+        evidence["alarms"] = alarm_states(target)
+        active = [row["name"] for row in evidence["alarms"] if row["critical"] and row["state"] == "ALARM"]
+        require(not active, f"critical alarm active: {', '.join(map(str, active))}")
+        evidence["status"] = "VERIFIED"
+    except OperationError as error:
+        evidence["error"] = str(error)
+        raise
+    finally:
+        write_receipt(output, evidence)
 
 
 def pipeline_evidence(raw, run_id):
@@ -1953,14 +2127,22 @@ def snapshot_stage_file(source, snapshot, limit):
             "checksumSHA256": base64.b64encode(digest.digest()).decode("ascii")}
 
 
-def require_hadoop_assembly(path):
+def jar_entries(path):
     try:
         with ZipFile(path) as jar:
-            entries = set(jar.namelist())
+            return set(jar.namelist())
     except BadZipFile:
-        entries = set()
+        return set()
+
+
+def require_hadoop_assembly(path):
     require({"scholarchain/hadoop/graphoutput/BoundedDblpGraphPipeline.class",
-             "scala/Predef.class"} <= entries, "expected the bounded Hadoop assembly JAR")
+             "scala/Predef.class"} <= jar_entries(path), "expected the bounded Hadoop assembly JAR")
+
+
+def require_spark_assembly(path):
+    require({"scholarchain/spark/SparkExportMain.class", "scala/Predef.class"} <= jar_entries(path),
+            "expected the Spark assembly JAR with scholarchain.spark.SparkExportMain")
 
 
 def staging_state(create):
@@ -1983,15 +2165,16 @@ def staging_state(create):
     return state, checkout
 
 
-def build_staging_jar(commit, scratch):
+def build_staging_jars(commit, scratch):
     # A tracked-file export excludes any ignored stale class, source override or assembly.
     release = scratch / "release"
     release.mkdir()
     archive = scratch / "release.tar"
     git("archive", "--format=tar", f"--output={archive}", commit)
     command(["tar", "-xf", str(archive), "-C", str(release)])
-    stage_build = ["bash", str(release / "scripts/locked-check.sh"), "hadoop/clean", "hadoop/assembly"]
-    step(f"assemble Hadoop from reviewed revision {commit}")
+    stage_build = ["bash", str(release / "scripts/locked-check.sh"), "hadoop/clean", "hadoop/assembly",
+                   "sparkAnalytics/clean", "sparkAnalytics/assembly"]
+    step(f"assemble Hadoop and Spark from reviewed revision {commit}")
     with subprocess.Popen(stage_build, cwd=release, stdin=subprocess.DEVNULL) as build:
         try:
             status = build.wait(timeout=1800)
@@ -2004,12 +2187,12 @@ def build_staging_jar(commit, scratch):
                 build.wait()
             raise OperationError("queued Hadoop staging assembly was interrupted or timed out") from None
     require(status == 0, f"queued Hadoop staging assembly failed with exit {status}")
-    return release / "target/jobs" / HADOOP_STAGE_JAR
+    return release / "target/jobs" / HADOOP_STAGE_JAR, release / "target/jobs" / SPARK_STAGE_JAR
 
 
-def staging_jar_cache(state, commit, digest):
-    require(isinstance(digest, str) and re.fullmatch(HEX_SHA, digest), "invalid staged Hadoop JAR digest")
-    return state / "builds" / commit / digest / HADOOP_STAGE_JAR
+def staging_jar_cache(state, commit, digest, name=HADOOP_STAGE_JAR):
+    require(isinstance(digest, str) and re.fullmatch(HEX_SHA, digest), "invalid staged JAR digest")
+    return state / "builds" / commit / digest / name
 
 
 def cache_staging_jar(cache, snapshot, digest):
@@ -2023,15 +2206,17 @@ def cache_staging_jar(cache, snapshot, digest):
             require(sha256(cache) == digest, "local Hadoop staging assembly cache is corrupt")
 
 
-def staging_manifest(target, commit, checkout, jar, scratch):
+def staging_manifest(target, commit, checkout, jars, scratch):
+    jar, spark_jar = jars
     bucket_prefix = f"scholarchain-{target.environment}-{target.account}-{REGION}-"
     artifact_prefix = f"releases/{commit}/jobs/"
     sources = (
         (ROOT / HADOOP_SOURCE, bucket_prefix + "raw", HADOOP_SOURCE_KEY, 12587, HADOOP_SOURCE),
-        (jar, bucket_prefix + "artifact", artifact_prefix + jar.name, 134217728, None),
+        (jar, bucket_prefix + "artifact", artifact_prefix + jar.name, STAGE_JAR_LIMIT, None),
         *((ROOT / f"scripts/lib/{name}", bucket_prefix + "artifact", artifact_prefix + name,
            1048576, f"scripts/lib/{name}")
           for name in ("bounded_hadoop_publication.py", "phase12_ops.py")),
+        (spark_jar, bucket_prefix + "artifact", artifact_prefix + spark_jar.name, STAGE_JAR_LIMIT, None),
     )
     objects, snapshots = [], []
     for object_id, (source, bucket, key, limit, tracked) in zip(HADOOP_STAGE_OBJECTS, sources):
@@ -2046,12 +2231,14 @@ def staging_manifest(target, commit, checkout, jar, scratch):
                     "staging requires the trusted DBLP sample")
             # A single-part SSE-S3 upload of this sample has a content MD5 ETag.
             entry["expectedETag"] = hashlib.md5(snapshot.read_bytes(), usedforsecurity=False).hexdigest()
-        if tracked is None:
+        if object_id == "hadoopJar":
             require_hadoop_assembly(snapshot)
+        elif object_id == "sparkJar":
+            require_spark_assembly(snapshot)
         objects.append(entry)
         snapshots.append(snapshot)
     require(clean_commit() == commit, "reviewed Git revision changed during staging preflight")
-    return {"schemaVersion": 2, "operation": HADOOP_STAGE, "commit": commit, "checkoutId": checkout,
+    return {"schemaVersion": 3, "operation": HADOOP_STAGE, "commit": commit, "checkoutId": checkout,
             "environment": target.environment, "account": target.account, "region": REGION,
             "profile": target.profile, "bucketPrefix": bucket_prefix, "artifactPrefix": artifact_prefix,
             "objects": objects}, snapshots
@@ -2147,7 +2334,8 @@ def upload_staging_object(target, entry, snapshot):
     try:
         target.aws("s3api", "put-object", *staging_object_args(target, entry), "--body", str(snapshot),
                    "--if-none-match", "*", "--checksum-algorithm", "SHA256",
-                   "--checksum-sha256", entry["checksumSHA256"], "--server-side-encryption", "AES256")
+                   "--checksum-sha256", entry["checksumSHA256"], "--server-side-encryption", "AES256",
+                   timeout=180)  # the two 11 MB assemblies need more than the 30 s default on a home uplink
     except AwsCommandError as error:
         if error.code not in {"412", "PreconditionFailed", "409", "ConditionalRequestConflict"}:
             raise
@@ -2168,10 +2356,11 @@ def stage_hadoop(args, target):
     with TemporaryDirectory(prefix="scholarchain-hadoop-stage-") as scratch:
         scratch = Path(scratch)
         if args.dry_run:
-            jar = build_staging_jar(commit, scratch)
-            manifest, snapshots = staging_manifest(target, commit, checkout, jar, scratch)
-            digest = manifest["objects"][1]["sha256"]
-            cache_staging_jar(staging_jar_cache(state, commit, digest), snapshots[1], digest)
+            jars = build_staging_jars(commit, scratch)
+            manifest, snapshots = staging_manifest(target, commit, checkout, jars, scratch)
+            for index, name in ((1, HADOOP_STAGE_JAR), (4, SPARK_STAGE_JAR)):
+                digest = manifest["objects"][index]["sha256"]
+                cache_staging_jar(staging_jar_cache(state, commit, digest, name), snapshots[index], digest)
             write_receipt(output, manifest)
             step(f"staging manifest SHA-256 {sha256(output)}")
             return
@@ -2191,8 +2380,12 @@ def stage_hadoop(args, target):
             marker = upload_claim
             consumed = "staging upload approval already consumed; use --resume"
         require(not marker.exists(), consumed)
-        jar = staging_jar_cache(state, commit, approved["objects"][1]["sha256"])
-        manifest, snapshots = staging_manifest(target, commit, checkout, jar, scratch)
+        objects = approved.get("objects")
+        require(isinstance(objects, list) and len(objects) == len(HADOOP_STAGE_OBJECTS),
+                "approved staging manifest does not list the five release objects")
+        jars = (staging_jar_cache(state, commit, objects[1].get("sha256")),
+                staging_jar_cache(state, commit, objects[4].get("sha256"), SPARK_STAGE_JAR))
+        manifest, snapshots = staging_manifest(target, commit, checkout, jars, scratch)
         require(hashlib.sha256(receipt_text(manifest).encode("utf-8")).hexdigest() ==
                 approval["manifestSha256"], "local staging inputs differ from the approved manifest")
         entries = manifest["objects"]
@@ -2240,8 +2433,10 @@ def parser(action):
         "plan": "Save a visible Terraform plan and immutable review receipt.",
         "deploy": "Apply the approved saved plan and verify the landed release.",
         "smoke": "Check liveness and readiness at the approved origin.",
+        "query-smoke": "After the verified Neptune load, run the evidence query smoke at the applied origin.",
         "pipeline": "Submit one run to the approved bounded Step Functions workflow.",
-        "stage": "Preview or stage the four pinned Hadoop objects for one reviewed release.",
+        "stage": "Preview or stage the five pinned release objects (DBLP sample, Hadoop JAR, two "
+                 "workflow scripts, Spark JAR) for one reviewed release.",
     }
     result = argparse.ArgumentParser(description=descriptions[action])
     result.add_argument("--environment", choices=["course"], required=True, help="explicit course target")
@@ -2257,7 +2452,7 @@ def parser(action):
         result.add_argument("--cost-usd", required=True)
         result.add_argument("--runtime-revision")
         result.add_argument("--image-digest")
-    if action in {"deploy", "smoke", "pipeline"}:
+    if action in {"deploy", "smoke", "pipeline", "query-smoke"}:
         result.add_argument("--human-gate", required=True, help="phase human-gate.md path on local main")
     if action == "deploy":
         operations = result.add_mutually_exclusive_group()
@@ -2266,12 +2461,20 @@ def parser(action):
                                 help="apply an approved NAT-only plan after workflow drain")
         result.add_argument("--drain-receipt", type=Path,
                             help="signed terminal one-run receipt for NAT-off")
-    if action in {"deploy", "pipeline"}:
+    if action in {"deploy", "pipeline", "query-smoke"}:
         result.add_argument("--receipt", type=Path, required=True)
     if action in {"deploy", "smoke"}:
-        result.add_argument("--base-url", required=action == "smoke")
+        result.add_argument("--base-url", required=action == "smoke",
+                            help="optional for deploy: must equal the applied load balancer origin")
     if action == "deploy":
-        result.add_argument("--question")
+        result.add_argument("--question", help="rollback only; a release runs the query smoke after the load")
+    if action == "query-smoke":
+        result.prog = "bash scripts/smoke-test.sh --query"
+        result.add_argument("--deployment-receipt", type=Path, required=True,
+                            help="READY receipt of the signed release deploy")
+        result.add_argument("--loader-evidence", type=Path, required=True,
+                            help="launcher receipt ending in the verified load")
+        result.add_argument("--question", required=True)
     if action == "pipeline":
         result.epilog = "Use bash scripts/run-bounded-pipeline.sh --stage --help to prepare Hadoop inputs."
         result.add_argument("--state-machine-arn", required=True)
@@ -2299,6 +2502,9 @@ def main(action, argv):
         args = parser(action).parse_args(argv)
         if action == "smoke":
             step("smoke passed " + json.dumps(smoke(args), sort_keys=True))
+        elif action == "query-smoke":
+            query_smoke(args, Target(args))
+            step("query smoke passed")
         else:
             operations = {"plan": plan, "deploy": deploy, "pipeline": pipeline, "stage": stage_hadoop}
             operations[action](args, Target(args))

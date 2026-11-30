@@ -126,7 +126,7 @@ locals {
   }
 
   dashboard_dimensions = {
-    LoadBalancer = { label = "Application Load Balancer ARN suffix", defaultValue = "unselected" }
+    LoadBalancer = { label = "ALB ARN suffix", defaultValue = "unselected" }
     ModelId      = { label = "Bedrock model ID", defaultValue = "amazon.titan-embed-text-v2:0" }
     JobFlowId    = { label = "EMR cluster ID", defaultValue = "unselected" }
   }

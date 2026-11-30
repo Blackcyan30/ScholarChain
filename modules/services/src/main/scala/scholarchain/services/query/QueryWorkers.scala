@@ -72,6 +72,8 @@ private[query] final class QueryLease(permits: Semaphore):
 private[query] final class QueryPublication(deadline: Long):
   private var stopped = false
   private var publishing = false
+  private var failureWritten = false
+  private var counted = false
 
   def begin(): Boolean = synchronized {
     if stopped || QueryTime.remaining(deadline) <= 0 then false
@@ -84,6 +86,22 @@ private[query] final class QueryPublication(deadline: Long):
     stopped = true
     publishing
   }
+
+  /** A client that got 202 never sees a failure its write stores afterwards. Whichever of the write
+    * and that 202 comes second claims the one count, so a failure is neither lost nor doubled.
+    */
+  def failureStored(): Boolean = synchronized {
+    failureWritten = true
+    claim()
+  }
+
+  def detached(): Boolean = synchronized(claim())
+
+  private def claim(): Boolean =
+    if stopped && publishing && failureWritten && !counted then
+      counted = true
+      true
+    else false
 
 private[query] final class QueryControl(settings: QuerySettings) extends AutoCloseable:
   private val watchCapacity =

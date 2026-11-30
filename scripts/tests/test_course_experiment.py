@@ -60,18 +60,18 @@ def definition(*, hadoop=False):
         return {"Type": "Choice", "Choices": [{"Condition": "{% true %}", "Next": destination}],
                 "Default": default}
 
-    def asset():
-        verified = choice("VerifiedAsset", "InvalidAsset")
+    def asset(index):
+        verified = choice(f"VerifiedAsset{index}", f"InvalidAsset{index}")
         verified["Choices"][0]["Condition"] = (
             "{% $states.input.ContentLength > 0 and $states.input.ContentLength <= 1048576 "
             "and $states.input.ChecksumType = 'FULL_OBJECT' "
             "and $states.input.ChecksumSHA256 = '" + "a" * 43 + "=' %}"
         )
-        return {"StartAt": "HeadAsset", "States": {
-            "HeadAsset": {"Type": "Task", "Resource": "arn:aws:states:::aws-sdk:s3:headObject",
-                          "Arguments": {"ChecksumMode": "ENABLED"}, "Next": "VerifyAsset"},
-            "VerifyAsset": verified,
-            "VerifiedAsset": {"Type": "Succeed"}, "InvalidAsset": {"Type": "Fail"},
+        return {"StartAt": f"HeadAsset{index}", "States": {
+            f"HeadAsset{index}": {"Type": "Task", "Resource": "arn:aws:states:::aws-sdk:s3:headObject",
+                                  "Arguments": {"ChecksumMode": "ENABLED"}, "Next": f"VerifyAsset{index}"},
+            f"VerifyAsset{index}": verified,
+            f"VerifiedAsset{index}": {"Type": "Succeed"}, f"InvalidAsset{index}": {"Type": "Fail"},
         }}
 
     def task(resource, next_state, on_error="TerminateFailed"):
@@ -89,7 +89,7 @@ def definition(*, hadoop=False):
             "ValidateRequest": choice("UseRequest", "InvalidRequest"),
             "InvalidRequest": {"Type": "Fail"}, "InvalidInput": {"Type": "Fail"},
             "UseRequest": {"Type": "Pass", "Next": "HeadBoundedInput" if hadoop else "CheckReleaseArtifacts"},
-            "CheckReleaseArtifacts": {"Type": "Parallel", "Branches": [asset() for _ in range(3 if hadoop else 2)],
+            "CheckReleaseArtifacts": {"Type": "Parallel", "Branches": [asset(index) for index in range(3 if hadoop else 2)],
                                       "Next": "CreateCluster", "Catch": catches("InvalidInput")},
             "CreateCluster": {
                 "Type": "Task", "Resource": "arn:aws:states:::elasticmapreduce:createCluster",
@@ -567,6 +567,35 @@ class CourseExperimentTest(unittest.TestCase):
         self.assertNotIn(("launch", RUN), calls)
         code, _, calls = self.run_adapter(hadoop=True, adjust_manifest=lambda value: value.update(
             experimentId="B"), adjust_definition=self.scaled)
+        self.assertNotEqual(0, code)
+        self.assertNotIn(("launch", RUN), calls)
+
+    def test_integrated_stages_and_the_b_hadoop_stage_run_at_the_fixed_on_demand_pair(self):
+        # P15-T1: the integrated run's stages are their own experiment, and B's Hadoop stage
+        # (250,000 works) keeps the fixed pair because only burst Spark adds Spot task nodes.
+        for experiment, hadoop in (("integrated", False), ("integrated", True), ("B", True)):
+            with self.subTest(experiment=experiment, hadoop=hadoop):
+                if self.output.exists():
+                    shutil.rmtree(self.output)
+                code, error, calls = self.run_adapter(
+                    hadoop=hadoop, adjust_manifest=lambda value: value.update(experimentId=experiment))
+                self.assertEqual(0, code, error)
+                self.assertIn(("launch", RUN), calls)
+                result = json.loads((self.output / "result.json").read_bytes())
+                self.assertEqual((experiment, 1, 1, 0), (result["experimentId"], result["limits"]["primaryOnDemand"],
+                                                         result["limits"]["coreOnDemand"],
+                                                         result["limits"]["spotTasks"]))
+        for experiment in ("integrated", "B"):
+            with self.subTest(refused=experiment):
+                shutil.rmtree(self.output)
+                code, _, calls = self.run_adapter(
+                    hadoop=True, adjust_manifest=lambda value: value.update(experimentId=experiment),
+                    adjust_definition=lambda document: (self.scaled(document), self.with_task_group(document)))
+                self.assertNotEqual(0, code)
+                self.assertNotIn(("launch", RUN), calls)
+        shutil.rmtree(self.output)
+        code, _, calls = self.run_adapter(adjust_manifest=lambda value: value.update(experimentId="integrated"),
+                                          adjust_definition=self.scaled)
         self.assertNotEqual(0, code)
         self.assertNotIn(("launch", RUN), calls)
 

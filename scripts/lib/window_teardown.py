@@ -177,7 +177,8 @@ def inspect_plan(document, approval):
         seen.add(address)
         if item.get("mode") == "data" and actions in (["no-op"], ["read"]):
             continue
-        ops.require(item.get("mode") == "managed" and item.get("provider_name") == core.AWS_PROVIDER
+        # The EMR intent record (builtin provider) may only stay as it is: the no-op check below.
+        ops.require(item.get("mode") == "managed" and item.get("provider_name") == core.resource_provider(address)
                     and item.get("type") == address.split(".", 1)[0], "unknown window resource identity")
         before[address] = change.get("before")
         if actions == ["delete"]:
@@ -472,6 +473,9 @@ class Loader:
     cluster_arn: str
     neptune_cluster_id: str
     evidence: Path
+    # The Spark publication run the loader reads (runtime_graph_views[...].run_id, run:<32 hex>); the
+    # loader document names this run, not the window run ID.
+    publication_run_id: str
 
     @property
     def intent(self):
@@ -568,7 +572,7 @@ def _loader_output(approval, loader, output, exit_code, details):
         raise held("the loader outcome document has unexpected fields")
     if exit_code != _LOADER_EXIT[name]:
         raise held("the loader exit code differs from its outcome document")
-    if "clusterResourceId" in output and (output["runId"] != approval.run_id
+    if "clusterResourceId" in output and (output["runId"] != loader.publication_run_id
                                           or output["clusterResourceId"] != loader.neptune_cluster_id):
         raise held("the loader outcome document is for another run or Neptune cluster")
     load_id, status, counters = output.get("loadId"), output.get("loadStatus"), output.get("counters")
@@ -808,6 +812,7 @@ def _extra_spec(data):
         readback._fields(row, {"kind", "path", "deploymentPlanSha256", "imageDigest"})
         path = release_tools.artifact_path(row["path"])
         ops.require(path.suffix == ".json" and path.parts[0] == "grading" and row["path"] not in paths
+                    and row["path"] != "grading/companion-status.json"
                     and release_tools.matches(ops.HEX_SHA, row["deploymentPlanSha256"])
                     and release_tools.matches(ops.IMAGE_DIGEST, row["imageDigest"]),
                     "invalid or duplicate companion receipt selection")
@@ -815,26 +820,63 @@ def _extra_spec(data):
     return tuple(entries)
 
 
-def _companion_evidence(request, outcome, directory):
+_EVIDENCE_ID = r"evidence:[0-9a-f]{32}"
+COMPANION_STATUS = "grading/companion-status.json"
+
+
+def _origin(value):
+    return isinstance(value, str) and ops.https_origin(value) == value
+
+
+def _companion_problem(request, entry, report):
+    """Why a companion receipt cannot be archived, or None for an accepted one (P14-T2-R1).
+
+    Accepted: the query smoke (`smoke-test.sh --query`, VERIFIED), the health-only release deploy
+    (READY), or an older release deploy that carried the query smoke itself."""
+    target = asdict(request.approval.target)
+    bound = {**target, "planSha256": entry["deploymentPlanSha256"], "imageDigest": entry["imageDigest"]}
+    if not all(report.get(key) == value for key, value in bound.items()):
+        return "receipt does not attest the approved account, commit, plan and image"
+    smoke = report.get("smoke")
+    if not isinstance(smoke, dict) or not _origin(smoke.get("origin")):
+        return "receipt has no smoke at an HTTPS origin"
+    queried = (release_tools.matches(_EVIDENCE_ID, smoke.get("evidenceId"))
+               and all(isinstance(smoke.get(key), str) and 0 < len(smoke[key]) <= 128
+                       for key in ("queryId", "expectedErrorTrace")))
+    if report.get("operation") == "query-smoke":
+        return None if report.get("status") == "VERIFIED" and queried else "query smoke is not VERIFIED"
+    if report.get("operation") == "release" and report.get("status") == "READY" \
+            and report.get("runtimeRevision") == target["commit"]:
+        healthy = smoke.get("liveness") == "ok" and smoke.get("readiness") == "ready"
+        return None if queried or healthy else "release receipt has no healthy or verified smoke"
+    return "receipt is neither a VERIFIED query smoke nor a READY release deploy"
+
+
+def _companion_evidence(request, outcome, directory, statuses=None):
+    """The signed companion receipts that verify; a missing or wrong one is reported, never raised.
+
+    A signed EXTRA-EVIDENCE entry must not hold retirement while NAT and Neptune keep billing."""
     if outcome != "succeeded":
         return []
     result = []
     for entry in request.extra_evidence:
         path = directory / entry["path"]
-        report = release_tools.json_object(release_tools.limited_bytes(path), "required grading receipt")
-        target = asdict(request.approval.target)
-        expected = {**target, "runtimeRevision": target["commit"], "status": "READY", "operation": "release",
-                    "planSha256": entry["deploymentPlanSha256"], "imageDigest": entry["imageDigest"]}
-        ops.require(all(report.get(key) == value for key, value in expected.items()),
-                    f"grading receipt does not attest the READY approved deployment: {entry['path']}")
-        smoke = report.get("smoke")
-        ops.require(isinstance(smoke, dict)
-                    and release_tools.matches(r"evidence:[0-9a-f]{32}", smoke.get("evidenceId"))
-                    and all(isinstance(smoke.get(key), str) and 0 < len(smoke[key]) <= 128
-                            for key in ("queryId", "expectedErrorTrace"))
-                    and isinstance(smoke.get("origin"), str) and ops.https_origin(smoke["origin"]) == smoke["origin"],
-                    "required deployed smoke has no verified collaboration and evidence receipt")
-        result.append({"kind": "release-metadata", "path": entry["path"]})
+        if not os.path.lexists(path):
+            status = {"path": entry["path"], "status": "missing"}
+        else:
+            try:
+                report = release_tools.json_object(release_tools.limited_bytes(path), "companion receipt")
+                problem = _companion_problem(request, entry, report)
+            except (release_tools.ReleaseError, ops.OperationError, OSError) as error:
+                problem = str(error) or "unreadable receipt"
+            status = ({"path": entry["path"], "status": "accepted"} if problem is None
+                      else {"path": entry["path"], "status": "rejected", "reason": problem})
+        if status["status"] == "accepted":
+            result.append({"kind": "release-metadata", "path": entry["path"]})
+        else:
+            ops.step(f"companion receipt {status['status']}: {entry['path']} {status.get('reason', '')}".rstrip())
+        if statuses is not None:
+            statuses.append(status)
     return result
 
 
@@ -940,10 +982,9 @@ def _await_archive(request, provider, *, monotonic, sleep):
         waiting = None
         outcome = provider.discover_outcome(request.approval)
         staged = request.archive_dir.is_dir()
+        # Companion receipts present by the capture end are archived; missing ones are recorded in
+        # the archive and never extend the watch (P14-T2-R1).
         capture_ready = request.capture_end is not None and _now() > datetime.fromisoformat(request.capture_end)
-        if capture_ready and outcome == "succeeded" and not staged:
-            source = _staging_directory(request)
-            capture_ready = all((source / entry["path"]).is_file() for entry in request.extra_evidence)
         if outcome is not None and (staged or capture_ready):
             ops.require(outcome in request.allowed_outcomes, "observed outcome is outside the approved window")
             try:
@@ -1186,7 +1227,21 @@ class AwsWindowProvider(readback.AwsRetirementReadback):
         source.mkdir(parents=True, exist_ok=True)
         ops.require(not (source / "dashboards").exists(),
                     "unpublished capture staging already exists; review before authorizing a new capture")
-        companions = _companion_evidence(request, outcome, source)
+        statuses = []
+        companions = _companion_evidence(request, outcome, source, statuses)
+        if statuses:
+            status_path = source / COMPANION_STATUS
+            ops.require(not status_path.parent.is_symlink() and not status_path.is_symlink(),
+                        "companion status staging must not be a symbolic link")
+            status_path.parent.mkdir(exist_ok=True)
+            ops.require(not status_path.parent.is_symlink(), "companion status staging must not be a symbolic link")
+            try:
+                descriptor = os.open(status_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+            except OSError:
+                raise ops.OperationError("companion status staging is unwritable or a symbolic link") from None
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(release_tools.encode_json({"schemaVersion": 1, "companions": statuses}))
+            companions.append({"kind": "release-metadata", "path": COMPANION_STATUS})
         run_path = source / "run-window.json"
         contents = release_tools.encode_json(run_evidence(request.approval, outcome, run))
         if run_path.exists():
@@ -1335,7 +1390,7 @@ _WINDOW_KEYS = (
     "BACKEND-STATE-KEY", "BACKEND-KMS-ARN", "ARCHIVE-BUCKET", "ARCHIVE-PREFIX", "ARCHIVE-KMS-ARN",
     "OUTCOMES", "WATCH-SECONDS", "CAPTURE-START", "CAPTURE-END", "CAPTURE-ALB", "COST-ESTIMATE-USD",
     "EXTRA-EVIDENCE-SHA256", "DASHBOARD-HASHES-SHA256", "LOADER-SAMPLE", "LOADER-TASK-DEFINITION-ARN",
-    "LOADER-CLUSTER-ARN", "LOADER-NEPTUNE-RESOURCE-ID",
+    "LOADER-CLUSTER-ARN", "LOADER-NEPTUNE-RESOURCE-ID", "LOADER-PUBLICATION-RUN-ID",
 )
 _GATE_FIELDS = ("APPROVED-COMMIT", "APPROVED-ENVIRONMENT", "BUDGET-REMAINING-USD",
                 "APPROVED-DASHBOARD-CAPTURE-SHA256",
@@ -1352,6 +1407,22 @@ def _gate(path):
         ops.require(len(values) == 1 and values[0], f"human gate requires exactly one {name}")
         fields[name] = values[0]
     return fields
+
+
+def require_recording_done(gate, now=None):
+    """From Phase 15 on, a teardown starts only after the human's "recording done": the gate on
+    main must hold one past RECORDING-DONE-UTC line (docs/agent-runs/phase-15/recording-window.md)."""
+    phase = re.fullmatch(r"docs/agent-runs/phase-([0-9]{2})/human-gate\.md", gate)
+    ops.require(phase is not None, "window operation needs the phase human gate on local main")
+    if int(phase[1]) < 15:
+        return None
+    content = release_tools.git(["show", f"refs/heads/main:{gate}"])
+    values = [line[len("RECORDING-DONE-UTC: "):] for line in content.splitlines()
+              if line.startswith("RECORDING-DONE-UTC: ")]
+    ops.require(len(values) == 1, "a Phase 15 teardown waits for the human's one RECORDING-DONE-UTC line")
+    done = _stamp(values[0], "recording done")
+    ops.require(done <= (now or datetime.now(timezone.utc)), "the recording-done time is still in the future")
+    return values[0]
 
 
 def _stamp(value, label):
@@ -1371,14 +1442,16 @@ def _loader_pins(account, values, evidence):
           and release_tools.matches(rf"arn:aws:ecs:{ops.REGION}:{account}:task-definition/{LOADER_FAMILY}:[1-9][0-9]{{0,8}}",
                                     values["LOADER-TASK-DEFINITION-ARN"])
           and values["LOADER-CLUSTER-ARN"] == f"arn:aws:ecs:{ops.REGION}:{account}:cluster/{LOADER_CLUSTER}"
-          and release_tools.matches(r"cluster-[A-Z0-9]{10,64}", values["LOADER-NEPTUNE-RESOURCE-ID"]))
+          and release_tools.matches(r"cluster-[A-Z0-9]{10,64}", values["LOADER-NEPTUNE-RESOURCE-ID"])
+          and release_tools.matches(r"run:[0-9a-f]{32}", values["LOADER-PUBLICATION-RUN-ID"]))
     ops.require(ok, "invalid approved Neptune loader pins")
     return Loader(values["LOADER-SAMPLE"], values["LOADER-TASK-DEFINITION-ARN"], values["LOADER-CLUSTER-ARN"],
-                  values["LOADER-NEPTUNE-RESOURCE-ID"], evidence)
+                  values["LOADER-NEPTUNE-RESOURCE-ID"], evidence, values["LOADER-PUBLICATION-RUN-ID"])
 
 
 def read_request(args, target, directory):
     commit = release_tools.clean_commit()
+    require_recording_done(args.human_gate)
     raw = _gate(args.human_gate)
     values = {key: raw[f"APPROVED-WINDOW-{key}"] for key in _WINDOW_KEYS}
     ops.require(raw["APPROVED-COMMIT"] == commit and raw["APPROVED-ENVIRONMENT"] == target.environment

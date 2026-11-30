@@ -4,7 +4,29 @@
   "region": "us-east-2",
   "experiment_id": "b-burst",
   "operation": "hadoop_spark_burst",
-  "estimated_cost_usd": "3.34",
+  "plan": "A",
+  "estimated_cost_usd": "1.80",
+  "cost_limit_usd": "3.75",
+  "cost_basis": "docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md#3-three-plans",
+  "timeout_seconds": 18000,
+  "serves": [
+    {
+      "line": 2020,
+      "text": "Run a larger manifest or higher partition count."
+    },
+    {
+      "line": 2021,
+      "text": "Observe EMR managed scaling or the approved instance-fleet response."
+    },
+    {
+      "line": 2022,
+      "text": "Record requested, provisioned, and released capacity over time."
+    },
+    {
+      "line": 462,
+      "text": "At least 1,000,000 graph edges in the scale experiment, subject to course budget."
+    }
+  ],
   "execution": {
     "commit_sha": null,
     "run_id": null,

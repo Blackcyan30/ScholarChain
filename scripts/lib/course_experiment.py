@@ -1,4 +1,8 @@
-"""Execute one explicitly approved, fixed-capacity Hadoop or Spark experiment stage."""
+"""Execute one explicitly approved, fixed-capacity Hadoop or Spark experiment stage.
+
+A manifest whose mode is a Phase 15 window mode (course_window.MODES) is dispatched to
+course_window.py under the same committed-manifest and human-gate approval.
+"""
 
 import argparse
 import base64
@@ -40,10 +44,12 @@ MAX_PLAN_BYTES = 64 * 1024 * 1024
 MAX_RECEIPT_BYTES = 128 * 1024
 STAGE_APPLICATION = {"hadoop-j09": "Hadoop", "spark-j09": "Spark"}
 INSTANCE_TYPES = {"m5.xlarge", "m6g.xlarge"}
-# Experiment A keeps the fixed On-Demand pair. Experiment B (burst Spark) may add Spot task nodes
-# under exactly the managed-scaling bounds Terraform renders (emr.tf pipeline_scaling).
-CAPACITY = {"A": {"primaryOnDemand": 1, "coreOnDemand": 1, "spotTasks": 0},
-            "B": {"primaryOnDemand": 1, "coreOnDemand": 1, "spotTasks": 2}}
+# A, the integrated run and B's Hadoop stage keep the fixed On-Demand pair. Only B's burst Spark
+# stage may add Spot task nodes, under exactly the managed-scaling bounds Terraform renders
+# (emr.tf pipeline_scaling), because Hadoop's single reducer cannot use them.
+EXPERIMENTS = ("A", "B", "integrated")
+FIXED_PAIR = {"primaryOnDemand": 1, "coreOnDemand": 1, "spotTasks": 0}
+BURST = {"primaryOnDemand": 1, "coreOnDemand": 1, "spotTasks": 2}
 # The explicit, initially empty Spot TASK group that managed scaling grows (workflow.tf SpotTask).
 SPOT_TASK_GROUP = {"Name": "SpotTask", "InstanceRole": "TASK", "Market": "SPOT", "InstanceCount": 0}
 BURST_SCALING = {"UnitType": "Instances", "MinimumCapacityUnits": 1, "MaximumCapacityUnits": 3,
@@ -60,6 +66,22 @@ ASSET_CHECK = (
     r"(72|1048576|134217728) and \$states\.input\.ChecksumType = 'FULL_OBJECT' "
     r"and \$states\.input\.ChecksumSHA256 = '[A-Za-z0-9+/]{43}=' %\}"
 )
+
+
+def burst_stage(manifest):
+    return manifest["experimentId"] == "B" and manifest["mode"] == "spark-j09"
+
+
+def capacity(manifest):
+    return BURST if burst_stage(manifest) else FIXED_PAIR
+
+
+def window_module():
+    if __package__:
+        from . import course_window
+    else:
+        import course_window
+    return course_window
 
 
 def fields(document, keys, label):
@@ -82,12 +104,16 @@ def new_launch_trace():
 
 
 def validate(data):
-    manifest = fields(release.json_object(data, "experiment manifest"),
+    document = release.json_object(data, "experiment manifest")
+    window = window_module()
+    if isinstance(document, dict) and document.get("mode") in window.MODES:
+        return window.validate(document)
+    manifest = fields(document,
                       "schemaVersion state experimentId mode commit region environment account profile "
                       "runId stateMachineArn dataset limits planSha256 deploymentReceiptSha256", "manifest")
     ops.require(type(manifest["schemaVersion"]) is int and manifest["schemaVersion"] == 1
                 and manifest["state"] == "APPROVED", "expected an approved stage manifest version 1")
-    ops.require(manifest["experimentId"] in ("A", "B")
+    ops.require(manifest["experimentId"] in EXPERIMENTS
                 and isinstance(manifest["mode"], str) and manifest["mode"] in STAGE_APPLICATION,
                 "expected a bounded Hadoop or Spark experiment stage")
     ops.require(manifest["region"] == ops.REGION and manifest["environment"] == "course"
@@ -218,18 +244,20 @@ def check_assets(states, hadoop):
     ops.require(parallel.get("Type") == "Parallel" and parallel.get("Next") == "CreateCluster"
                 and rejects_to(parallel, "InvalidInput") and len(parallel["Branches"]) == (3 if hadoop else 2),
                 "approved workflow can bypass release artifact checks")
-    for branch in parallel["Branches"]:
-        scope = branch["States"]
-        head, check = scope["HeadAsset"], scope["VerifyAsset"]
+    # State names are unique machine-wide, so branch i names its four states with suffix i.
+    for index, branch in enumerate(parallel["Branches"]):
+        scope = branch.get("States", {})
+        names = [f"{stem}{index}" for stem in ("HeadAsset", "VerifyAsset", "VerifiedAsset", "InvalidAsset")]
+        head, check, verified, invalid = (scope.get(name, {}) for name in names)
         choices = check.get("Choices", [])
-        ops.require(branch.get("StartAt") == "HeadAsset" and head.get("Type") == "Task"
+        ops.require(branch.get("StartAt") == names[0] and head.get("Type") == "Task"
                     and head.get("Resource") == "arn:aws:states:::aws-sdk:s3:headObject"
                     and head.get("Arguments", {}).get("ChecksumMode") == "ENABLED"
-                    and state_routes(head) == {"VerifyAsset"} and check.get("Type") == "Choice"
+                    and state_routes(head) == {names[1]} and check.get("Type") == "Choice"
                     and len(choices) == 1 and release.matches(ASSET_CHECK, choices[0].get("Condition"))
-                    and choices[0].get("Next") == "VerifiedAsset" and check.get("Default") == "InvalidAsset"
-                    and scope["VerifiedAsset"].get("Type") == "Succeed" and scope["InvalidAsset"].get("Type") == "Fail"
-                    and not state_routes(scope["VerifiedAsset"]) and not state_routes(scope["InvalidAsset"]),
+                    and choices[0].get("Next") == names[2] and check.get("Default") == names[3]
+                    and verified.get("Type") == "Succeed" and invalid.get("Type") == "Fail"
+                    and not state_routes(verified) and not state_routes(invalid),
                     "approved workflow lacks bounded artifact checksum enforcement")
 
 
@@ -353,12 +381,10 @@ def check_stage_routes(states, manifest):
 
 
 def scaling_matches(cluster, manifest):
-    """Experiment A has no scaling policy; B (burst Spark) has exactly the approved Spot bounds."""
-    if manifest["experimentId"] == "A":
+    """Only B's burst Spark stage has a scaling policy, with exactly the approved Spot bounds."""
+    if not burst_stage(manifest):
         return "ManagedScalingPolicy" not in cluster
-    return manifest["mode"] == "spark-j09" and cluster.get("ManagedScalingPolicy") == {
-        "ComputeLimits": BURST_SCALING,
-    }
+    return cluster.get("ManagedScalingPolicy") == {"ComputeLimits": BURST_SCALING}
 
 
 def input_pin_matches(choice, manifest):
@@ -397,7 +423,7 @@ def check_fixed_capacity(definition, manifest):
                 and instances.get("TerminationProtected") is False,
                 "approved workflow does not enforce the baseline EMR and termination bounds")
     groups = instances.get("InstanceGroups")
-    burst = manifest["experimentId"] == "B"
+    burst = burst_stage(manifest)
     ops.require(isinstance(groups, list) and len(groups) == (3 if burst else 2),
                 "expected exactly the approved EMR instance groups")
     roles = []
@@ -407,7 +433,7 @@ def check_fixed_capacity(definition, manifest):
                     and group["InstanceRole"] in ("MASTER", "CORE", "TASK"),
                     "approved workflow exceeds the signed fixed instance limits")
         if group["InstanceRole"] == "TASK":
-            # Only B (burst Spark) has a task group, Spot and starting empty so scaling alone grows it.
+            # Only B's burst Spark stage has a task group, Spot and starting empty so scaling alone grows it.
             ops.require(burst and type(group["InstanceCount"]) is int
                         and group == {**SPOT_TASK_GROUP, "InstanceType": dimensions["instanceType"]},
                         "approved workflow exceeds the signed fixed instance limits")
@@ -510,6 +536,9 @@ def attempt_result(initial, directory, success, version):
 
 
 def execute(args, data, manifest):
+    window = window_module()
+    if manifest["mode"] in window.MODES:
+        return window.execute(args, data, manifest)
     ops.require(args.run_gate and args.plan and args.deployment_receipt,
                 "execution requires --run-gate, --plan and --deployment-receipt")
     digest = hashlib.sha256(data).hexdigest()
@@ -543,7 +572,7 @@ def execute(args, data, manifest):
         trace = new_launch_trace()
         initial.update(status="STARTED", attemptStartedAt=utc_stamp(), manifestSha256=digest, runGate=args.run_gate,
                        approvalGitCommit=gate_commit, attemptTraceHeader=trace,
-                       limits={**manifest["limits"], **CAPACITY[manifest["experimentId"]], "clusterIdleSeconds": 300},
+                       limits={**manifest["limits"], **capacity(manifest), "clusterIdleSeconds": 300},
                        stateMachineVersionArn=version, approvedRun=approved, metricLocations={"workflow": {
                            "namespace": "AWS/States", "dimensions": {"StateMachineArn": manifest["stateMachineArn"]},
                        }})
@@ -572,9 +601,10 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--validate-only", action="store_true")
     mode.add_argument("--execute", action="store_true")
-    parser.add_argument("--run-gate", help="separate phase human-gate.md on local main")
+    parser.add_argument("--run-gate", help="separate phase human-gate.md on local main (EMR stages only)")
     parser.add_argument("--plan", type=Path)
-    parser.add_argument("--deployment-receipt", type=Path)
+    parser.add_argument("--deployment-receipt", type=Path,
+                        help="the pipeline deployment receipt (EMR) or the window release receipt (live window modes)")
     args = parser.parse_args(argv)
     try:
         data = release.limited_bytes(local_path(args.manifest), MAX_MANIFEST_BYTES)
