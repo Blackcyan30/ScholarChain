@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -34,6 +35,123 @@ VIEW = {
     "manifest_sha256": "b" * 64,
     "additional_windows": [{"year_from": 2020, "year_to": 2022}],
 }
+
+# PutDashboard validates the body server-side, so plan cannot catch these limits.
+# Body: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Dashboard-Body-Structure.html
+# Name: https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_PutDashboard.html
+DASHBOARD_NAME = re.compile(r"[A-Za-z0-9_-]{1,255}")
+VARIABLE_ID = re.compile(r"[0-9A-Za-z_-]{1,32}")
+STATISTIC = re.compile(r"SampleCount|Average|Sum|Minimum|Maximum|p(100|\d{1,2}(\.\d+)?)")
+WIDGET_TYPES = {"metric", "text", "log", "alarm", "explorer", "chart"}
+
+
+def dashboard_body_violations(name, body):
+    """Return AWS-style data paths that break a documented PutDashboard body limit."""
+    problems = []
+
+    def check(condition, path, message):
+        if not condition:
+            problems.append(f"{path}: {message}")
+
+    def integer(value, low, high=None):
+        return (isinstance(value, int) and not isinstance(value, bool)
+                and value >= low and (high is None or value <= high))
+
+    def period(value):
+        return integer(value, 60) and value % 60 == 0
+
+    check(isinstance(name, str) and DASHBOARD_NAME.fullmatch(name), "DashboardName",
+          "use 1 to 255 of A-Z a-z 0-9 - _")
+    variables = body.get("variables", [])
+    check(isinstance(variables, list) and len(variables) <= 25, "/variables", "at most 25")
+    for index, variable in enumerate(variables):
+        path = f"/variables/{index}"
+        check(variable.get("type") in {"property", "pattern"}, f"{path}/type", "property or pattern")
+        check(isinstance(variable.get(variable.get("type")), str) and variable.get(variable.get("type")),
+              f"{path}/{variable.get('type')}", "name the property or pattern")
+        check(variable.get("inputType") in {"input", "select", "radio"}, f"{path}/inputType",
+              "input, select or radio")
+        check(isinstance(variable.get("id"), str) and VARIABLE_ID.fullmatch(variable["id"]),
+              f"{path}/id", "1 to 32 of 0-9 A-Z a-z - _")
+        if "label" in variable:
+            check(isinstance(variable["label"], str) and len(variable["label"]) <= 30,
+                  f"{path}/label", "Should NOT be longer than 30 characters")
+        if variable.get("inputType") == "input" and isinstance(variable.get("defaultValue"), str):
+            check(len(variable["defaultValue"]) <= 255, f"{path}/defaultValue", "at most 255")
+        if variable.get("inputType") in {"select", "radio"}:
+            values = variable.get("values")
+            check(values is not None or (variable.get("search") and variable.get("populateFrom")),
+                  path, "select and radio need values or search with populateFrom")
+            if values is not None:
+                check(isinstance(values, list) and 1 <= len(values) <= 500, f"{path}/values", "1 to 500")
+                for position, item in enumerate(values or []):
+                    check("value" in item and all(len(str(item[key])) <= 255 for key in item
+                                                  if key in {"value", "label"}),
+                          f"{path}/values/{position}", "value required, value and label at most 255")
+            if "search" in variable:
+                check(len(variable["search"]) <= 2048, f"{path}/search", "at most 2048")
+        if "visible" in variable:
+            check(isinstance(variable["visible"], bool), f"{path}/visible", "boolean")
+    ids = [variable.get("id") for variable in variables]
+    check(len(ids) == len(set(ids)), "/variables", "unique ids")
+
+    widgets = body.get("widgets")
+    check(isinstance(widgets, list) and len(widgets) <= 500, "/widgets", "required, at most 500")
+    for index, widget in enumerate(widgets or []):
+        path = f"/widgets/{index}"
+        check(widget.get("type") in WIDGET_TYPES, f"{path}/type", "a documented widget type")
+        check(("x" in widget) == ("y" in widget), path, "x and y together")
+        if "x" in widget:
+            check(integer(widget["x"], 0, 23), f"{path}/x", "0 to 23")
+            check(integer(widget["y"], 0), f"{path}/y", "0 or higher")
+        check(integer(widget.get("width", 6), 1, 24), f"{path}/width", "1 to 24")
+        check(integer(widget.get("height", 6), 1, 1000), f"{path}/height", "1 to 1000")
+        if integer(widget.get("x"), 0) and integer(widget.get("width", 6), 1):
+            check(widget["x"] + widget.get("width", 6) <= 24, path, "inside the 24-column grid")
+        properties = widget.get("properties")
+        check(isinstance(properties, dict), f"{path}/properties", "required object")
+        properties = properties if isinstance(properties, dict) else {}
+        if widget.get("type") == "text":
+            check(isinstance(properties.get("markdown"), str), f"{path}/properties/markdown", "required")
+        if widget.get("type") != "metric":
+            continue
+        check(isinstance(properties.get("region"), str) and properties["region"],
+              f"{path}/properties/region", "required")
+        if "period" in properties:
+            check(period(properties["period"]), f"{path}/properties/period", "a multiple of 60")
+        if "stat" in properties:
+            check(STATISTIC.fullmatch(str(properties["stat"])), f"{path}/properties/stat",
+                  "a CloudWatch statistic")
+        metrics = properties.get("metrics")
+        check(isinstance(metrics, list) and len(metrics) <= 500 or "annotations" in properties,
+              f"{path}/properties/metrics", "required without annotations, at most 500")
+        for position, row in enumerate(metrics or []):
+            row_path = f"{path}/properties/metrics/{position}"
+            options = row[-1] if row and isinstance(row[-1], dict) else {}
+            names = row[:-1] if options else row
+            if options and "expression" in options:
+                check(len(row) == 1 and isinstance(options["expression"], str), row_path,
+                      "an expression row is one object")
+            else:
+                check(len(names) >= 2 and len(names) % 2 == 0
+                      and all(isinstance(item, str) and item for item in names), row_path,
+                      "namespace, metric name and dimension name and value pairs")
+            if "id" in options:
+                check(isinstance(options["id"], str) and re.fullmatch(r"[a-z]\w*", options["id"]),
+                      f"{row_path}/id", "start with a lowercase letter")
+            if "period" in options:
+                check(period(options["period"]), f"{row_path}/period", "a multiple of 60")
+            if "stat" in options:
+                check(STATISTIC.fullmatch(str(options["stat"])), f"{row_path}/stat",
+                      "a CloudWatch statistic")
+            if "yAxis" in options:
+                check(options["yAxis"] in {"left", "right"}, f"{row_path}/yAxis", "left or right")
+            if "visible" in options:
+                check(isinstance(options["visible"], bool), f"{row_path}/visible", "boolean")
+        row_ids = [row[-1]["id"] for row in metrics or [] if row and isinstance(row[-1], dict)
+                   and "id" in row[-1]]
+        check(len(row_ids) == len(set(row_ids)), f"{path}/properties/metrics", "unique ids")
+    return problems
 
 
 def fixture_source():
@@ -561,6 +679,35 @@ class RuntimeDashboardsTest(unittest.TestCase):
             count = sum(len(widget["properties"].get("metrics", []))
                         for widget in dashboard["body"]["widgets"])
             self.assertLessEqual(count, 50, purpose)
+
+    def test_every_dashboard_body_meets_the_put_dashboard_schema_limits(self):
+        for case, settings in (("default", {}), ("release", self.release()), ("window", self.window())):
+            dashboards = self.render("local.course_dashboards", **settings)
+            self.assertEqual(set(dashboards), {"service-health", "pipeline", "elasticity"}, case)
+            for purpose, dashboard in dashboards.items():
+                with self.subTest(case=case, dashboard=purpose):
+                    self.assertEqual(dashboard_body_violations(dashboard["name"], dashboard["body"]), [])
+                    labels = [variable["label"] for variable in dashboard["body"]["variables"]]
+                    self.assertTrue(labels and all(label.strip() for label in labels), purpose)
+
+    def test_dashboard_schema_check_reports_the_limits_put_dashboard_enforces(self):
+        body = {"variables": [{"type": "property", "property": "LoadBalancer", "id": "LoadBalancer",
+                               "inputType": "input", "label": "x" * 31},
+                              {"type": "property", "property": "ModelId", "id": "m" * 33,
+                               "inputType": "select"}],
+                "widgets": [{"type": "metric", "x": 18, "y": 0, "width": 12, "height": 5,
+                             "properties": {"period": 90, "stat": "Mean", "metrics": [
+                                 ["AWS/SQS", "Q", {"id": "M1", "yAxis": "up"}]]}},
+                            {"type": "text", "properties": {}}]}
+        self.assertEqual({problem.split(":", 1)[0] for problem in
+                          dashboard_body_violations("bad name", body)}, {
+            "DashboardName", "/variables/0/label", "/variables/1/id", "/variables/1",
+            "/widgets/0", "/widgets/0/properties/region", "/widgets/0/properties/period",
+            "/widgets/0/properties/stat", "/widgets/0/properties/metrics/0/id",
+            "/widgets/0/properties/metrics/0/yAxis", "/widgets/1/properties/markdown",
+        })
+        self.assertIn("/variables/0/label: Should NOT be longer than 30 characters",
+                      dashboard_body_violations("ok", body))
 
     def test_dashboard_retirement_requires_explicit_course_cleanup(self):
         output = self.console("local.course_dashboards", {
