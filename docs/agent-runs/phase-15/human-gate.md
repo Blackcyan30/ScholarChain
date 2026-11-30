@@ -1,16 +1,21 @@
 # Phase 15 human gate
 
-## B'' re-plan: Spark window, Neptune, admission p15-spark-100k-1, fenced at 6cc9fcf, staging p14-stage-10
+## C'': starts on at 6cc9fcf, then the integrated Spark run p15-spark-100k-1
 
-The 67ea8b9 B'' apply failed on the Neptune parameter group (APPLY_UNKNOWN; its free
-resources landed). 6cc9fcf applies neptune_query_timeout at reboot. Step B'' stages
-p14-stage-10, then finishes the window with starts still off. Step C'' enables.
+B'' landed: Neptune cluster-6U7NUCR4HNG6LV22LBQAUYJ3EY is available with its parameter
+group in-sync, starts are off on :6, staging p14-stage-10 is VERIFIED and the image is
+pushed. Step C'' enables starts for the one admitted run, before 14:00 CST.
 
 APPROVED-COMMIT: 6cc9fcffc7877470bdcf3d5173767db91bdbf3c7
 APPROVED-ENVIRONMENT: course
-APPROVED-PLAN-SHA256: 12adb9e444330c7af04f2fdc865d8002533007dd197bffb80323de645cf8b0d9
-COST-ESTIMATE-USD: 0.55
-BUDGET-REMAINING-USD: 24.28
+APPROVED-PLAN-SHA256: 332b8289a9b90074a1fb0c995b78fe95a2aa9ed7a773a9af42cd585fe7a0f0d2
+COST-ESTIMATE-USD: 1.05
+BUDGET-REMAINING-USD: 23.71
+APPROVED-RUN-ID: p15-spark-100k-1
+APPROVED-AWS-ACCOUNT: 762197749394
+APPROVED-AWS-PROFILE: scholarchain-project
+APPROVED-STATE-MACHINE-ARN: arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline
+APPROVED-RUN-LIMIT-USD: 1.05
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
 APPROVED-STAGING-COMMIT: 6cc9fcffc7877470bdcf3d5173767db91bdbf3c7
 APPROVED-STAGING-ENVIRONMENT: course
@@ -27,4 +32,3 @@ IMAGE-PUSH-COST-ESTIMATE-USD: 0.01
 APPROVED-ARCHIVE-PREFLIGHT-KEY: windows/preflight/43410296af148b364a8bb6b25bc6bef1de355f4f/s1-archive-key-probe.txt
 ARCHIVE-PREFLIGHT-COST-ESTIMATE-USD: 0.00
 ARCHIVE-KEY-RETIREMENT-DATE: 2026-12-28
-POST-APPLY-CHECK: aws neptune describe-db-clusters --db-cluster-identifier scholarchain-course-graph shows DBClusterParameterGroupStatus in-sync on every member
