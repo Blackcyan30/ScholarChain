@@ -586,3 +586,49 @@ of Phase 14, after the milestone update, give me the kickoff for the Phase 15 se
 - Rule 9 strict: a denial is a stop plus a park line, no other tool. Lasts to project end.
 - Two-builder cap stays. Nova Lite stays the answer model, Luna stays off.
 - Spend so far $0.00 against the $25 cap, as stated by the human.
+
+### 5. Reply typed in chat, 2026-11-29 evening (CST), verbatim
+
+```text
+logged in, I just did aws login for scholarchain-project.
+Phase 14 limit: $3.00.
+Sittings: all tonight.
+C14 override: service-engineer may write its P14-SWEEP-SVC report in docs/agent-runs/inbox with the Write tool.
+
+okay so from now on you run the read-only checks yourself instead of giving them to me,
+like the aws output opens in a pager and it's really hard to copy. use
+scholarchain-project with --no-cli-pager for read-only calls only: sts
+get-caller-identity, the three bucket reads (versioning, encryption, public access
+block), and the IP check. also switch ~/dev/ScholarChain-release to 0f32377 and check its
+status is clean. if a hook or permission blocks any of these, don't work around it, just
+give me the one blocked command and I'll run it. this is only for read-only stuff, every
+plan signature and apply still needs me.
+
+I'm awake now so let's do S1 to S7 tonight back to back. while the runs are going, get
+the phase 15 cut list ready now, not at the gate, so we can start phase 15 right after
+phase 14 is done. I want full marks so tell me what each cut costs.
+```
+
+### 6. What it changes (orchestrator's reading)
+
+- Phase 14 limit is $3.00 (replaces $2.00).
+- All seven sittings S1 to S7 run tonight, back to back.
+- P14-B2 override: service-engineer writes its P14-SWEEP-SVC report in
+  `docs/agent-runs/inbox/` with the Write tool, that one report only.
+- The orchestrator now runs the named read-only checks itself, with
+  `scholarchain-project` and `--no-cli-pager`: sts get-caller-identity, the three
+  bucket reads and the IP check.
+  Read-only only; every plan signature and apply stays the human's.
+- The Phase 15 cut list is prepared during the Phase 14 runs, with the cost of each cut.
+
+### 7. Outcome of the orchestrator's checks at this time
+
+- Account: 762197749394.
+- IP: 71.57.88.27 (unchanged).
+- State bucket: versioning Enabled, SSE AES256, all four public access block values true.
+- `git switch` in `~/dev/ScholarChain-release` was denied by guard-ownership: "git
+  switch runs only in the worktree the session started in ... not in
+  /Users/talha/dev/ScholarChain-release".
+- A read showed REL already at 0f32377 with a clean status, so no human command was
+  needed.
+- P14-B1 (expired login) is resolved.
