@@ -27,22 +27,18 @@ receipt fd6e625a; run p15-spark-100k-2 approved at b44f7c2 (manifest 3be1e4f0) a
 p15-spark-100k-2 SUCCEEDED on EMR and published its sealed export; the runner's local readback
 refused the 34.4 MB index (old 4 MiB cap). The Y image (b1b0af22) was pushed and is unused.
 
-## Release at Z: runtime c964343 over the X pipeline, loader and three-Region ingestion window
+## Release at Z2: runtime 950e631 over the X pipeline, loader and three-Region ingestion window
 
-Z = Y plus the readback, loader and replay caps, the query task at 2 vCPU and 16 GiB with a
-600 s grace, and the 900 s deploy readiness wait.
+Z2 = Z plus the dropped Cloud Map health check block (it forced a replacement on every plan).
+The Z release (plan 15881536, image a58dd0e1) failed mid-apply when the AWS login expired
+(receipt APPLY_UNKNOWN); the human pushed the errored state, untainted aws_lb.runtime[0]
+(the ALB is live and active) and merged Z2. The Z image is unused.
 
-Z image pushed and VERIFIED: imageDigest sha256:a58dd0e1 (config 45a8007c). The release plan
-creates the runtime, ALB, loader task and alarms (65 add, 6 change, 0 destroy); the pipeline,
-data fence grants and Neptune are no-ops.
-
-APPROVED-COMMIT: c96434326a799c638c019ce27231ca2659604d6e
+APPROVED-COMMIT: 950e631187adae2b9b2a369b26df3611572fdc7b
 APPROVED-ENVIRONMENT: course
-APPROVED-IMAGE-CONFIG-DIGEST: sha256:45a8007c1596253edf817b34a9edc152816f1c13d0db656cbdbf096b55ccc61b
+APPROVED-IMAGE-CONFIG-DIGEST: sha256:179c241848a890ebfc7cfa78e8b6cf8592f9c84592a4e03b02a79c1cc82f0909
 IMAGE-PUSH-COST-ESTIMATE-USD: 0.01
-APPROVED-PLAN-SHA256: 15881536adc27e31168606f49db4068bc4df90141c4d11e9ef989363908223a2
-COST-ESTIMATE-USD: 2.20
-BUDGET-REMAINING-USD: 20.78
+BUDGET-REMAINING-USD: 20.77
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
 APPROVED-STAGING-COMMIT: 76b58b1b28c023c5977c839fc46875507b5d1e41
 APPROVED-STAGING-ENVIRONMENT: course
