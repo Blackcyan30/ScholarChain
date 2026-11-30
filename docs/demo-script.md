@@ -138,40 +138,75 @@ head -n 1 datasets/samples/openalex/openalex-works.jsonl | cut -c1-300
 
 ### A9. Hadoop job execution evidence and counters (item 9)
 
-Local replay, any time:
+Real EMR evidence, committed, no AWS call (run `p15-hadoop-100k-2`):
+
+```sh
+R=experiments/p15-hadoop-100k-2/raw
+jq -r '.Cluster|.Id,.ReleaseLabel,(.InstanceGroups[]|[.InstanceGroupType,.InstanceType,.RequestedInstanceCount]|@tsv)' $R/cluster-summary.json
+jq -r '.Steps[]|[.Name,.Status.State]|@tsv' $R/steps.json
+cat $R/s3-curated/stages/J01-dblp-extract/_counters.json
+cat $R/s3-curated/stages/J07-publication-team/_counters.json
+cat $R/s3-curated/stages/J08-coauthor-pair-expansion/_counters.json
+cat $R/s3-curated/j09/_counters.json
+gzip -dc $R/emr-logs/steps/s-06131571FRYCVDULM1SX/controller.gz | tail -1
+cat $R/s3-curated/_PUBLICATION_SUCCESS
+```
+
+- You see: cluster `j-0476320106TQFZCU2QHB`, `emr-7.14.0`, one primary and one core
+  `m6g.xlarge`, and the step "Bounded DBLP J01 J07 J08 J09" COMPLETED.
+- You see the counters: works 101,999 (J01 `WORKS_WRITTEN`), mentions 301,597 (J01
+  `MENTIONS_WRITTEN`), teams 90,105 (J07 `TEAMS_WRITTEN`), coauthor pairs 609,304
+  (J08 `EMITTED_PAIRS`) and rejects 30,632 (J01 `REJECTED_RECORDS`, of 132,631 input).
+  The J09 export read and accepted 1,404,602 records with 0 rejects.
+- You see the step log: "Step succeeded with exitCode 0 and took 490 seconds".
+  The publication SHA is
+  `ba24d73ab263f1f60e5ae40fc8f06ad34fd366c0727ca3eac7b9ddd2d0758d24`
+  (the `_PUBLICATION_SUCCESS` file), and the index SHA `be4509d2...3259446` is inside it.
+  (the `_PUBLICATION_SUCCESS` file), and the index SHA `be4509d2...3259446` is inside it.
+- Note: the committed counter files exist for the four stages the step ran, J01, J07,
+  J08 and J09; the other jobs of the chain ran inside them.
+  The numbers come from the run report
+  `docs/agent-runs/inbox/20261130T123000Z-experiment-engineer-P15-RUN-H2.md`.
+  Observed: the cluster, step and counter files were read on 2026-11-30 and match.
+- Say: "This is the real EMR run, 101,999 works, 301,597 mentions, 90,105 teams, 609,304
+  coauthor pairs, and 30,632 rejected records, all kept with their counters and logs."
+
+Reproduce locally, any time:
 
 ```sh
 bash scripts/locked-check.sh 'hadoop/testOnly *BoundedDblpGraphPipelineSuite'
 ```
 
-Cloud evidence: open the committed EMR step counters of the Phase 15 integrated Hadoop
-run, once P17-T8 has filed them (see open gap G1 below).
-
-- You see: the J01 to J09 job chain on the DBLP sample, each job's output path and the
-  J09 manifest digest, and Hadoop counters such as `INPUT_RECORDS`, `ACCEPTED_RECORDS`
-  and `REJECTED_RECORDS`.
-  Observed inside the A7 `sbt check` run: `J09-graph-candidate-export ran ...` and a
-  J04 result with `(INPUT_RECORDS,4)` and `(ACCEPTED_RECORDS,4)`.
-  The EMR counters file shows input records, output records and task counts.
-  Inside that run `BoundedDblpGraphPipelineSuite` passed 13 tests (observed).
-  The focused command alone and the EMR file are not yet observed.
-- Say: "So this is the Hadoop chain, nine MapReduce jobs from the DBLP XML to the graph
-  candidates.
-  And here are the actual EMR counters from the cloud run."
+Observed inside the A7 run: the suite passed 13 tests; the focused command alone is not
+yet observed.
 
 ### A10. Spark job execution evidence and graph outputs (item 10)
+
+Real EMR evidence for the integrated Spark run is not filed yet.
+Every value below is TODO after `p15-spark-100k-1`, read from
+`experiments/p15-spark-100k-1/raw/` (same layout as the Hadoop run above).
+Nothing here is observed.
+
+| Value | Source file under `raw/` | Value now |
+|---|---|---|
+| Cluster ID, release, node types | `cluster-summary.json` | TODO after p15-spark-100k-1 |
+| Spark step name and state | `steps.json` | TODO after p15-spark-100k-1 |
+| Step log, run time | `emr-logs/steps/<step id>/controller.gz` | TODO after p15-spark-100k-1 |
+| Vertex and edge counts | `s3-curated/` counters, receipt | TODO after p15-spark-100k-1 |
+| Degree, component, k-core | `s3-curated/` metric outputs | TODO after p15-spark-100k-1 |
+| Publication SHA | `s3-curated/_PUBLICATION_SUCCESS` | TODO after p15-spark-100k-1 |
+
+Fill the commands the way A9 does, once the files exist.
+
+Reproduce locally, any time:
 
 ```sh
 bash scripts/locked-check.sh 'sparkAnalytics/test'
 ```
 
-Cloud evidence: the committed Spark step logs and the publication listing of the
-Phase 15 integrated Spark run, once P17-T8 has filed them (gap G1).
+Observed inside the A7 run: `SparkExportSuite` passed 28 tests; the focused command is
+not yet observed.
 
-- You see: the Spark suites passing, then the cloud run's vertex, edge and metric
-  outputs.
-  Inside the A7 run `SparkExportSuite` passed 28 tests (observed); the focused command
-  and the cloud files are not yet observed.
 - Say: "Spark builds the coauthorship graph and the metrics, like degree, components,
   k-core.
   These are the outputs that get loaded into Neptune."
@@ -655,7 +690,7 @@ Commands are short forms; the full command is in the step named in the Part colu
 | 6 | Report and repair | A6 | no | `phase-11/repair-p11-f1.md` | found, fixed, closed |
 | 7 | Clean `sbt check` | A7 | no | `locked-check.sh check` | `[success]` |
 | 8 | Manifest, samples | A8 | no | `datasets/dataset-manifest.yaml` | pinned sources |
-| 9 | Hadoop counters | A9 | no | `hadoop/testOnly ...`; G1 | J01 to J09, counters |
+| 9 | Hadoop counters | A9 | no | `p15-hadoop-100k-2/raw` files | J01 to J09, counters |
 | 10 | Spark outputs | A10 | no | `sparkAnalytics/test`; G1 | graph outputs |
 | 11 | Neptune query | B11 | yes | `/v1/graph`, `loader.json` | `LOAD_COMPLETED` |
 | 12 | DynamoDB record | B12 | yes | `dynamodb get-item` `audit-v1` | query audit record |
@@ -672,9 +707,10 @@ Commands are short forms; the full command is in the step named in the Part colu
 
 ## Open gaps (for the orchestrator)
 
-- G1: the EMR counters and Spark logs of the Phase 15 integrated run (items 9 and 10)
-  and experiment F raw data (item 21 option) are not committed yet; P17-T8 files them.
-  Until then items 9 and 10 have only the local replay.
+- G1: item 9 now shows the committed `p15-hadoop-100k-2` evidence.
+  The Spark logs of `p15-spark-100k-1` (item 10) and experiment F raw data (item 21
+  option) are not committed yet; P17-T8 files them.
+  Until then item 10 has only the local replay.
 - G2: the Phase 15 teardown receipt and after-inventory path (item 22) is not known
   until deploy-engineer runs the signed retirement.
 - G3: closed.
