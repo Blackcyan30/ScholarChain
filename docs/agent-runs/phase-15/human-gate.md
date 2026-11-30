@@ -7,11 +7,19 @@ window. Step A disables starts with the revision still 6cc9fcf (no fence); stagi
 p14-stage-11 writes the X release objects; B moves the revision to X under the fence with
 a new admission; C enables starts.
 
+A landed: "Apply complete! Resources: 0 added, 3 changed, 0 destroyed.", PipelineDisabled
+live on :8, staging p14-stage-11 VERIFIED 844ff3e0.
+
+## B at X: revision 76b58b1 under the EMR data fence, admission p15-spark-100k-2, starts off
+
+B moves the EMR grants to the X release objects and admits the one new Spark run
+p15-spark-100k-2 before launch_by 2026-11-30T20:00:00Z. Starts stay off; C enables them.
+
 APPROVED-COMMIT: 76b58b1b28c023c5977c839fc46875507b5d1e41
 APPROVED-ENVIRONMENT: course
-APPROVED-PLAN-SHA256: 20b99a86b1ccf07222eebd07bcf6ed2531c391c6e3f5150b4820a7efbf41340c
-COST-ESTIMATE-USD: 0.00
-BUDGET-REMAINING-USD: 22.66
+APPROVED-PLAN-SHA256: 4bde2b112939971ef8eb1f0d4bd44ba0309467f2a0acc16b2a0bd848a48a7d3c
+COST-ESTIMATE-USD: 0.45
+BUDGET-REMAINING-USD: 22.65
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
 APPROVED-STAGING-COMMIT: 76b58b1b28c023c5977c839fc46875507b5d1e41
 APPROVED-STAGING-ENVIRONMENT: course
