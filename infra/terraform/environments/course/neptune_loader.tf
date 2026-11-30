@@ -34,14 +34,18 @@ locals {
   # runtime image variables does not rewrite the approved definition.
   neptune_loader_image    = local.neptune_loader_configured ? "${aws_ecr_repository.runtime.repository_url}@${var.runtime_neptune_loader.image_digest}" : null
   neptune_loader_retiring = var.course_retire_nat || var.course_retire_neptune || var.course_unlock_neptune_deletion
-  neptune_loader_private_window = (
+  # The private course network a loader with a live lease may exist in, armed or not.
+  neptune_loader_private_network = (
     var.environment == "course" && var.ephemeral && var.enable_neptune && var.enable_private_egress &&
     var.course_window_retirement_enabled && var.course_window_neptune_deletion_waiver &&
     !var.course_cleanup_enabled &&
+    var.runtime_neptune_connection != null && local.neptune_loader_view != null
+  )
+  neptune_loader_private_window = (
+    local.neptune_loader_private_network &&
     var.runtime_image_digest != null && var.runtime_image_git_sha != null &&
     try(var.runtime_image_digest == var.runtime_neptune_loader.image_digest, false) &&
-    var.runtime_neptune_connection != null && var.course_window_admission != null &&
-    local.neptune_loader_view != null
+    var.course_window_admission != null
   )
   # The loader is pinned to its own window. Its window checks arm only while the current
   # admission names that run; a later admission leaves a stale loader as it is.
@@ -69,8 +73,13 @@ locals {
     timecmp(local.neptune_loader_window_deadline, timeadd(plantimestamp(), "8h")) <= 0,
     false,
   )
+  neptune_loader_lease_live = try(timecmp(local.neptune_loader_window_deadline, plantimestamp()) > 0, true)
   # Outside its window a loader's lease must already have ended, or end no later than the
-  # current window, so no admission extends it and no loader is born with a live lease.
+  # current window, so no admission extends it; while that lease is live the loader must
+  # still sit in a private course window (P14-T22), so none is born live outside one.
+  # Fix 3 (F2 b) note: a cleanup plan has no admission (foundation_variables.tf:85,101), so
+  # it takes the first branch and refuses a kept loader until the loader's launch_by (the
+  # S4 admission deadline, at most 8 h after the S4 plan) has passed. Plan cleanup after it.
   neptune_loader_lease_settled = try(
     var.course_window_admission == null ?
     timecmp(local.neptune_loader_window_deadline, plantimestamp()) <= 0 :
@@ -236,11 +245,13 @@ resource "aws_ecs_task_definition" "neptune_loader" {
   family                   = local.neptune_loader_name
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
-  cpu                      = "256"
-  memory                   = "512"
-  execution_role_arn       = aws_iam_role.neptune_loader_execution[0].arn
-  task_role_arn            = aws_iam_role.neptune_loader[0].arn
-  container_definitions    = jsonencode([local.neptune_loader_container])
+  # 1 vCPU and 6 GB: the 75 % heap (4.5 GiB) covers the typed graph of the signed
+  # 102,000-work bound (P15-T5 limits, section 3); billed only while the one-shot task runs.
+  cpu                   = "1024"
+  memory                = "6144"
+  execution_role_arn    = aws_iam_role.neptune_loader_execution[0].arn
+  task_role_arn         = aws_iam_role.neptune_loader[0].arn
+  container_definitions = jsonencode([local.neptune_loader_container])
 
   runtime_platform {
     operating_system_family = "LINUX"
@@ -273,6 +284,10 @@ resource "aws_ecs_task_definition" "neptune_loader" {
     precondition {
       condition     = local.neptune_loader_window_armed || local.neptune_loader_lease_settled
       error_message = "A Neptune loader outside its own window must hold a lease that has ended or ends by the current window deadline."
+    }
+    precondition {
+      condition     = local.neptune_loader_window_armed || !local.neptune_loader_lease_live || local.neptune_loader_private_network
+      error_message = "A Neptune loader with a live lease outside its own window requires a private course window."
     }
   }
 }

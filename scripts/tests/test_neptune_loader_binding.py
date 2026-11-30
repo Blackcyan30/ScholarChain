@@ -226,6 +226,9 @@ class NeptuneLoaderBindingTest(unittest.TestCase):
         result = self.terraform(["plan", "-refresh=false", "-input=false"], settings)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r'cpu_architecture\s*=\s*"ARM64"')
+        # P14-T22: 1 vCPU and 6 GB, so the 75 % heap (4.5 GiB) covers the 102,000-work bound.
+        self.assertRegex(result.stdout, r'\bcpu\s*=\s*"1024"')
+        self.assertRegex(result.stdout, r'\bmemory\s*=\s*"6144"')
         self.assertRegex(result.stdout, r'requires_compatibilities\s*=\s*\[\s*\+ "FARGATE"')
         launch = self.render("local.loader_launch", settings)
         self.assertEqual(launch["taskDefinitionArn"], TASK_DEFINITION)
@@ -290,6 +293,14 @@ class NeptuneLoaderBindingTest(unittest.TestCase):
             ({"course_window_admission": {"run_id": "other-run", "launch_by": self.ts(1)}},
              "outside its own window must hold a lease that has ended"),
             ({"course_window_admission": None}, "outside its own window must hold a lease that has ended"),
+            # P14-T22, the review case: a loader for another run, born with a live lease that
+            # ends inside the current window, outside a private course window.
+            ({"course_window_admission": {"run_id": "other-run", "launch_by": self.ts(2)},
+              "runtime_neptune_loader": self.loader(launch_by=self.ts(1)), "enable_private_egress": False},
+             "live lease outside its own window requires a private course window"),
+            ({"course_window_admission": {"run_id": "other-run", "launch_by": self.ts(3)},
+              "course_window_neptune_deletion_waiver": False},
+             "live lease outside its own window requires a private course window"),
             ({"runtime_neptune_connection": {"endpoint": dashboard.ENDPOINT,
                                                "cluster_resource_id": "cluster-THEWRONGCLUSTER"}},
              "must match the provisioned Neptune writer"),

@@ -113,6 +113,12 @@ run "s6_release_lands_the_loader" {
     error_message = "The S6 loader must land its seven resources and five network rules."
   }
 
+  # P14-T22: 1 vCPU and 6 GB, so the 75 % heap (4.5 GiB) covers the 102,000-work bound.
+  assert {
+    condition     = aws_ecs_task_definition.neptune_loader[0].cpu == "1024" && aws_ecs_task_definition.neptune_loader[0].memory == "6144"
+    error_message = "The loader task is sized for the integrated publication bound."
+  }
+
   assert {
     condition = length([
       for statement in jsondecode(aws_s3_bucket_policy.lake_tls["graph"].policy).Statement : statement
