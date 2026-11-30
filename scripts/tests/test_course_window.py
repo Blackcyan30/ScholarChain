@@ -501,8 +501,10 @@ args = sys.argv[1:]
 plan = json.loads(Path(args[args.index("--plan") + 1]).read_text())
 out = Path(args[args.index("--out") + 1])
 assert os.environ["SCHOLARCHAIN_SMOKE_BEARER_TOKEN"] == "fixture-token"
-assert os.environ["CURL_CA_BUNDLE"]
+assert os.path.isabs(os.environ["CURL_CA_BUNDLE"]) and os.path.isfile(os.environ["CURL_CA_BUNDLE"])
 assert "AWS_PROFILE" not in os.environ
+if "--plan-only" in args:
+    sys.exit(0 if plan["maxRequests"] <= 300 else 2)
 (out / "pid").write_text(str(os.getpid()))
 count = plan["maxRequests"] + EXTRA
 with (out / "requests.jsonl").open("x") as rows:
@@ -591,6 +593,44 @@ if "--check" not in args:
                 self.assertNotEqual(0, code)
                 self.assertFalse(self.output("d-query-load").exists())
 
+    def test_a_relative_ca_bundle_path_reaches_the_generator_as_an_absolute_path(self):
+        self.write_receipt()
+        previous = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, previous)
+        with patch.dict(os.environ, {"CURL_CA_BUNDLE": "ca-bundle.txt"}):
+            code, error, _ = self.run_window(self.load_manifest(), FakeAws(self, b"", workers=[2]), cost="0.40",
+                                             blobs=self.blobs())
+        self.assertEqual(0, code, error)
+        self.assertEqual("COMPLETE", json.loads((self.output("d-query-load") / "result.json").read_bytes())["status"])
+
+    def test_the_signed_generator_checks_the_plan_before_the_evidence_folder(self):
+        """A plan the real committed generator refuses (E caseCount 29 of 30) uses no run ID."""
+        from scripts.lib import course_window as window
+
+        committed = {name: subprocess.run(["git", "cat-file", "blob", f"HEAD:{name}"], cwd=ROOT, capture_output=True,
+                                          timeout=30, check=True).stdout
+                     for name in ("load-tests/phase15-query-load/loadgen.py", "load-tests/phase15-query-load/derive.py",
+                                  "load-tests/phase15-query-load/d-query-cohort.json", BENCHMARK_PATH)}
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        self.write_receipt(stop_at=(now + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+        class Wall(FakeClock):
+            def now(self):
+                return datetime.now(timezone.utc)
+
+        def rehearsal(script, plan, raw):
+            return [sys.executable, "-I", "-B", str(script), "--plan", str(plan), "--out", str(raw), "--rehearsal"]
+
+        document = self.load_manifest("retrieval-modes", blobs=committed)
+        document["workload"]["caseCount"] = 29
+        code, error, _ = self.run_window(
+            document, FakeAws(self, b"", workers=[2]), cost="0.40", blobs=committed, clock=Wall(),
+            patches=[(window, "generator_argv", rehearsal), (window, "api_origin", lambda deployed: "http://127.0.0.1:9")])
+        self.assertNotEqual(0, code)
+        self.assertIn("generator refused the plan", error)
+        self.assertFalse(self.output("e-modes").exists())
+
     def test_d_and_e_are_bounded_by_the_generator_caps_and_the_recording_window(self):
         from scripts.lib import course_experiment as adapter
 
@@ -662,7 +702,9 @@ if "--check" not in args:
                                      blobs=self.blobs(hanging), patches=[(window, "KILL_GRACE_SECONDS", 1)])
         self.assertNotEqual(0, code)
         output = self.output("d-query-load")
-        self.assertEqual("FAILED", json.loads((output / "result.json").read_bytes())["status"])
+        result = json.loads((output / "result.json").read_bytes())
+        self.assertEqual(("FAILED", 3), (result["status"], result["generator"]["rows"]))
+        self.assertIn("ThrottlingException", result["error"])
         with self.assertRaises(ProcessLookupError):
             os.kill(int((output / "generator/pid").read_text()), 0)
 
@@ -718,9 +760,20 @@ if "--check" not in args:
         manifest = window.validate(document)
         scratch = self.root / "scratch"
         scratch.mkdir()
-        with patch.object(window, "committed_blob", lambda commit, name, maximum: committed[name]):
+        class Wall(FakeClock):
+            def now(self):
+                return datetime.now(timezone.utc)
+
+        def rehearsal(script, plan, raw):
+            return [sys.executable, "-I", "-B", str(script), "--plan", str(plan), "--out", str(raw), "--rehearsal"]
+
+        with patch.object(window, "committed_blob", lambda commit, name, maximum: committed[name]), \
+                patch.object(window, "generator_argv", rehearsal), \
+                patch.object(window, "api_origin", lambda deployed: "http://127.0.0.1:9"):
+            # prepare_generator itself runs the real generator's --plan-only on this plan.
             prepared = window.prepare_generator(manifest, FakeAws(self, b"", workers=[2]), scratch,
-                                                {"origin": "https://scholarchain-course.us-east-2.elb.amazonaws.com"})
+                                                {"origin": "https://scholarchain-course.us-east-2.elb.amazonaws.com"},
+                                                Wall())
         plan = dict(prepared["plan"], origin="http://127.0.0.1:9",
                     deadlineUtc=(datetime.now(timezone.utc) + timedelta(minutes=28)).strftime("%Y-%m-%dT%H:%M:%SZ"))
         (scratch / "plan.json").write_text(json.dumps(plan))

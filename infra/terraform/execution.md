@@ -256,7 +256,10 @@ The generator contract for D and E matches `load-tests/phase15-query-load/loadge
 - Its environment holds only `PATH`, `LANG`, `SCHOLARCHAIN_SMOKE_BEARER_TOKEN`,
   `CURL_CA_BUNDLE` and `SCHOLARCHAIN_RUN_ID`: no AWS credentials.
   The CA bundle reaches it only as the `CURL_CA_BUNDLE` path.
-  The runner checks that the path is readable, but never opens it or records it.
+  The runner checks that the path is readable, makes it absolute (the generator runs in a
+  scratch folder), and never opens or records it.
+- Before the evidence folder exists, the runner runs the signed generator with
+  `--plan-only` on the exact plan, so a plan it would refuse leaves the run ID unused.
 - D and E refuse unless query and graph each run at least one task.
 - It writes one `requests.jsonl` row per POST sent, and `summary.json`.
   The runner counts the rows on every exit; more than `maxRequests` fails the run.

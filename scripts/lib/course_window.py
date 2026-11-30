@@ -544,7 +544,7 @@ def prepare_queue_mode(manifest, target, scratch):
     return {"target": target, "where": where, "bound": bound, "before": before, "lines": lines}
 
 
-def prepare_ingestion(manifest, target, scratch, deployed):
+def prepare_ingestion(manifest, target, scratch, deployed, clock):
     spec = manifest["ingestion"]
     prepared = prepare_queue_mode(manifest, target, scratch)
     lines = prepared["lines"]
@@ -558,7 +558,7 @@ def prepare_ingestion(manifest, target, scratch, deployed):
     return prepared
 
 
-def prepare_recovery(manifest, target, scratch, deployed):
+def prepare_recovery(manifest, target, scratch, deployed, clock):
     spec, recovery = manifest["ingestion"], manifest["recovery"]
     prepared = prepare_queue_mode(manifest, target, scratch)
     chosen = [line for line, _ in prepared["lines"] if hashlib.sha256(line.encode()).hexdigest() == recovery["lineSha256"]]
@@ -581,7 +581,8 @@ def ca_bundle_path():
     value = os.environ.get("CURL_CA_BUNDLE", "")
     ops.require(value != "" and Path(value).is_file() and os.access(value, os.R_OK),
                 "set CURL_CA_BUNDLE to the readable CA bundle path the operator gives; no request was sent")
-    return value
+    # The generator runs from the scratch folder, so a relative path must be made absolute here.
+    return str(Path(value).resolve())
 
 
 def api_origin(deployed):
@@ -605,7 +606,7 @@ def serving_services(target, cluster):
                 "the query and graph services must each run at least one task before D or E")
 
 
-def prepare_generator(manifest, target, scratch, deployed):
+def prepare_generator(manifest, target, scratch, deployed, clock):
     commit, generator, workload = manifest["commit"], manifest["generator"], dict(manifest["workload"])
     code = signed_text(commit, generator["path"], generator["sha256"], "generator")
     derivation = signed_text(commit, generator["derivationPath"], generator["derivationSha256"], "derivation")
@@ -631,7 +632,30 @@ def prepare_generator(manifest, target, scratch, deployed):
     serving_services(target, names(manifest)["cluster"])
     environment = {"PATH": os.defpath, "LANG": "C.UTF-8", "SCHOLARCHAIN_SMOKE_BEARER_TOKEN": token,
                    "CURL_CA_BUNDLE": cacert, "SCHOLARCHAIN_RUN_ID": manifest["runId"]}
+    check_plan(manifest, scratch, plan, environment, clock)
     return {"target": target, "plan": plan, "environment": environment, "scratch": scratch}
+
+
+def generator_plan(manifest, plan, clock):
+    seconds = manifest["limits"]["workflowSeconds"]
+    return dict(plan, deadlineUtc=stamp(clock.now() + timedelta(seconds=seconds - SEAL_MARGIN_SECONDS)))
+
+
+def check_plan(manifest, scratch, plan, environment, clock):
+    """The signed generator validates the exact plan (--plan-only, nothing sent) before any evidence
+    folder exists, so a plan it would refuse never uses up the run ID."""
+    path = scratch / "plan-check.json"
+    path.write_bytes(release.encode_json(generator_plan(manifest, plan, clock)))
+    out = scratch / "plan-check"
+    out.mkdir()
+    try:
+        result = subprocess.run([*generator_argv(scratch / "generator.py", path, out), "--plan-only"], cwd=scratch,
+                                env=environment, capture_output=True, text=True, timeout=60,
+                                stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:
+        raise ops.OperationError("the signed generator did not check the plan within 60 s") from None
+    reason = (result.stderr.strip().splitlines() or ["no reason given"])[-1][:300]
+    ops.require(result.returncode == 0, f"the signed generator refused the plan: {reason}")
 
 
 def stop_group(process):
@@ -659,20 +683,25 @@ def count_rows(path):
 
 
 def run_generator(manifest, output, clock, prepared, deadline):
-    target, plan, scratch = prepared["target"], dict(prepared["plan"]), prepared["scratch"]
-    seconds = manifest["limits"]["workflowSeconds"]
-    plan["deadlineUtc"] = stamp(clock.now() + timedelta(seconds=seconds - SEAL_MARGIN_SECONDS))
+    target, scratch = prepared["target"], prepared["scratch"]
+    plan = generator_plan(manifest, prepared["plan"], clock)
     stage.evidence_path(output / "plan.json", release.encode_json(plan))
     raw = output / "generator"
     raw.mkdir(mode=0o700)
     service = Series(output / "service.jsonl")
     cluster = names(manifest)["cluster"]
-    status, overdue = None, False
+    status, overdue, failure = None, False, None
     process = subprocess.Popen(generator_argv(scratch / "generator.py", output / "plan.json", raw), cwd=scratch,
                                env=prepared["environment"], start_new_session=True, stdin=subprocess.DEVNULL)
     try:
         while status is None:
-            response = target.aws("ecs", "describe-services", "--cluster", cluster, "--services", "query", "graph")
+            try:
+                response = target.aws("ecs", "describe-services", "--cluster", cluster, "--services", "query",
+                                      "graph")
+            except (ops.OperationError, release.ReleaseError) as error:
+                # The group is stopped below and the rows are still counted before the run fails.
+                failure = str(error)
+                break
             service.write({"at": stamp(clock.now()), "services": [
                 {key: item.get(key) for key in ("serviceName", "desiredCount", "runningCount", "pendingCount")}
                 for item in response.get("services") or ()]})
@@ -697,6 +726,9 @@ def run_generator(manifest, output, clock, prepared, deadline):
                              "maxRequests": bound}}
     if lines > bound or (whole(sent, 0, 10**6) and sent > bound):
         return "OVER_REQUEST_BOUND", details
+    if failure is not None:
+        details["error"] = failure
+        return "FAILED", details
     if summary_path.is_file():
         details["derivation"] = derive(scratch / "derive.py", raw, output / "derived")
     if overdue:
@@ -843,7 +875,7 @@ def execute(args, data, manifest):
                                                    environment=manifest["environment"]))
             target.env.update(AWS_IGNORE_CONFIGURED_ENDPOINT_URLS="true", AWS_CLI_AUTO_PROMPT="off")
             # Every read-only check runs here; a refusal leaves no evidence folder and the run ID unused.
-            prepared = LIVE[mode][0](manifest, target, scratch, deployed)
+            prepared = LIVE[mode][0](manifest, target, scratch, deployed, clock)
         output = release.path_below_target(
             release.ROOT / "scripts/target/experiments" / manifest["commit"] / manifest["runId"], durable=True,
         )
