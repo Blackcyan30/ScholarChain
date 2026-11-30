@@ -1,16 +1,16 @@
 # Phase 14 human gate
 
-## S2 step B of three: EMR data grants under the fence and staging at bcafbc8
+## S2 step C of three: pipeline starts on at bcafbc8, with the Phase 15 corpus fetch job
 
-Step A landed at e300ef7: the launch deny, the IMDS security configuration and the disabled
-definition. Step B moves the EMR data grants to the P14-T16 fix commit with starts still
-disabled; step C enables starts.
+Steps A and B landed (the launch deny, the IMDS security configuration, the fenced EMR data
+grants and staging at bcafbc8). Step C enables and publishes the pipeline and creates the
+corpus fetch job. The S3 run lines below wait for their two receipt lines.
 
 APPROVED-COMMIT: bcafbc85a4f7fab10bf097dd268b4425a64b0c6f
 APPROVED-ENVIRONMENT: course
-APPROVED-PLAN-SHA256: 39ebe2f26ecf1202d3a98222607450a2293089366a9271eb98ce032de098be87
-COST-ESTIMATE-USD: 0.05
-BUDGET-REMAINING-USD: 24.77
+APPROVED-PLAN-SHA256: 45d9de24fadd4cfc14053e7e8c594a432be894e2d8c466ff169767ce3f82f3dd
+COST-ESTIMATE-USD: 0.70
+BUDGET-REMAINING-USD: 24.71
 APPROVED-STAGING-OPERATION: hadoop-j09-stage
 APPROVED-STAGING-COMMIT: bcafbc85a4f7fab10bf097dd268b4425a64b0c6f
 APPROVED-STAGING-ENVIRONMENT: course
@@ -25,3 +25,8 @@ STAGING-BUDGET-REMAINING-USD: 24.72
 APPROVED-ARCHIVE-PREFLIGHT-KEY: windows/preflight/43410296af148b364a8bb6b25bc6bef1de355f4f/s1-archive-key-probe.txt
 ARCHIVE-PREFLIGHT-COST-ESTIMATE-USD: 0.00
 ARCHIVE-KEY-RETIREMENT-DATE: 2026-12-28
+APPROVED-RUN-ID: p14-hadoop-1
+APPROVED-AWS-ACCOUNT: 762197749394
+APPROVED-AWS-PROFILE: scholarchain-project
+APPROVED-STATE-MACHINE-ARN: arn:aws:states:us-east-2:762197749394:stateMachine:scholarchain-course-bounded-pipeline
+APPROVED-RUN-LIMIT-USD: 0.70
