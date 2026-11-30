@@ -632,3 +632,30 @@ phase 14 is done. I want full marks so tell me what each cut costs.
 - A read showed REL already at 0f32377 with a clean status, so no human command was
   needed.
 - P14-B1 (expired login) is resolved.
+
+### 8. Replies typed in chat, 2026-11-29 evening (CST), verbatim
+
+Typed by the human in chat, 2026-11-29 evening (CST).
+
+```text
+S1 signed
+```
+
+```text
+Phase 15: Plan A
+```
+
+What it changes (orchestrator's reading):
+
+- The S1 gate is signed and committed on main as ac8469d.
+- APPROVED-PLAN-SHA256 acdf777d47fb39bfa3d0cd1f2e638e66fac0ba63ce449ef40c382a8620fc36d2.
+- ARCHIVE-KEY-RETIREMENT-DATE is 2026-12-28.
+- The plan includes the idle state machine aws_sfn_state_machine.bounded.
+- The orchestrator's brief disclosed that state machine before the human signed.
+- Phase 15 runs Plan A of the cut list.
+- Path: `docs/agent-runs/inbox/20261130T022224Z-experiment-engineer-P15-T0-CUTS-list.md`.
+- Plan A runs 250k burst overlapped with ingestion.
+- Plan A has an expected estimate of $7.00 and a worst case of $13.00.
+- Plan A takes about 8.2 h in 11 sittings.
+- The fallback is Plan C if the integrated Spark stage is not done by Mon 15:00 CST.
+- The fallback is Plan B if the work is still not done by Mon 17:00 CST.
