@@ -393,6 +393,7 @@ blocked_patterns=(
   "dynamodb delete-table" "dynamodb delete-backup" "delete-db-cluster"
   "delete-db-instance" "delete-graph" "initiateDatabaseReset" "performDatabaseReset"
   "DETACH DELETE" "g.V().drop()" "g.E().drop()" "no-deletion-protection" "reset-graph"
+  "neptune delete-" "neptune-graph delete-" "neptunedata delete-"
   # ECR, KMS, Secrets Manager, credentials
   "ecr delete-repository" "ecr batch-delete-image" "kms schedule-key-deletion"
   "kms disable-key" "kms delete-alias" "delete-imported-key-material"
@@ -443,6 +444,27 @@ g="git($s-[^[:space:]]+($s[^-[:space:]][^[:space:]]*)?)*$s"   # git plus global 
 [[ "$norm" =~ s3$s+sync$s.*--delete ]] && block "S3 sync with --delete"
 [[ "$canon" =~ s3$s+rm$s.*--recursive|--recursive.*s3$s+rm$s ]] && block "recursive S3 deletion"
 [[ "$canon" =~ s3$s+sync$s.*--delete ]] && block "S3 sync with --delete"
+
+# Every AWS delete or terminate operation (P17-T5, V1 check R03): an agent tool call
+# never deletes or terminates an AWS resource, whatever the service; cleanup is
+# scripts/cleanup.sh (human only) and teardown is Terraform through scripts/deploy.sh.
+# canon has aws global options removed, so service and operation are adjacent there;
+# the normalized copy covers commands the structural pass could not parse.
+# Neptune gets its own line: every delete or reset in neptune, neptune-graph and
+# neptunedata, wherever the operation sits in the command segment.
+aws_op="([a-z0-9]+-)*(delete|terminate)(-[a-z0-9-]+)?($s|$)"
+aws_glob="($s+--[^[:space:]]+($s+[^-[:space:]][^[:space:]]*)?)*"
+neptune_op="([a-z0-9]+-)*(delete|reset)(-[a-z0-9-]+)?($s|$)"
+shopt -s nocasematch
+[[ "$canon" =~ (^|$'\n')aws$s+[a-z0-9-]+$s+$aws_op ]] \
+  && block "an AWS delete or terminate operation"
+[[ "$norm" =~ (^|[^[:alnum:]_-])aws$aws_glob$s+[a-z0-9-]+$s+$aws_op ]] \
+  && block "an AWS delete or terminate operation"
+[[ "$canon" =~ (^|[^[:alnum:]_-])neptune(-graph|data)?$s($w*$s)?$neptune_op ]] \
+  && block "a Neptune delete or reset"
+[[ "$norm" =~ (^|[^[:alnum:]_-])neptune(-graph|data)?$s($w*$s)?$neptune_op ]] \
+  && block "a Neptune delete or reset"
+shopt -u nocasematch
 
 # Privilege escalation (sudo, su, doas, pkexec), matched only where a command runs: at
 # the start, after ; & | ( $( or a backtick or newline, inside a shell's -c string, or

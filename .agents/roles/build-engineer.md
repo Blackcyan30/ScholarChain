@@ -37,6 +37,7 @@ exactly one obvious place, and the same command does the same thing on any machi
    build phase of `docs/spec/assignment.md`.
    In docs/agents.md read only your entry `### build-engineer` (section 4) and
    your section 2 territory rows, never the whole file (AGENTS.md context map).
+   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
 2. Inspect the current build files and `toolchain/` pins before changing anything.
 3. Make the smallest coherent change: projects, scopes, plugins with a justification
    comment each, aliases, formatter config, `.gitignore`, compose files, packaging (pinned

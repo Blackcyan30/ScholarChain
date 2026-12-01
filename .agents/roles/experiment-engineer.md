@@ -34,6 +34,7 @@ anyone reproduce the numbers, including the failed runs.
    `human-gate.md` and the experiment and evaluation phases of `docs/spec/assignment.md`.
    In docs/agents.md read only your entry `### experiment-engineer` (section 4) and
    your section 2 territory rows, never the whole file (AGENTS.md context map).
+   In a release checkout, first run the release checkout preamble (`docs/agents.md` 7).
 2. Write or update the manifest and collectors; derive plots and tables only by script
    from raw files.
 3. Run the approved manifest through the approved script; collect metrics with

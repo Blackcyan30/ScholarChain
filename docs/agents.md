@@ -333,7 +333,9 @@ Phase execution (small tasks in task groups, token-use amendment of 2026-11-20):
    `STATUS.md` and `PROJECT_MEMORY.md` are not append-only: each update prunes stale and
    finished content, keeps `STATUS.md` near 5K characters, and moves history to the
    phase folder.
-6. The orchestrator runs the whole phase in one session and does not stop between task
+6. One fresh orchestrator session per phase: each phase starts in a fresh session (in
+   two-track mode, the two phases of a shared gate share one).
+   The orchestrator runs the whole phase in that session and does not stop between task
    groups; the milestone update at each group end is the cut-off checkpoint.
    It cannot run `/compact` itself: the human may run it at a group boundary, and the
    harness may auto-compact at any time.
@@ -568,7 +570,7 @@ Two-track amendment (human decision of 2026-11-22, in force on ratification):
   milestone; check that each digest's report file exists and is not empty and resume
   the same agent to write it when it is not; decide the routing of code-reviewer
   findings or escalate them to the human, and ask documentation-engineer to save the
-  review report; run a whole phase in one session; choose a role's model per
+  review report; run a whole phase in one fresh session; choose a role's model per
   task within the tier rule above, stating it in the work order; in two-track mode,
   commit on its own track branch, merge `main` into it after a gate, and park blocked
   items (two-track amendment above).
@@ -882,6 +884,8 @@ Every path ends at the human.
   verbatim with factory-engineer's objection, even if it sounds approved.
 - Data destruction: no agent deletes or repairs data; incident-responder and
   storage-engineer prepare an evidence dossier; the human runs any destructive step.
+  guard-dangerous blocks every AWS delete or terminate operation and every Neptune
+  delete or reset from an agent tool call, under both harnesses.
 - Security change: IAM, network, encryption, secrets or authentication changes go to
   the human with the plan or diff lines first.
 - Terraform apply: infra-engineer presents the plan summary (add, change, destroy,
@@ -962,6 +966,19 @@ A digest whose report file is missing or empty goes back to the same agent, resu
 write it; after 3 failed attempts (5 in two-track mode) the task is BLOCKED-ON; nobody
 re-types a report.
 Every work order names the notes files to read first.
+Release checkout preamble: every work order that runs a command in a release checkout
+(such as `~/dev/ScholarChain-release`) starts with these five steps, verbatim:
+- cd to the checkout
+- `source toolchain/env.sh` in the same shell
+- `python3 -B` for every python call, so no bytecode is written
+- launchers run only through their wrapper scripts (`scripts/*.sh`), with repo-relative
+  gate paths
+- a command that needs Terraform runs with the pinned Terraform from the toolchain
+  ledger as a literal PATH prefix, because `toolchain/env.sh` does not put it on PATH;
+  the current value is
+  `PATH="/Users/talha/dev/ScholarChain-t2/target/phase-12-tools:$PATH"`
+Why: on 2026-11-30 a stray `__pycache__` dirtied the release tree and a shell without
+the toolchain could not start terraform, so two launches failed before they ran.
 In two-track mode each track's documentation-engineer writes only its own
 `## Track 1` or `## Track 2` section of `STATUS.md` (about 2.5K characters, with its
 "Parked" and "shared change" lists) and its own subsection of `PROJECT_MEMORY.md`; the

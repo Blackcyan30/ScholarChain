@@ -14,9 +14,12 @@ The build is an sbt multi-project build; uPickle is the only JSON library.
 ## Context map (read only what you need)
 
 `docs/agents.md` (ownership, territories, routing, authority matrix, MCP, escalation,
-loops) is not loaded at session start under either harness.
-Read only the parts named below: find a heading with Grep and line numbers, then Read
-from that line with a limit.
+loops) is imported at session start under Claude Code, through `CLAUDE.md`, and is not
+loaded under Codex.
+Under Claude Code it is already in context: do not Read it again, and act on the parts
+named below.
+Under Codex, read only the parts named below: find a heading with Grep and line
+numbers, then Read from that line with a limit.
 The hooks read its territory block from disk, so skipping it in context weakens nothing.
 
 - Every role agent: its own `### <role>` entry in section 4 and its own rows of the
@@ -164,8 +167,10 @@ The full procedure is `docs/agents.md` section 3; the orchestrator reads it ther
   say, the notes files to read first and the report path rule (Reports, below).
 - Independent tasks of a group are spawned together and their reports handled in one
   turn; no task exists only to create an empty placeholder file.
-- The orchestrator runs a whole phase in one session; it does not end the session
-  between task groups.
+- One fresh orchestrator session per phase: each phase starts in a fresh session, and
+  the orchestrator runs the whole phase in it; it does not end the session between task
+  groups.
+  In two-track mode, the two phases of a shared gate run in one session.
   It cannot run `/compact` itself: the human may run it at a group boundary, and the
   harness may auto-compact at any time.
   After any compaction the orchestrator's first act is to re-read `STATUS.md` and the

@@ -228,5 +228,73 @@ class GuardInspectionTest(unittest.TestCase):
         ], 2)
 
 
+class GuardAwsDeleteTest(unittest.TestCase):
+    """P17-T5 (V1 check R03): every AWS delete or terminate and every Neptune delete or
+    reset is blocked from an agent tool call; reads and mentions pass."""
+
+    def run_hook(self, tool_input):
+        return subprocess.run(
+            [HOOK], input=json.dumps({"tool_input": tool_input}),
+            capture_output=True, text=True, check=False,
+        )
+
+    def check(self, cases, expected):
+        for command in cases:
+            with self.subTest(command=command):
+                result = self.run_hook({"command": command})
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_aws_delete_and_terminate_are_blocked(self):
+        self.check([
+            "aws s3api delete-object --bucket b --key k",
+            "aws --region us-east-2 --no-cli-pager s3api delete-object --bucket b",
+            "aws glue delete-database --name d",
+            "aws sqs delete-message --queue-url q --receipt-handle r",
+            "aws cloudwatch delete-alarms --alarm-names a",
+            "aws ec2 delete-key-pair --key-name k",
+            "aws autoscaling terminate-instance-in-auto-scaling-group --instance-id i",
+            "AWS_PAGER= aws --output json events delete-rule --name r",
+            "env aws scheduler delete-schedule --name s",
+            "bash -c 'aws lambda delete-function --function-name f'",
+            "aws sts get-caller-identity; aws iot delete-thing --thing-name t",
+            'aws "glue" "delete-table" --database-name d --name t',
+            'aws glue delete-table --database-name "d --name t',
+            "AWS GLUE DELETE-TABLE --database-name d --name t",
+        ], 2)
+
+    def test_neptune_delete_and_reset_are_blocked(self):
+        self.check([
+            "aws neptune delete-db-cluster --db-cluster-identifier c",
+            "aws neptune --no-cli-pager delete-db-instance --db-instance-identifier i",
+            "aws neptune delete-db-cluster-snapshot --db-cluster-snapshot-identifier s",
+            "aws neptune-graph delete-graph --graph-identifier g",
+            "aws neptune-graph reset-graph --graph-identifier g",
+            "aws neptunedata delete-propertygraph-statistics --endpoint-url https://x",
+            "aws neptunedata --endpoint-url https://x reset-database",
+        ], 2)
+
+    def test_aws_mcp_delete_is_blocked(self):
+        for cli in ["aws glue delete-database --name d",
+                    "aws neptune-graph delete-graph --graph-identifier g"]:
+            with self.subTest(cli=cli):
+                result = self.run_hook({"cli_command": cli})
+                self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_reads_and_mentions_pass(self):
+        self.check([
+            "aws dynamodb describe-table --table-name t",
+            "aws --no-cli-pager s3api list-objects-v2 --bucket b --prefix delete-me/",
+            "aws s3 ls s3://b/terminate/",
+            "aws neptune describe-db-clusters --no-cli-pager",
+            "aws neptune-graph get-graph --graph-identifier g",
+            "aws emr describe-cluster --cluster-id j-1",
+            "aws ec2 describe-instances --filters Name=tag:delete,Values=no",
+            "rg -n 'aws glue delete-database' docs",
+            "git commit -m 'docs(agents): block aws neptune delete-db-cluster'",
+            "sbt 'storage/testOnly scholarchain.storage.neptune.NeptuneLoaderSuite'",
+            "ls modules/storage/src/main/scala/scholarchain/storage/neptune",
+        ], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
