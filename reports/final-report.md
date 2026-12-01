@@ -3,8 +3,10 @@
 Offline draft of November 24, 2026, updated on November 30, 2026.
 The draft began from Track 1 checkpoint `dd6c95e`.
 Results below identify the particular local or cloud run that produced them.
-Slots marked TODO(live) wait for the live ingestion, experiments D and E, and the
-measured cost; nothing in them is estimated here.
+Slots marked TODO(live) wait for results the live window did not produce (experiments
+D and E, measured cost); nothing in them is estimated here.
+The ingestion, the Z3 release and the Neptune load outcome are filled from filed
+reports of November 30.
 
 ## Problem and research questions
 
@@ -313,8 +315,8 @@ to an independent dataset still unmeasured.
 - Seven experiment drafts preserve workloads, limits and the required measurements.
   Experiment A has real EMR results (see the evaluation).
   Experiments B and F were cut by human decision.
-  S3 Vectors and Bedrock live results, query load and retrieval-mode data, and
-  observed scale-out and scale-in are TODO(live).
+  The ingestion and its scale-out and scale-in are recorded (see the evaluation).
+  Experiments D and E were not run, so query load and retrieval-mode data do not exist.
   Optional OpenSearch is unimplemented.
   [Operational limits][p11], [storage status][storage] and [evaluation][eval]
 - The deployed query service answers metric questions only, such as the number of
@@ -325,6 +327,11 @@ to an independent dataset still unmeasured.
   The planned repair is a per-kind label reader in the rag module; it is future work.
   Shortest-path and community results are shown from the S3 export instead.
   [Details below](#failures-and-fixes-on-2026-11-30)
+- The Neptune bulk load did not complete on November 30, so the live graph routes are
+  not backed by a loaded graph.
+  The Spark export for Neptune (1,698,403 records, content hash `sha256:892fc8cb...`)
+  is in S3, and the three root causes and the future fixes are under
+  "Failures and fixes on 2026-11-30".
 - The pipeline binding check in the deploy script rejects a runtime-only release made
   at a commit later than the pipeline revision.
   The human accepted the one affected release by ruling (below); the script gap is open.
@@ -377,6 +384,23 @@ No agent approved its own work in any of them.
   The basis was a flat Neptune storage metric from 12:30 to 13:20.
   Two agent reports warned that a flat metric is not proof, and that CPU use rose after
   the task stopped; the ruling was the human's.
+- **Cursor key and the load claim.**
+  At about 12:57 the human added the graph cursor key to the shared secret.
+  At about 14:16 he cleared the Unknown Neptune claim with a conditional delete of the
+  one ledger row in the artifact registry table, keyed on its revision (2) and on the
+  run, the export location and the Unknown state.
+  The first delete attempt had an unfilled key placeholder, failed its condition and
+  changed nothing.
+- **Neptune load stopped.**
+  At about 15:00 the human decided that the Neptune load stops for the day, with no
+  workaround of the terminal loader attempt and no new evidence file.
+  He asked that the limitation be documented with its three root causes.
+- **Titan Regions.**
+  At about 15:10 the human's own embedding test in us-east-1 and us-west-2 showed that
+  the account was still being verified for those Regions (see the ingestion).
+  At about 15:5x, while run 1 was still going, he forced a new deployment of the worker
+  service after his test showed both Regions verified, and later ran the top-up run on
+  three Regions.
 - **Query fix choice.**
   At about 13:45 the human chose the per-kind reader fix for the query labels, kept the
   metrics-only setting as the live fallback, and waived the one-agent-at-a-time rule for
@@ -477,9 +501,9 @@ The mismatch was expected, since the release changed only runtime resources.
 The human accepted it and ruled that no re-apply is needed, but the script stopped
 before its readiness wait and smoke, so the receipt says applied and not ready.
 The experiment and query smoke steps refuse without a ready receipt.
-A scripts-only fix carrying the earlier pipeline revision was drafted (not committed
-when the source reports closed) and a Z3 release is the path to a ready receipt.
-TODO(live): whether Z3 was applied and the ingestion launched.
+A scripts fix that carries the deployed pipeline revision went into commit `8aa7b9e`,
+and a Z3 release at that commit with new pipeline runs switched off reached the ready
+state (see "Z3 release and the live query" below).
 
 **Crash loops of query and graph.**
 Both services crash-looped after the release.
@@ -513,17 +537,92 @@ Its Neptune client allowed 3 seconds per attempt with one attempt, so a slow
 acknowledgement after the request was sent set the ledger claim to Unknown.
 The code has no path to reconcile an Unknown claim, and the loader role cannot list
 loader jobs.
-The human's ruling (above) cleared the claim, and the service fix gives the Neptune
-client 60 seconds per call outside the sample setting, with a test where the fake loader
-acknowledges after 3.5 seconds.
-TODO(live): the rerun outcome and the load status.
+The human's ruling (above) and his conditional delete cleared the claim, and the service
+fix in `8aa7b9e` gives the Neptune client 60 seconds per call outside the sample setting,
+with a test where the fake loader acknowledges after 3.5 seconds.
+The rerun outcome is in the next paragraph.
+
+**Neptune load not done: three root causes.**
+The load did not complete.
+The second loader attempt (task `4fb0d548`, about 14:15 CST) ended held-unknown again.
+It is terminal for the window: the launcher never reruns a terminal attempt, and the
+relaunch at about 14:5x did not start a task.
+The human recorded three root causes.
+First, the 3 second submit timeout of the Neptune client (fixed to 60 seconds in
+`8aa7b9e`, after the first attempt).
+Second, the handling of an Unknown claim: every failure after the claim is reserved maps
+to Unknown, the exception text is dropped, and the code has no path to settle an Unknown
+claim, so a rerun stops at the stale row and needs a human data repair.
+Third, the 200 millisecond readiness probe of the graph service, which timed out every
+15 seconds (query durations of 200 to 221 milliseconds against the 200 millisecond
+deadline in `ProductionGraph.scala`); it was a timeout and not a permission error, and
+the graph target stayed unhealthy.
+Two incident reports disagree about the second attempt: one found a stale row and no
+submit, the other found one loader request answered with a client error; the dropped
+exception text leaves the cause unproven.
+Future fixes, none made today: log the exception text of a failed submit, add a
+read-only loader status mode with the list permission to reconcile an Unknown claim
+against the real Neptune state, and give the graph readiness probe a deadline that fits
+a cold Neptune query.
+The Spark Neptune export itself is complete and sits in S3 under the run's
+`replay/neptune/` prefix with 1,698,403 records and content hash
+`sha256:892fc8cb...caa2f`, so the load can be rerun once the three causes are fixed.
+
+**Z3 release and the live query.**
+Z3 is commit `8aa7b9e`.
+Its image digest is `sha256:b49eba9e...8413` and its plan (5 to add, 12 to change,
+5 to destroy, all task definition re-registrations and window settings) had digest
+`5f340852...cf65`.
+The deploy receipt `target/deploy-engineer/p14/release-8aa7b9e.json` is not committed;
+the experiment-engineer's check read it as READY at commit `8aa7b9e`, with the runtime
+stop at 2026-12-01 00:00 UTC (18:00 CST).
+The query, evidence and worker services ran healthy at task definition revision 3.
+The query logged the metrics-only replay scope and its readiness target was healthy, so
+the label fix works at startup.
+The graph service stayed unhealthy on its readiness probe (above).
+No answered live query is recorded in the reports used here; the demonstration Part B
+holds the commands.
+
+**Ingestion: 10,500 vectors over two runs, and the account verification cause.**
+The ingestion reached its target of 10,500 vectors, 3,500 each in the researcher
+profile, collaboration path and community indexes, over two runs that both ended with
+the runner status DEADLINE.
+Run `p15-ingest-100k-1` (20:20 to 22:09 UTC) wrote 6,760 vectors at about 1.03 per
+second, because only us-east-2 carried embed calls (about 52 a minute, four workers at
+13 per minute).
+The cause is that the account was still being verified: the human's own embedding
+test of Titan V2 in us-east-1 and us-west-2 returned an access error saying the account
+is being verified, which normally takes under two hours.
+It was not the service control policy and not the project configuration, although the
+first incident diagnosis guessed the policy.
+The worker marks a Region unhealthy for the life of the process after its first
+denial, so a new deployment was needed once the Regions were verified.
+The top-up run `p15-ingest-100k-2` (22:31 to 23:01 UTC) started at 7,804 vectors, wrote
+2,696 and drained the queue at 23:00:44 UTC with no dead letters.
+Its runner said DEADLINE only because scale-in was not observed inside its 30 minute
+cap; the autoscaling history shows scale-in from four tasks to zero between 23:19 and
+23:28 UTC.
+The runner counted 6,760 at the end of run 1 and the top-up started at 7,804, so about
+1,044 vectors were written after run 1's last sample.
+Run 1's "scale-in" at 21:54 UTC was a service redeploy, not autoscaling.
+The cost of the two runs is not measured; the signed limits give a ceiling of 1.95 and
+0.54 USD.
+[Raw runs and table](../experiments/phase16-eval/derived/live/SLOTS.md)
+
+**Experiments D and E.**
+They were not run, by the human's decision for lack of time.
+The retrieval-mode data and the query load data that the spec asks for therefore do
+not exist; B and F were cut.
 
 **Offline smoke at `950e631`.**
 The packaged offline smoke failed because its harness was out of date against two
 product changes (an extra error metric line and in-call embedding retry).
-The harness fix sits uncommitted in the working tree.
-The earlier passing receipts from November 24 stay as the fallback evidence.
-TODO(live): the fresh passing run the human requested.
+The harness was fixed, and the offline packaged smoke then succeeded on November 30 at
+Z3 `8aa7b9e` (receipt `succeeded`, local stand-ins).
+Its question was "Who has the most distinct coauthors?", and it returned one claim with
+evidence `evidence:062a161a574f8576fedd8979974e6129`, the same evidence ID as the
+November 24 receipts.
+The receipt is `target/deploy-engineer/p14/offline-smoke-8aa7b9e.json` (not committed).
 
 **Hook false positives on note writes.**
 Several documentation and report writes were blocked by the dangerous-command hook
@@ -531,6 +630,82 @@ although they only described commands: a note that named the cleanup script, a d
 note that quoted a certificate file suffix, and a shell heredoc with a forbidden phrase.
 Each was reworded or written with the file tool, never retried by another route.
 The factory report confirms that the new hook patterns also match prose in heredocs.
+
+## Root causes since 12:00 CST on 2026-11-30
+
+Each entry gives the failure, its root cause and the one change that stops it
+recurring.
+"Done" names the commit or step that made the change; "proposed" means it is not made.
+
+1. **Deploy refused without the CA bundle path (about 12:00).**
+   Root cause: the deploy script requires the bundle variable, and the secret-file hook
+   denied the agent's command that named the certificate file.
+   Change, proposed: let the hook accept the approved variable name with a path, or have
+   the human run that one command; today the human ran the release.
+2. **Deploy command without the backend argument (about 12:16).**
+   Root cause: the command was not checked against the script's argument parser.
+   Change, done: every command handed to the human is checked against that parser first.
+3. **Z release stopped mid-apply (login expired).**
+   Root cause: the AWS login lasted less than the apply plus its waits (up to 15 minutes
+   of apply, 10 of ECS and 15 of readiness).
+   Change, proposed: a preflight in the deploy script that refuses to start when the
+   login has too little time left.
+4. **Plan refused: tainted load balancer and Cloud Map replacements.**
+   Root cause: the partial apply tainted the load balancer, and a deprecated health
+   check block forced replacement of three discovery services on every plan.
+   Change, done: commit `950e631` dropped the block, with a test.
+5. **Pipeline binding false fail after the Z2 apply (about 12:48).**
+   Root cause: the binding check demanded the pipeline revision equal the release commit
+   for a runtime-only release.
+   Change, done: `8aa7b9e` carries the deployed pipeline revision, and Z3 switches new
+   runs off.
+6. **Graph crash loop, "Invalid SCHOLARCHAIN_API_CONFIG".**
+   Root cause: the shared secret had no graph cursor key, and the setup template lacked
+   it.
+   Change, proposed: add the key to the setup template and make startup name the missing
+   field; the human added it to the secret at about 12:57.
+7. **Query crash loop, "could not be verified".**
+   Root cause: the metrics rows carry `researcher-graph-analytics-v1` while the config
+   named `temporal-coauthorship-v1`, and the code dropped the failure reason.
+   Change, done: `8aa7b9e` logs the reason, and the Z3 config uses the matching label
+   with metrics-only replay.
+8. **Paths and communities not live.**
+   Root cause: one label for three record kinds.
+   Change, proposed: the per-kind reader in the rag module (about two hours).
+9. **First loader attempt held-unknown (12:51).**
+   Root cause: a 3 second submit timeout sized for samples.
+   Change, done: 60 seconds per call in `8aa7b9e`.
+10. **Second loader attempt held-unknown (about 14:15) and no load.**
+    Root cause: an Unknown claim is terminal, every post-claim failure maps to it, and
+    the exception text is dropped.
+    Change, proposed: a read-only loader status mode with the list permission, and
+    logging of the exception text.
+11. **Graph readiness probe timing out.**
+    Root cause: a 200 millisecond deadline against query times of 200 to 221
+    milliseconds.
+    Change, proposed: a deadline that fits a cold Neptune query.
+12. **Offline smoke failed at `950e631`.**
+    Root cause: the harness was stale against two product changes.
+    Change, done: the harness was fixed, and the smoke succeeded at `8aa7b9e`.
+13. **Single-Region ingestion, run 1 ended DEADLINE at 6,760 vectors.**
+    Root cause: the account was still being verified for us-east-1 and us-west-2, and
+    the worker keeps a denied Region unhealthy for the life of the process.
+    Change, proposed: probe every Region before the window and re-probe an unhealthy
+    one on a timer.
+14. **Run 2 ended DEADLINE although the queue drained.**
+    Root cause: the runner's 30 minute cap ended before the alarm-driven scale-in.
+    Change, proposed: observe scale-in from the autoscaling history instead of a fixed
+    cap.
+15. **Window teardown and the retirement path unusable.**
+    Root cause: Z3 replaced the approved workflow definition that the teardown
+    checks, and the cleanup path needs an archive acceptance only that teardown makes.
+    Change, proposed: let the cleanup path accept a recorded human archive decision; the
+    infra-engineer lists what stays billable (about 0.24 USD an hour by estimate).
+16. **Hook denials and false positives.**
+    Root cause: patterns match command words inside prose, and the infra-engineer twice
+    tried a related command after a denial (rule 9 slips).
+    Change, proposed: the factory-engineer diff awaiting ratification, which narrows the
+    patterns; the stop-on-denial rule stays.
 
 ## Deployment, experiments, costs and release evidence
 
@@ -541,17 +716,20 @@ The other sections below wait for approved and archived evidence.
 
   Accepted commit `950e631`, image digest `sha256:7bb8a9b5...b75f`, plan digest
   `4ed41e9e...a9f4cf` and the Z2 apply receipt are known.
-  TODO(live): ready receipt, health checks, known-answer response, retrieved evidence and
-  dashboard archive pointers.
+  Z3 at `8aa7b9e` reached READY (see above), and the offline smoke succeeded.
+  TODO(live): the deployed known-answer response, retrieved evidence and dashboard
+  archive pointers are not recorded in the reports used here.
 - **Elasticity and recovery**
 
-  TODO(live): per experiment workload, run IDs, timings, throughput, latency, errors,
-  capacity changes, retries and recovery.
+  Ingestion scale-out reached four tasks within about 8 minutes of the first enqueue in
+  both runs, and after run 2 drained, scale-in took four steps three minutes apart,
+  starting about 19 minutes after the drain.
+  TODO(live): query load, latency and recovery data do not exist (D not run, F cut).
   Experiments B and F were cut.
   Preserve failed runs and the before and after resource inventories.
 - **Retrieval and answer evaluation**
 
-  TODO(live): experiment E modes against the frozen question set and expected evidence.
+  Experiment E was not run, so no retrieval-mode comparison exists.
 - **Cost**
 
   TODO(live): measured cost by run, retained resource costs, cleanup evidence and the

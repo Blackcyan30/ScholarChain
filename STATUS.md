@@ -1,89 +1,76 @@
 # ScholarChain status
 
-Full history of this file is in git (the 58K version before this prune is at
-`git log -p -- STATUS.md`).
+Phase end of 2026-11-30 (track-1, Claude Code, worktree `~/dev/ScholarChain-t1`).
+The previous version (state of 2026-11-29) is in
+[status-history.md](docs/agent-runs/phase-17/status-history.md).
 Human decisions:
-[human-decisions-2026-11-23.md](docs/agent-runs/human-decisions-2026-11-23.md);
-the newest is
-[C14 decisions of 2026-11-29, Phase 14 Claude Code session](docs/agent-runs/human-decisions-2026-11-23.md#c14-decisions-of-2026-11-29-phase-14-claude-code-session)
-(sections 1 to 4):
+[human-decisions-2026-11-23.md](docs/agent-runs/human-decisions-2026-11-23.md).
+Hard limits: $25 cap, deadline 20:00 CST on 2026-11-30, the human's own stop 18:00.
 
-- EMR allowed: the first cluster launch is the proof; a denial is parked.
-- Tier A: project tiers from `.agents/models.json` (ends the Sonnet-only waiver
-  question P14-D1 and P15-D2).
-- Rule 9 strict: a denial is a stop and a park line, no other tool.
-- Two builders at most.
-- Nova Lite is the answer model, Luna stays off.
-- Bedrock quotas: Nova Lite 200 rpm and 8M tpm; Titan V2 60 rpm and 300K tpm (a request
-  for 600 is pending).
-- Spend so far: $0.00 of $25 (human statement).
+## Done
 
-## Current state (2026-11-29)
+- Phases 14 and 15: Z3 release `8aa7b9e` READY (runtime stop 2026-12-01 00:00 UTC);
+  Hadoop `p15-hadoop-100k-2` and Spark `p15-spark-100k-2` completed on EMR;
+  ingestion 10,500 vectors over two runs (`p15-ingest-100k-1` and `-2`).
+- Phase 16: evaluation generators and offline replay tables; live ingestion slots.
+  Index: [evaluation](docs/evaluation.md).
+- Phase 17: documentation, claims index, final report with the manual interventions, the
+  failures of 2026-11-30 and the root cause list
+  ([final report](reports/final-report.md)), and demo Part B replanned ([demo script](docs/demo-script.md)).
+- Phase folders 15, 16 and 17 hold `prompt.md` (reconstructed records), `phase-report.md`
+  and their reports, filed unchanged from the inbox.
 
-- Phase 14 live session in Claude Code, `track-1`, `~/dev/ScholarChain-t1`, serial.
-- Release candidate `0f323772d18261eefa75730dbc4d7c4b36f706d1`: `2c310d6` deploy gaps,
-  `82f3dd5` archive key, `433742a` and `0f32377` the deferred sweep.
-- Staging manifest SHA-256
-  `aaf23ac4e512a9c986eeecc266b940c81f7801f42202271b8f83d79ea4f20264`.
-- 7 signing sittings S1 to S7; the S1 sheet is
-  [phase-14/20261129T212054Z-infra-engineer-P14-T6-s1-sheet.md](docs/agent-runs/phase-14/20261129T212054Z-infra-engineer-P14-T6-s1-sheet.md).
-- G1 (offline release preparation, P14-T0 to T6 and the sweep) is done; reports and
-  reviews are filed in `docs/agent-runs/phase-14/`, open items in its `deferred.md`.
-- Deadline: Monday 2026-11-30, 23:00 CST.
-  Fallback: the verified offline submission
-  ([offline release](docs/agent-runs/phase-13/offline-release-rehearsal.md)).
+## Not done (negative results kept)
 
-## Next step
+- Neptune bulk load: not completed (3 s submit timeout, unknown-claim handling, 200 ms
+  graph readiness probe).
+  Spark Neptune export in S3: 1,698,403 records, `sha256:892fc8cb...`.
+- Experiments D and E not run; B and F cut.
+  Measured cost not available (signed ceilings only).
+- Live query serves metric questions only (metrics-only replay); paths and communities
+  are shown from the Spark export in S3.
+- Window teardown skipped; the cleanup path lacks an archive acceptance (P15-T90).
 
-1. Human: `aws login`.
-2. Human: move the release folder to `0f32377`.
-3. Foundation plan in the release folder (infra-engineer), then the S1 signature.
-4. Later sittings per the S1 sheet; Phase 15 only if budget allows.
+## Half done and uncommitted
 
-## AWS setup values (non-secret, from C14 section 4)
+- Working tree is uncommitted: the three-phase evidence filing (about 230 moved
+  reports), `docs/evaluation.md`, `reports/final-report.md`, `docs/demo-script.md`,
+  `STATUS.md`, the phase 15 to 17 `prompt.md` and `phase-report.md`.
+- Untracked experiment files from the ingestion (`p15-ingest-100k-*` manifests,
+  `finalize_topup.py`); owner experiment-engineer.
+- In the inbox on purpose: P15-T0-CUTS-list (referenced by experiment drafts) and the
+  P17-T5 factory diff and report (awaiting ratification).
+- About 460 older inbox files (phases 4 to 14) were not in this milestone's scope.
 
-- Account `762197749394`, region `us-east-2`.
-- State bucket `scholarchain-tfstate-762197749394-use2`.
-- API config secret ARN:
-  `arn:aws:secretsmanager:us-east-2:762197749394:secret:scholarchain/course/api-config-8Z2h5N`.
-- Smoke token secret ARN:
-  `arn:aws:secretsmanager:us-east-2:762197749394:secret:scholarchain/course/smoke-token-McG0UF`.
-- Certificate ARN:
-  `arn:aws:acm:us-east-2:762197749394:certificate/0a583ed6-6b83-4d1d-9283-c64a1122630f`.
-- Operator CIDR `71.57.88.27/32`: recheck right before the Phase 14 apply.
-- Read-only profile `scholarchain-readonly`; operating profile `scholarchain-project`
-  (also needed for Service Quotas reads).
-- The smoke token and key stay in `~/.scholarchain`.
+## Next steps
 
-## Parked
-
-- P14-B1: the operator AWS session expired ("Your session has expired. Please
-  reauthenticate using 'aws login'."), so the foundation plan is not made.
-- P14-B2: the service-engineer report write was denied by guard-ownership (path given as
-  a shell variable); the orchestrator copy is
-  `phase-14/digest-P14-SWEEP-SVC-orchestrator-copy.md`.
-- P14-B3: infra-engineer's `bash -n` check of the sheet's shell blocks was denied by a
-  hook (see the P14-T6 report), so those blocks are not syntax-checked.
-- Sweep: Phase 14 D3, D4, D5 not swept; D8 partly fixed and open (D10).
-- EMR RunJobFlow unproven until the first launch; the Spot service-linked role is a
-  human step before the burst run.
-- Rule 9 record (`phase-13/rule-9-events.md`) and the P14-FALLBACK-SVC correction note
-  are not written; the classifier denied the write.
-- F9: Spot task group at count 0 unproven; Phase 15 gate decides
-  ([P15-D1](docs/agent-runs/phase-15/deferred.md)).
-- Constitutional hook items not delivered: JAVA_HOME and Terraform allow rules (P13-D9).
-
-## Standing rules (C14, C21 to C24)
-
-- Two builders at most at a time; every sbt run goes through `scripts/locked-check.sh`.
-- Docker Desktop stays closed except for an image build the human opens.
-- Do not wait for the human except for AWS spend, a live AWS change or a
-  constitutional change: park it, keep going.
-- Briefs follow C21 and its amendment; commit each reviewed task when its check passes.
-- Budget: $25 hard cap; spend so far $0.00 (human statement).
-- Local data stays at samples scale; bounded corpora go straight into S3.
+1. Human commits (staging the files above), then on main writes the proposed
+   `commit.txt` for phases 14 to 17 and `human-gate.md` for 16 and 17 from
+   [the proposal](docs/agent-runs/inbox/20261130T233000Z-documentation-engineer-P17-G3-human-files.md).
+2. Human runs the cleanup after 18:00 CST (ECS stops itself at 18:00; NAT, Neptune and
+   ALB stay billable, about 0.24 USD an hour by estimate).
+3. Rerun autograder V1 after the commit:
+   `cd /Users/talha/dev/CS441_Autograder_For_Students/V1` then
+   `./selfcheck.sh --student <NetID> --out <dir outside the repo>`
+   `/Users/talha/dev/ScholarChain-t1`.
+4. No TODO slot is open in the final report or `docs/evaluation.md`; D and E are
+   recorded as not run.
 
 ## Open blockers
 
-- BLOCKED-ON: none.
-  Live AWS work waits on the human approval of the exact saved plan.
+- BLOCKED-ON: human, for the commit, the gate and commit files, and the cleanup.
+- Open autograder items: K01, E06, C03, C01, C02, F03, O02, A01, R03, R06
+  (see the
+  [P17-G1 report](docs/agent-runs/phase-17/20261130T214500Z-documentation-engineer-P17-G1.md)).
+
+## AWS setup values (non-secret)
+
+- Account `762197749394`, region `us-east-2`, profile `scholarchain-project`.
+- State bucket `scholarchain-tfstate-762197749394-use2`.
+- Smoke token and CA bundle stay in `~/.scholarchain`; never print them.
+
+## Standing rules
+
+- Every sbt run goes through `bash scripts/locked-check.sh`.
+- Rule 9: a denied action is a stop; hooks block some command words even in prose.
+- Local data stays at samples scale.

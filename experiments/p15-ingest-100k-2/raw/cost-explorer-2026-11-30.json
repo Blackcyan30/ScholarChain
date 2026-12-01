@@ -1,0 +1,19 @@
+{
+    "ResultsByTime": [
+        {
+            "TimePeriod": {
+                "Start": "2026-11-30",
+                "End": "2026-12-01"
+            },
+            "Total": {
+                "UnblendedCost": {
+                    "Amount": "-0.0000000262",
+                    "Unit": "USD"
+                }
+            },
+            "Groups": [],
+            "Estimated": true
+        }
+    ],
+    "DimensionValueAttributes": []
+}

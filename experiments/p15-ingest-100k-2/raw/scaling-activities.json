@@ -1,0 +1,172 @@
+{
+    "ScalingActivities": [
+        {
+            "ActivityId": "ac2fa255-c9e9-4bf2-8550-ef3cac64722f",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 0.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmLow-c3847df3-8419-40d9-9662-591b0e98dcf9 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T17:28:22.826000-06:00",
+            "EndTime": "2026-11-30T17:28:54.705000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 0. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "391134ab-41b7-4f7f-bc08-93950ec67a44",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 1.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmLow-c3847df3-8419-40d9-9662-591b0e98dcf9 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T17:25:22.880000-06:00",
+            "EndTime": "2026-11-30T17:25:55.725000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 1. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "313352fa-7219-4e05-a085-9847ff78af35",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 2.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmLow-c3847df3-8419-40d9-9662-591b0e98dcf9 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T17:22:22.919000-06:00",
+            "EndTime": "2026-11-30T17:22:53.740000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 2. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "d19e7f0c-7e96-41cc-84f9-531ecefa514c",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 3.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmLow-c3847df3-8419-40d9-9662-591b0e98dcf9 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T17:19:22.845000-06:00",
+            "EndTime": "2026-11-30T17:19:54.822000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 3. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "38f7a64d-cfc7-4fe3-9e78-b62956f6c3c4",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 4.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmHigh-f35b7905-4641-4e13-95b3-a01f21bdd493 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T16:39:13.881000-06:00",
+            "EndTime": "2026-11-30T16:39:47.754000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 4. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "08229d68-b602-43dc-a121-5cf66b7abe4d",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 2.",
+            "Cause": "monitor alarm scholarchain-course-worker-wake-from-zero in state ALARM triggered policy worker-wake-from-zero",
+            "StartTime": "2026-11-30T16:36:30.763000-06:00",
+            "EndTime": "2026-11-30T16:37:05.576000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 2. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "a9ca1ec3-87ae-4b7c-8423-a227eccccea7",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 0.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmLow-c3847df3-8419-40d9-9662-591b0e98dcf9 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T16:36:22.844000-06:00",
+            "EndTime": "2026-11-30T16:36:53.651000-06:00",
+            "StatusCode": "Overridden",
+            "StatusMessage": "Successfully set desired count to 0. Found it was later changed to 2."
+        },
+        {
+            "ActivityId": "05e539a5-e8e3-4256-9a92-346f6d766354",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 1.",
+            "Cause": "monitor alarm scholarchain-course-worker-wake-from-zero in state ALARM triggered policy worker-wake-from-zero",
+            "StartTime": "2026-11-30T16:35:30.803000-06:00",
+            "EndTime": "2026-11-30T16:36:06.603000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 1. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "0b12926d-89d0-46a3-b2df-93ca4634002a",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 4.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmHigh-f35b7905-4641-4e13-95b3-a01f21bdd493 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T14:27:13.868000-06:00",
+            "EndTime": "2026-11-30T14:27:47.701000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 4. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "3053713c-ada9-4cb2-a889-20932aad4f8e",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 2.",
+            "Cause": "monitor alarm scholarchain-course-worker-wake-from-zero in state ALARM triggered policy worker-wake-from-zero",
+            "StartTime": "2026-11-30T14:24:30.800000-06:00",
+            "EndTime": "2026-11-30T14:25:06.598000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 2. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "16ecfa71-91f0-40ae-a8a8-4b9dceb559f1",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 0.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmLow-c3847df3-8419-40d9-9662-591b0e98dcf9 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T14:24:22.838000-06:00",
+            "EndTime": "2026-11-30T14:24:57.624000-06:00",
+            "StatusCode": "Overridden",
+            "StatusMessage": "Successfully set desired count to 0. Found it was later changed to 2."
+        },
+        {
+            "ActivityId": "50874561-5e5d-412c-8279-7b3e81b97383",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 1.",
+            "Cause": "monitor alarm scholarchain-course-worker-wake-from-zero in state ALARM triggered policy worker-wake-from-zero",
+            "StartTime": "2026-11-30T14:23:30.780000-06:00",
+            "EndTime": "2026-11-30T14:24:04.497000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 1. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "a0605c83-6fdc-45ab-8163-291404e5bb94",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 0.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmLow-c3847df3-8419-40d9-9662-591b0e98dcf9 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T14:19:22.865000-06:00",
+            "EndTime": "2026-11-30T14:19:53.672000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 0. Change successfully fulfilled by ecs."
+        },
+        {
+            "ActivityId": "a56b2d4a-5be8-481e-9eb0-44499e02b7c1",
+            "ServiceNamespace": "ecs",
+            "ResourceId": "service/scholarchain-course-runtime/worker",
+            "ScalableDimension": "ecs:service:DesiredCount",
+            "Description": "Setting desired count to 0.",
+            "Cause": "monitor alarm TargetTracking-service/scholarchain-course-runtime/worker-AlarmLow-c3847df3-8419-40d9-9662-591b0e98dcf9 in state ALARM triggered policy worker-backlog-target",
+            "StartTime": "2026-11-30T13:00:22.853000-06:00",
+            "EndTime": "2026-11-30T13:00:53.781000-06:00",
+            "StatusCode": "Successful",
+            "StatusMessage": "Successfully set desired count to 0. Change successfully fulfilled by ecs."
+        }
+    ]
+}

@@ -3,7 +3,7 @@
   "state": "DRAFT",
   "experimentId": "ingestion",
   "mode": "vector-ingestion",
-  "commit": "c96434326a799c638c019ce27231ca2659604d6e",
+  "commit": "8aa7b9e9c6c8fc7b1c893b5961eb7958c3ed3f1a",
   "region": "us-east-2",
   "environment": "course",
   "account": "762197749394",
@@ -14,14 +14,14 @@
     "pollSeconds": 30,
     "maxCostUsd": "1.95"
   },
-  "deploymentReceiptSha256": "<RELEASE_READY_RECEIPT_SHA256>",
+  "deploymentReceiptSha256": "9c3e86e3f013eac455b730543e27e9e2274675c749569e9575dfbe588d848a46",
   "ingestion": {
     "publication": {
       "prefix": "pipeline-work/p15-spark-100k-2/spark/run_id=c328ffc9a8715ef1457d82ae4bd7c4fb/window=1989-2026",
       "loadManifestsSha256": "9f2059e347b8aa64342b98be7e069ef2c31c2bca9f3486befb164a9079e98fee"
     },
-    "priorVectors": "<PRIOR_VECTORS_READ_AFTER_RELEASE_APPLY>",
-    "priorDeadLetters": "<PRIOR_DEAD_LETTERS_READ_AFTER_RELEASE_APPLY>",
+    "priorVectors": 0,
+    "priorDeadLetters": 0,
     "minChunks": 10000,
     "maxChunks": 10500,
     "maxMessages": 16,

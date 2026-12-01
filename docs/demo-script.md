@@ -166,7 +166,7 @@ cat $R/s3-curated/_PUBLICATION_SUCCESS
 - Note: the committed counter files exist for the four stages the step ran, J01, J07,
   J08 and J09; the other jobs of the chain ran inside them.
   The numbers come from the run report
-  `docs/agent-runs/inbox/20261130T123000Z-experiment-engineer-P15-RUN-H2.md`.
+  `docs/agent-runs/phase-15/20261130T123000Z-experiment-engineer-P15-RUN-H2.md`.
   Observed: the cluster, step and counter files were read on 2026-11-30 and match.
 - Say: "This is the real EMR run, 101,999 works, 301,597 mentions, 90,105 teams, 609,304
   coauthor pairs, and 30,632 rejected records, all kept with their counters and logs."
@@ -185,7 +185,7 @@ yet observed.
 Real EMR evidence for the integrated Spark run `p15-spark-100k-2` is filed.
 Everything below is read from `experiments/p15-spark-100k-2/raw/` (same layout as the
 Hadoop run above) and from the experiment report
-`docs/agent-runs/inbox/20261130T173500Z-experiment-engineer-P15-RUN-S2.md`.
+`docs/agent-runs/phase-15/20261130T173500Z-experiment-engineer-P15-RUN-S2.md`.
 
 | Value | Source file under `raw/` | Observed value |
 |---|---|---|
@@ -315,11 +315,12 @@ The real failure and recovery is the Spark run, `p15-spark-100k-1` then `-2`.
   hit `States.Timeout` at the 4200 s step.
   The step was cancelled, the cluster `j-012568932YV76HLTLDLT` terminated and nothing was
   published.
-  Evidence: `docs/agent-runs/inbox/20261130T134000Z-experiment-engineer-P15-RUN-S.md` and
+  Evidence:
+  `docs/agent-runs/phase-15/20261130T134000Z-experiment-engineer-P15-RUN-S.md` and
   `experiments/p15-spark-100k-1/raw/`.
 - Diagnosis: the spark-engineer found about 200,000 small files written to HDFS and then
   published to S3 one at a time, so the run could not finish even without the timeout.
-  Evidence: `docs/agent-runs/inbox/20261130T144500Z-spark-engineer-P15-T24.md` and its
+  Evidence: `docs/agent-runs/phase-15/20261130T144500Z-spark-engineer-P15-T24.md` and its
   `-complexity.md`.
 - Fix, with a throughput test: `76b58b1` (write and publish export files
   concurrently) and `60a0984` (4 executors, driver on the primary).
