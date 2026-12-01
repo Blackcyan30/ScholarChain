@@ -236,8 +236,30 @@ The handoff lists the environment variable names, checks and shutdown sequence.
 Local testing uses neither AWS credentials nor a live service.
 Spark, Neptune loader sealing and packaged runtime have local evidence.
 Manual cleanup re-review, automatic retirement and managed release evidence are open.
-The final report has an [offline draft][final-report].
-Cloud results and the demo video are pending. [Review and evidence limits][p11-current].
+The [final report][final-report] records the November 30 cloud runs, the manual steps and
+the failures with their root causes.
+The raw run evidence is under [experiments/][experiments-dir] and in
+[docs/evaluation.md][evaluation].
+The [demo video][video] is in the shared folder.
+[Review and evidence limits][p11-current].
+
+### Known limitations
+
+- The Neptune bulk load did not complete, so the graph routes are not backed by a
+  loaded graph.
+- The live query is metrics-only: it answers metric questions, and paths and
+  communities are shown from the Spark export in S3.
+- Experiments D (query load) and E (retrieval modes) were not run; B and F were cut.
+- Several steps were manual (release, state recovery, secret edit, claim clearing,
+  worker redeploy); the final report lists them under "Manual interventions and
+  rulings".
+
+### Resource inventory
+
+- Up: the NAT gateway and the load balancer.
+- Stopped or at zero: Neptune is stopped and ECS services are at 0.
+- Cleanup is planned for 2026-12-01 through the human-only cleanup path, once its
+  archive step is fixed.
 
 ## Deliverable index
 
@@ -263,9 +285,9 @@ Use the [narrated run sheet][demo-run] to record the offline fallback.
 | D15 | [Experiment plans][experiments] | Load drivers, metrics and plots open. |
 | D16 | [Gold evaluation][gold] and [benchmark][benchmark] | Cloud evaluation open. |
 | D17 | [Architecture and report][final-report], [handoff][aws] | Offline drafts. |
-| D18 | [Final report][final-report] | Offline draft, cloud results open. |
-| D19 | [Narrated run sheet][demo-run] | Human records and uploads the video. |
-| D20 | [Retirement evidence plan][retirement] | Cloud inventory open. |
+| D18 | [Final report][final-report] | Cloud runs of Nov 30 recorded; D and E not run. |
+| D19 | [Demo video][video] and [run sheet][demo-run] | Video in the shared folder. |
+| D20 | [Retirement evidence plan][retirement] | Cleanup planned 2026-12-01. |
 
 [agents]: AGENTS.md
 [status]: STATUS.md
@@ -306,5 +328,9 @@ Use the [narrated run sheet][demo-run] to record the offline fallback.
 [demo-preflight]: reports/demo-run-sheet.md#preflight
 [demo-run]: reports/demo-run-sheet.md
 [experiments]: experiments/phase15-course/README.md
+[experiments-dir]: experiments/
+[evaluation]: docs/evaluation.md
+[video]:
+ https://drive.google.com/drive/folders/1SeGMtxyl5OORFG_b4Xz1J5FT5Miryi3T?usp=sharing
 [benchmark]: modules/rag/evaluation/README.md
 [retirement]: docs/agent-runs/phase-14/offline-handoff.md#teardown-and-cost-stop

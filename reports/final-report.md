@@ -732,8 +732,10 @@ The other sections below wait for approved and archived evidence.
   Experiment E was not run, so no retrieval-mode comparison exists.
 - **Cost**
 
-  TODO(live): measured cost by run, retained resource costs, cleanup evidence and the
-  combined total against the $25 cap.
+  The budget is 25.00 USD.
+  By the signed ceilings 13.27 USD remains, so at most 11.73 USD was spent.
+  The largest drivers are Neptune, the NAT gateway, EMR and Titan embedding calls.
+  Actual billing is pending, because Cost Explorer is not yet usable.
   Only estimates exist for the EMR runs, and they are not billing data.
 - **Factory evaluation and lessons**
 
@@ -743,8 +745,32 @@ The other sections below wait for approved and archived evidence.
   and 32 MiB caps), one policy label per export, and hook patterns that match prose.
 - **Reproduction and submission**
 
-  TODO(live): the final clean-checkout replay, signed gates, release manifest,
-  submission commands, final tag and demo.
+  The README holds the build, test and plan commands, and the demonstration script
+  holds the live commands.
+  The final clean-checkout replay is not recorded here.
+
+## Threats to validity
+
+Each experiment ran once, so no variance exists.
+The ingestion ended at its deadline in both runs, and run 1 never drained.
+Cost is known only as signed ceilings.
+Offline replay tables use fixtures and say nothing about the deployed system.
+The live query is metrics-only, so graph path and community behavior is untested live.
+
+## Lessons learned
+
+Limits sized for samples (three second clients, small caps) failed at 100k scale.
+One policy label cannot cover three record kinds.
+An account verification step blocked two Regions and was first misread as a policy.
+Commands handed to the human must be checked against the script's parser first.
+Hook patterns that match prose blocked note writes.
+
+## Reproduction and cleanup
+
+Reproduce locally with the README commands and the demonstration script Part A.
+The cloud runs need the signed gates and the release scripts.
+Cleanup is planned for 2026-12-01 through the human-only cleanup path once its archive
+step is fixed; the NAT gateway and the load balancer remain up until then.
 
 [eval]: ../docs/evaluation.md
 [spec]: ../docs/spec/assignment.md#what-must-be-measured
