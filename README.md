@@ -1,9 +1,78 @@
 # ScholarChain
 
-ScholarChain is Talha's CS441 course project for answering collaboration questions
+ScholarChain is Talha Adnan's CS441 course project for answering collaboration questions
 about scholarly authors with traceable publication and graph evidence.
 The [canonical assignment](docs/spec/assignment.md) contains the specification
 and rubric.
+
+## Setup and commands
+
+Run every command from the repository root.
+Each group lists only scripts that exist in this repository.
+
+Tool install (user space, pinned versions in the [toolchain ledger][tools]):
+
+```sh
+bash toolchain/install.sh
+source toolchain/env.sh
+```
+
+Format, compile, test and package:
+
+```sh
+scripts/locked-check.sh fmt
+scripts/locked-check.sh check
+scripts/locked-check.sh packageJobs
+bash scripts/check.sh --clean
+bash scripts/package.sh
+```
+
+Bounded local sample and offline smoke (no AWS):
+
+```sh
+scripts/locked-check.sh 'hadoop/testOnly *BoundedDblpGraphPipelineSuite'
+bash scripts/smoke-test.sh --offline
+```
+
+AWS prerequisites for the cloud steps:
+
+- An AWS account with the region `us-east-2`.
+- The profile `scholarchain-project`, signed in with `aws login`.
+- Titan Text Embeddings V2 model access in `us-east-2`, `us-east-1` and `us-west-2`.
+- The $25 course budget is a hard cap.
+- Secrets come only from AWS Secrets Manager, never from files in the repository.
+
+Terraform checks (no cloud access) and the plan helper:
+
+```sh
+terraform -chdir=infra/terraform/environments/course fmt -check -recursive
+terraform -chdir=infra/terraform/environments/course init -backend=false
+terraform -chdir=infra/terraform/environments/course validate
+bash scripts/plan.sh --help
+```
+
+Deploy, smoke, pipeline and experiments touch AWS and cost money.
+Read each script's help first:
+
+```sh
+bash scripts/push-image.sh --help
+bash scripts/deploy.sh --help
+bash scripts/smoke-test.sh --query --help
+bash scripts/run-bounded-pipeline.sh --help
+bash scripts/launch-neptune-loader.sh --help
+bash scripts/run-experiment.sh --help
+bash scripts/archive-evidence.sh --help
+```
+
+For one API query example, see `docs/demo-script.md` Part B, steps B0 and B14.
+It keeps tokens and secrets out of the text.
+
+Cleanup is human only.
+First write the delete-only plan with `bash scripts/plan.sh --cleanup --help` for
+the options.
+The human then runs the cleanup script (`scripts/cleanup.sh`) with
+`--inventory --out <folder>`, a read-only step that never applies.
+Its `--help` lists the confirmation value and the human gate fields.
 
 ## Architecture
 
@@ -235,7 +304,8 @@ spend gates.
 The handoff lists the environment variable names, checks and shutdown sequence.
 Local testing uses neither AWS credentials nor a live service.
 Spark, Neptune loader sealing and packaged runtime have local evidence.
-Manual cleanup re-review, automatic retirement and managed release evidence are open.
+The automatic window retirement did not run on 2026-11-30;
+cleanup is planned for 2026-12-01 (see Resource inventory).
 The [final report][final-report] records the November 30 cloud runs, the manual steps and
 the failures with their root causes.
 The raw run evidence is under [experiments/][experiments-dir] and in
