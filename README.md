@@ -1,9 +1,7 @@
 # ScholarChain
 
-ScholarChain is Talha Adnan's CS441 course project for answering collaboration questions
+ScholarChain is Talha Adnan's project for answering collaboration questions
 about scholarly authors with traceable publication and graph evidence.
-The [canonical assignment](docs/spec/assignment.md) contains the specification
-and rubric.
 
 ## Setup and commands
 
